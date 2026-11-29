@@ -1,16 +1,17 @@
 #!/bin/sh
-# First-boot initialization for Xiaomi AX6000 (RA72) -- 2026-11-21,
-# revised 2026-11-29 for ROUTER MODE (Tongda Plaza main router).
+# First-boot initialization for Xiaomi AX6000 (RA72) -- 2026-11-29,
+# AP MODE (current house: the box stays an access point on the
+# existing LAN; it becomes the main router only later, at Tongda
+# Plaza, by a LuCI change -- NOT by this script).
 # Runs once via /etc/uci-defaults on first boot (factory state only).
-# Router mode: LAN 192.168.2.1, WAN PPPoE with EMPTY username/password
-# (the user enters them in LuCI after flashing; no credentials ever
-# enter the firmware), LAN DHCP on, NAT on (firewall default).
-# The build defaults are now production-correct (LAN 192.168.2.1 via
+# AP mode: LAN 192.168.2.5, gateway/DNS 192.168.2.1 (the main
+# router), LAN DHCP off, WAN DHCP, sing-box off.
+# The build defaults are now production-correct (LAN 192.168.2.5 via
 # the workflow Tempoary_IP input, hostname ax6000, timezone CST-8 --
 # set in config_generate by the DiyScript), so this script is a SAFETY
 # NET, not the primary mechanism: it only fixes things if they are
-# somehow still at the old AP-mode defaults (e.g. a preserved pre-fix
-# config, or a config_generate fallback). It exits without touching
+# somehow still at router-mode defaults (e.g. a preserved config
+# from the router-mode firmware). It exits without touching
 # anything when settings are already correct.
 # Timezone is NOT set here (99-set-timezone already handles it, and
 # the build default is now CST-8 too).
@@ -31,7 +32,7 @@ for i in 1 2 3 4 5 6; do
     [ -n "$LAN_IP" ] && break
     sleep 5
 done
-[ -z "$LAN_IP" ] && LAN_IP="192.168.2.1"
+[ -z "$LAN_IP" ] && LAN_IP="192.168.2.5"
 
 # Hostname safety net (NOT gated on the LAN): the build default is
 # ax6000, but a preserved pre-fix config may still say OpenWrt.
@@ -41,62 +42,67 @@ if [ "$HOSTNAME" != "ax6000" ]; then
 	uci commit system
 fi
 
-# LAN safety net (router mode): the build default is now 192.168.2.1.
-# If the LAN is somehow still the old AP-mode build default
-# 192.168.2.5 (preserved pre-fix config, or a config_generate
-# fallback), fix it to .1. If it is already .1 (preserved config)
-# or anything else (user-changed), leave it alone -- a sysupgrade
-# that preserves settings must never be overwritten by this script.
+# LAN safety net (AP mode): the build default is now 192.168.2.5.
+# If the LAN is somehow still the router-mode 192.168.2.1 (preserved
+# config from the router-mode firmware), fix it to .5. If it is
+# already .5 (preserved config) or anything else (user-changed),
+# leave it alone -- a sysupgrade that preserves settings must never
+# be overwritten by this script.
 #
 # Race fix (2026-11-21): on the 40b10 flash this script ran before the
 # network config existed, so `uci get` returned empty, the guard below
 # failed, and the script exited + self-deleted while the LAN stayed at
 # the build default. Wait for the config to appear first; if it still
-# never appears, treat it as factory state (.1) -- that is what
+# never appears, treat it as factory state (.5) -- that is what
 # config_generate will create.
-if [ "$LAN_IP" = "192.168.2.5" ]; then
-	uci set network.lan.ipaddr='192.168.2.1'
+if [ "$LAN_IP" = "192.168.2.1" ]; then
+	uci set network.lan.ipaddr='192.168.2.5'
 	uci commit network
 	/etc/init.d/network reload 2>/dev/null
 	wifi reload 2>/dev/null
 fi
 
-# LAN gateway/DNS cleanup (router mode): an AP-mode preserved config
-# points the LAN at the old main router (gateway/dns 192.168.2.1
-# meant the other box). A main router has no LAN gateway; delete
-# both options if present.
-if uci get network.lan.gateway >/dev/null 2>&1; then
-	uci delete network.lan.gateway
+# LAN gateway/DNS safety net (AP mode): an access point needs the
+# main router as its gateway and DNS (192.168.2.1). Set both only
+# when missing; a user-set value is left alone.
+if [ -z "$(uci get network.lan.gateway 2>/dev/null)" ]; then
+	uci set network.lan.gateway='192.168.2.1'
 	uci commit network
 fi
-if uci get network.lan.dns >/dev/null 2>&1; then
-	uci delete network.lan.dns
+if [ -z "$(uci get network.lan.dns 2>/dev/null)" ]; then
+	uci set network.lan.dns='192.168.2.1'
 	uci commit network
 fi
 
-# DHCP safety net (router mode): the LAN DHCP server must be on.
-# Delete a stale ignore flag if a preserved AP config left one.
-if [ "$(uci get dhcp.lan.ignore 2>/dev/null)" = "1" ]; then
-	uci delete dhcp.lan.ignore
+# DHCP safety net (AP mode): the LAN DHCP server must stay off (the
+# main router serves DHCP). Set ignore=1 when it is not already set.
+if [ "$(uci get dhcp.lan.ignore 2>/dev/null)" != "1" ]; then
+	uci set dhcp.lan.ignore='1'
 	uci commit dhcp
 	/etc/init.d/dnsmasq restart 2>/dev/null
 fi
 
-# WAN safety net (router mode): WAN must be PPPoE with EMPTY
-# credentials (the user enters them in LuCI after flashing). Only
-# touch it when it is still the factory default (proto dhcp) -- a
-# preserved config that already dials PPPoE (or anything else the
-# user set) is left alone.
-if [ "$(uci get network.wan.proto 2>/dev/null)" = "dhcp" ]; then
-	uci set network.wan.proto='pppoe'
-	uci set network.wan.username=''
-	uci set network.wan.password=''
+# WAN safety net (AP mode): WAN stays DHCP. Only touch it when a
+# preserved router-mode config left it dialling -- set it back to
+# DHCP and drop any dial credentials. (No credentials are ever
+# written by this script.)
+if [ "$(uci get network.wan.proto 2>/dev/null)" = "pppoe" ]; then
+	uci set network.wan.proto='dhcp'
+	uci delete network.wan.username 2>/dev/null
+	uci delete network.wan.password 2>/dev/null
 	uci commit network
 	/etc/init.d/network reload 2>/dev/null
 fi
 
-# WiFi is NOT touched here anymore (2026-11-21): the static wireless
+# sing-box stays off in AP mode (safety net: a preserved
+# router-mode config may have enabled=1; the AP does not proxy).
+if [ "$(uci get sing-box.main.enabled 2>/dev/null)" = "1" ]; then
+	uci set sing-box.main.enabled='0'
+	uci commit sing-box
+fi
+
+# WiFi is NOT touched here (same as router mode): the static wireless
 # config is baked into the image at /etc/config/wireless (radios,
-# channels, SSIDs 5G/2.4G/5G, psk2 with NO key -- password is entered
-# in LuCI after flashing, it never enters firmware).
+# channels, SSIDs 5G-36/2.4G/5G-149, psk2 with NO key -- password is
+# entered in LuCI after flashing, it never enters firmware).
 exit 0

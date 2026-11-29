@@ -27,6 +27,10 @@
 .sb-table .sb-col-bytes { width: 12%; }
 .sb-protect { color: #ff6b6b; font-weight: bold; }
 .sb-note { color: #999; font-size: 90%; }
+/* 状态页摘要（合并后，自动模式）：方案出口实际节点 + AI 行，紧凑小字，每行一条 */
+.sb-group-now { font-size: 13px; line-height: 1.7; }
+.sb-group-now .sb-gn-row { padding: 1px 0; }
+.sb-group-now .sb-gn-name { display: inline-block; min-width: 52px; color: #bbb; }
 /* 延迟配色：学 LuCI 接口状态盒（绿=好、橙=一般、红=差/不通） */
 .sb-lat-ok { color: #66bb6a; font-weight: bold; }
 .sb-lat-mid { color: #ffa726; font-weight: bold; }
@@ -150,6 +154,9 @@ function sbTab(id) {
 <% end %>
 </div></div>
 <div class="cbi-value"><label class="cbi-value-title">当前模式</label><div class="cbi-value-field"><span id="sb-mode-now"><% if scheme == "b" then %><b><%=scheme_b_name%></b><% elseif scheme == "a" then %><b><%=scheme_a_name%></b><% elseif scheme == "manual" then %><b>已锁定代理出口<% if manual_now and manual_now ~= "" then %>：<%=pcdata(manual_now)%><% end %></b><% if manual_now and manual_now ~= "" then %><% if manual_sub and manual_sub ~= "" then %> · <span id="sb-mode-sub" class="<% if manual_sub == "fy" then %>sb-sub-fy<% elseif manual_sub == "lj" then %>sb-sub-lj<% end %>"><%=pcdata(manual_sub)%></span><% end %> · <span id="sb-mode-delay" class="<% if manual_delay and manual_delay < 150 then %>sb-lat-ok<% elseif manual_delay and manual_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><% if manual_delay then %><%=manual_delay%>ms<% else %>—<% end %></span><% end %><% else %>未知<% end %></span></div></div>
+<% if scheme == "a" or scheme == "b" then %>
+<div class="cbi-value" id="sb-group-now-row"><label class="cbi-value-title">当前出口</label><div class="cbi-value-field"><div id="sb-group-now" class="sb-group-now"><% if summary then %><div class="sb-gn-row"><span class="sb-gn-name">方案出口</span><%=pcdata(summary.scheme_label)%><% if summary.scheme_kind == "group" then %> → <%=pcdata(summary.scheme_node or "—")%><% if summary.scheme_delay then %> · <span class="<% if summary.scheme_delay < 150 then %>sb-lat-ok<% elseif summary.scheme_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><%=summary.scheme_delay%>ms</span><% else %> · <span>测速中…</span><% end %><% end %></div><div class="sb-gn-row"><span class="sb-gn-name">AI</span><%=pcdata(summary.ai_label)%> → <%=pcdata(summary.ai_node or "—")%><% if summary.ai_delay then %> · <span class="<% if summary.ai_delay < 150 then %>sb-lat-ok<% elseif summary.ai_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><%=summary.ai_delay%>ms</span><% else %> · <span>测速中…</span><% end %></div><div class="sb-gn-row"><span class="sb-note">各组详情见 <a href="#" onclick="sbTab('nodes'); return false;">节点页</a></span></div><% else %><span class="sb-note">暂无数据</span><% end %></div></div></div>
+<% end %>
 <div class="cbi-value"><label class="cbi-value-title">TUN</label><div class="cbi-value-field"><% if tun0 then %>tun0 已建立<% else %>未建立<% end %></div></div>
 <div class="cbi-value"><label class="cbi-value-title">Google 延迟</label><div class="cbi-value-field" id="lat-google"><% if lat_google ~= "" then %><%=lat_google%> 秒<% else %>—（测速中…）<% end %></div></div>
 <div class="cbi-value"><label class="cbi-value-title">YouTube 延迟</label><div class="cbi-value-field" id="lat-yt"><% if lat_yt ~= "" then %><%=lat_yt%> 秒<% else %>—（测速中…）<% end %></div></div>
@@ -173,7 +180,7 @@ function sbTab(id) {
 <div class="sb-ip-cell"><div class="sb-rt-label">直连 IP（宽带）</div><div class="sb-rt-val" id="sb-ip-direct">查询中…</div></div>
 <div class="sb-ip-cell"><div class="sb-rt-label">代理 IP（出口）</div><div class="sb-rt-val" id="sb-ip-proxy">查询中…</div></div>
 </div>
-<p><button type="button" class="cbi-button" onclick="sbLoadIP()">刷新 IP</button> <span class="sb-note">IP 每 5 分钟才重新查一次（查多了会被限流）；直连 IP 是宽带公网 IP，代理 IP 是当前出口节点的 IP。</span></p>
+<p><button type="button" class="cbi-button" onclick="sbLoadIP(true)">刷新 IP</button> <span class="sb-note">IP 每 5 分钟才重新查一次（查多了会被限流）；点“刷新 IP”立即重查；查不到时显示上一次的结果并标“上次”。直连 IP 是宽带公网 IP，代理 IP 是当前出口节点的 IP。</span></p>
 <div class="cbi-value"><label class="cbi-value-title">开机自启</label><div class="cbi-value-field"><form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>" style="display:inline"><input type="hidden" name="action" value="autostart" /><input type="checkbox" name="enabled" value="1" <% if enabled == "1" then %>checked="checked"<% end %> onchange="this.form.submit()" /> <% if enabled == "1" then %>已开启<% else %>已关闭<% end %></form>（勾选即开启，取消即关闭；只改自启，不启停服务）</div></div>
 <details class="sb-details"><summary>详情（版本 / 监听 / 配置）</summary>
 <div class="cbi-value"><label class="cbi-value-title">版本</label><div class="cbi-value-field"><%=sb_version%></div></div>
@@ -667,11 +674,11 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 	setInterval(sbLoadRuntime, 5000);
 	sbLoadRuntime();
 
-	// IP 地址（页面加载时查一次；“刷新 IP”按钮可手动重查；控制器缓存 5 分钟）
-	window.sbLoadIP = function() {
+	// IP 地址（页面加载时查一次；“刷新 IP”按钮强制重查，跳过控制器缓存；控制器成功缓存 5 分钟）
+	window.sbLoadIP = function(force) {
 		var ixhr = new XMLHttpRequest();
-		ixhr.open('GET', '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>?action=ip', true);
-		ixhr.timeout = 25000;
+		ixhr.open('GET', '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>?action=ip' + (force ? '&force=1' : ''), true);
+		ixhr.timeout = 45000;
 		ixhr.ontimeout = ixhr.onerror = function() {
 			sbSetText('sb-ip-direct', '—（查询失败）');
 			sbSetText('sb-ip-proxy', '—（查询失败）');
@@ -685,8 +692,8 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 			}
 			try {
 				var d = JSON.parse(ixhr.responseText);
-				sbSetText('sb-ip-direct', (d.direct && d.direct.ip) ? d.direct.ip + ' · ' + (d.direct.loc || '') : '—');
-				sbSetText('sb-ip-proxy', (d.proxy && d.proxy.ip) ? d.proxy.ip + ' · ' + (d.proxy.loc || '') : '—');
+				sbSetText('sb-ip-direct', (d.direct && d.direct.ip) ? d.direct.ip + ' · ' + (d.direct.loc || '') + (d.direct.stale ? '（上次）' : '') : '—');
+				sbSetText('sb-ip-proxy', (d.proxy && d.proxy.ip) ? d.proxy.ip + ' · ' + (d.proxy.loc || '') + (d.proxy.stale ? '（上次）' : '') : '—');
 			} catch (e) {
 				sbSetText('sb-ip-direct', '—（查询失败）');
 				sbSetText('sb-ip-proxy', '—（查询失败）');
@@ -752,6 +759,9 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 			if (au) au.style.display = 'none';
 			// 同步更新状态栏“当前模式”（先画节点名，订阅/延迟随后由 traffic 刷新填入）
 			sbRenderModeLock(d.now, '', null);
+			// 锁定后隐藏状态页摘要块（自动模式专用；恢复自动选择是整页重载，服务端重渲染）
+			var gnRow = document.getElementById('sb-group-now-row');
+			if (gnRow) gnRow.style.display = 'none';
 			sbLoadTraffic();
 			// 行高亮与按钮文字
 			var rows = document.querySelectorAll('#tab-nodes tr.sb-locked-row');
@@ -857,6 +867,30 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 			gh += '<tr><td>' + esc(sbGroupLabel[g.name] || g.name) + '</td><td>' + esc(g.now || '—') + '</td><td>' + subHtml + '</td><td>' + latHtml + '</td></tr>';
 		}
 		gEl.innerHTML = gh + '</table>';
+	}
+	// 状态页摘要（合并后）：方案出口实际节点 + AI（us 组）；traffic 轮询带回 summary 时刷新；
+	// 锁定模式下服务端不渲染该块（getElementById 为空，直接返回）
+	function sbRenderGroupNow(d) {
+		var el = document.getElementById('sb-group-now');
+		if (!el || !d.summary) return;
+		var s = d.summary;
+		var h = '';
+		h += '<div class="sb-gn-row"><span class="sb-gn-name">方案出口</span>' + esc(s.scheme_label || '—');
+		if (s.scheme_kind === 'group') {
+			h += ' → ' + esc(s.scheme_node || '—');
+			h += (s.scheme_delay != null)
+				? ' · <span class="' + latClass(s.scheme_delay) + '">' + esc(s.scheme_delay) + 'ms</span>'
+				: ' · <span>测速中…</span>';
+		}
+		h += '</div>';
+		h += '<div class="sb-gn-row"><span class="sb-gn-name">AI</span>' + esc(s.ai_label || '美国组')
+			+ ' → ' + esc(s.ai_node || '—')
+			+ ((s.ai_delay != null)
+				? ' · <span class="' + latClass(s.ai_delay) + '">' + esc(s.ai_delay) + 'ms</span>'
+				: ' · <span>测速中…</span>')
+			+ '</div>';
+		h += '<div class="sb-gn-row"><span class="sb-note">各组详情见 <a href="#" onclick="sbTab(\'nodes\'); return false;">节点页</a></span></div>';
+		el.innerHTML = h;
 	}
 	function sbRenderConns() {
 		var cEl = document.getElementById('sb-conns');
@@ -1061,6 +1095,7 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 				var d = JSON.parse(txhr.responseText);
 				sbConnData = d;
 				sbRenderGroups(d);
+				sbRenderGroupNow(d);
 				sbRenderConns();
 				sbRenderSwitches(d.switches);
 				sbRenderSparks(d.lat_hist);

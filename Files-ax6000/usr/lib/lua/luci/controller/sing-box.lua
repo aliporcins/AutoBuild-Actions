@@ -22,7 +22,9 @@ local MANUAL_STATE = "/etc/sing-box/manual-lock.json"  -- 锁定前原出口备�
 local SCHEME_TAG = "scheme"  -- 方案 A/B selector 的 tag（不重启切换方案用）
 local LAT_CACHE = "/tmp/sing-box-latency.json"  -- 延迟缓存（异步刷新，页面不阻塞）
 local LAT_LOCK = "/tmp/sing-box-latency.lock"  -- 延迟后台刷新锁（防并发，30 秒过期）
-local IP_CACHE = "/tmp/sing-box-ip.json"  -- IP 归属缓存（5 分钟，ip-api 免费限流 45 次/分钟）
+local IP_CACHE = "/tmp/sing-box-ip.json"  -- IP 归属缓存：成功值 5 分钟，直连/代理分开记新鲜度
+local IP_CACHE_TTL = 300  -- 成功结果缓存（ip-api 免费限流 45 次/分钟，缓存后远低于限流）
+local IP_FAIL_TTL = 30  -- 全部查不到时 30 秒内不再重查（防页面反复加载连续打失败的源）
 local CPU_CACHE = "/tmp/sing-box-cpu.json"  -- CPU 采样缓存（两次采样算使用率）
 local LAT_HIST_FILE = "/tmp/sing-box-latency-history.json"  -- 节点延迟历史（每节点最近 10 次变化点）+ 自动组换节点历史
 local TRAFFIC_ACCUM_FILE = "/tmp/sing-box-traffic-accum.json"  -- 按站点流量累加（过去 1 小时窗口，Top 10 用）
@@ -489,13 +491,47 @@ local function clash_groups()
 		local p = doc.proxies[name]
 		if p then
 			local delay = nil
-			if p.history and p.history[1] and p.history[1].delay then
+			if p.history and p.history[1] then
 				delay = p.history[1].delay
 			end
+			-- now 一律返回（节点页表与状态页摘要都显示 now；history 为空时 delay 为 nil，
+			-- 两处都显示“测速中…”，不再一处藏节点、一处显示）
 			groups[#groups + 1] = { name = name, now = p.now or "", delay = delay, sub = submap[p.now or ""] or "" }
 		end
 	end
 	return groups
+end
+
+-- 状态页摘要（合并后）：方案出口实际节点 + AI（us 组）当前节点。
+-- 与节点页“当前选中节点”表同源（都取 clash_groups() 的 now），两处说法一致。
+-- groups 为 clash_groups() 的返回值；scheme_now 为 clash_scheme_now() 的返回值。
+-- 返回 { scheme_kind="group"|"warp", scheme_label, scheme_node, scheme_delay,
+--         ai_label="美国组", ai_node, ai_delay }；缺关键数据时返回 nil。
+local function clash_summary(groups, scheme_now)
+	if type(groups) ~= "table" or scheme_now == nil or scheme_now == "" then return nil end
+	local by_name = {}
+	for _, g in ipairs(groups) do by_name[g.name] = g end
+	local s = {}
+	if scheme_now == "warp-masque" then
+		s.scheme_kind = "warp"
+		s.scheme_label = "warp-masque"
+		s.scheme_node = "warp-masque"
+		s.scheme_delay = nil
+	else
+		local g = by_name[scheme_now]
+		if not g then return nil end
+		local label = ({us="美国",hk="香港",jp="日本",tw="台湾",sg="新加坡",other="其他",apro="apro"})[scheme_now] or scheme_now
+		s.scheme_kind = "group"
+		s.scheme_label = label .. "组"
+		s.scheme_node = (g.now ~= nil and g.now ~= "") and g.now or "—"
+		s.scheme_delay = g.delay
+	end
+	local us = by_name["us"]
+	if not us then return nil end
+	s.ai_label = "美国组"
+	s.ai_node = (us.now ~= nil and us.now ~= "") and us.now or "—"
+	s.ai_delay = us.delay
+	return s
 end
 
 -- 实时连接（Clash API /connections）：每条连接的来源、目标与所走代理
@@ -753,28 +789,93 @@ local function runtime_stats()
 	}
 end
 
--- IP 地址：直连 IP（myip.ipip.net，国内服务，走直连）与代理 IP（ip-api 经 SOCKS，走代理出口）
--- 结果缓存 5 分钟（IP 不常变；ip-api 免费限流 45 次/分钟，缓存后远低于限流）
-local function ip_info()
-	local cached = read_json(IP_CACHE)
-	if cached and cached.ts and (os.time() - cached.ts) < 300 then
-		return cached
+-- 代理 IP 主源：ip-api.com 经 SOCKS，lang=zh-CN 取中文归属地（免费版只支持 http，不支持 https）
+-- 失败等 1 秒重试一次（偶发抖动当场过去）；两次都失败回 nil，由调用方回落备用源
+local function ip_proxy_via_ipapi(sys)
+	local url = "http://ip-api.com/json/?lang=zh-CN&fields=status,country,regionName,city,isp,query"
+	for attempt = 1, 2 do
+		local body = sys.exec("curl -s --max-time 8 --socks5-hostname 127.0.0.1:1080 '" .. url .. "' 2>/dev/null") or ""
+		local ok, doc = pcall(jsonc.parse, body)
+		if ok and doc and doc.status == "success" and doc.query then
+			local loc = doc.country or ""
+			if doc.city and doc.city ~= "" and doc.city ~= doc.country then loc = loc .. " " .. doc.city end
+			if doc.isp and doc.isp ~= "" then loc = loc .. " " .. doc.isp end
+			loc = loc:gsub("^%s+", ""):gsub("%s+$", "")
+			return {ip = doc.query, loc = loc}
+		end
+		if attempt == 1 then sys.call("sleep 1") end
 	end
+	return nil
+end
+
+-- 代理 IP 备用源：Cloudflare trace 经同一 SOCKS 出口（只取 ip= 与 loc= 两行，无 ISP 信息）
+local CF_LOC_ZH = {HK = "香港", US = "美国", JP = "日本", SG = "新加坡", TW = "台湾", MO = "澳门", KR = "韩国"}
+local function ip_proxy_via_cftrace(sys)
+	local body = sys.exec("curl -s --max-time 8 --socks5-hostname 127.0.0.1:1080 https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null") or ""
+	local ip = body:match("ip=([^\r\n]+)")
+	if ip then ip = ip:gsub("%s+$", "") end
+	if not ip or ip == "" or (not ip:find(".", 1, true) and not ip:find(":", 1, true)) then return nil end
+	local code = body:match("loc=(%u+)")
+	local loc = (code and CF_LOC_ZH[code]) or code or ""
+	if loc ~= "" then loc = loc .. "（备用源）" else loc = "备用源" end
+	return {ip = ip, loc = loc}
+end
+
+-- IP 地址：直连 IP（myip.ipip.net，国内服务，走直连）与代理 IP（ip-api 经 SOCKS，走代理出口）
+-- 缓存按直连/代理分开记新鲜度（各自带 ts；旧缓存只有顶层 ts 时用顶层 ts 兜底）。
+-- 失败不污染成功值：查不到时保留上一次的好值并标 stale=true（页面显示“（上次）”）；
+-- 全部查不到才记 proxy_fail_ts，30 秒内不再重查。force=true 时跳过缓存与失败节流、实时重查。
+local function ip_info(force)
+	local cached = read_json(IP_CACHE)
+	local now = os.time()
+	local function part_ts(part)
+		if part and part.ts then return part.ts end
+		if cached and cached.ts then return cached.ts end
+		return nil
+	end
+	local d_old = cached and cached.direct or nil
+	local p_old = cached and cached.proxy or nil
+	local d_ts, p_ts = part_ts(d_old), part_ts(p_old)
+	local d_fresh = (not force) and d_old and d_old.ip and d_ts and (now - d_ts) < IP_CACHE_TTL
+	local p_fresh = (not force) and p_old and p_old.ip and p_ts and (now - p_ts) < IP_CACHE_TTL
+	if d_fresh and p_fresh then return cached end
 	local sys = require("luci.sys")
-	local out = {ts = os.time()}
-	-- 直连：myip.ipip.net 返回“当前 IP：x 来自于：y”（中文归属地）
-	local direct = (sys.exec("curl -s --max-time 8 https://myip.ipip.net 2>/dev/null") or ""):gsub("%s+$", "")
-	local dip, dloc = direct:match("当前 IP：([%d%.]+)%s+来自于：(.+)")
-	if dip then out.direct = {ip = dip, loc = (dloc or ""):gsub("%s+$", "")} end
-	-- 代理：ip-api.com 经 SOCKS，lang=zh-CN 取中文归属地（免费版只支持 http，不支持 https）
-	local proxy_body = sys.exec("curl -s --max-time 8 --socks5-hostname 127.0.0.1:1080 'http://ip-api.com/json/?lang=zh-CN&fields=status,country,regionName,city,isp,query' 2>/dev/null") or ""
-	local ok, doc = pcall(jsonc.parse, proxy_body)
-	if ok and doc and doc.status == "success" and doc.query then
-		local loc = doc.country or ""
-		if doc.city and doc.city ~= "" and doc.city ~= doc.country then loc = loc .. " " .. doc.city end
-		if doc.isp and doc.isp ~= "" then loc = loc .. " " .. doc.isp end
-		loc = loc:gsub("^%s+", ""):gsub("%s+$", "")
-		out.proxy = {ip = doc.query, loc = loc}
+	local out = {ts = now}
+	-- 直连：只在不新鲜时重查；失败保留旧值（标 stale）
+	if d_fresh then
+		out.direct = {ip = d_old.ip, loc = d_old.loc or "", ts = d_ts}
+	else
+		local direct = (sys.exec("curl -s --max-time 8 https://myip.ipip.net 2>/dev/null") or ""):gsub("%s+$", "")
+		local dip, dloc = direct:match("当前 IP：([%d%.]+)%s+来自于：(.+)")
+		if dip then
+			out.direct = {ip = dip, loc = (dloc or ""):gsub("%s+$", ""), ts = now}
+		elseif d_old and d_old.ip then
+			out.direct = {ip = d_old.ip, loc = d_old.loc or "", ts = d_ts, stale = true}
+		end
+	end
+	-- 代理：只在不新鲜时重查；失败重试一次→回落 Cloudflare trace→仍失败保留旧值（标 stale）
+	if p_fresh then
+		out.proxy = {ip = p_old.ip, loc = p_old.loc or "", ts = p_ts}
+	else
+		local p_fail_ts = cached and cached.proxy_fail_ts or nil
+		local throttled = (not force) and p_fail_ts and (now - p_fail_ts) < IP_FAIL_TTL
+		if throttled then
+			out.proxy_fail_ts = p_fail_ts
+			if p_old and p_old.ip then
+				out.proxy = {ip = p_old.ip, loc = p_old.loc or "", ts = p_ts, stale = true}
+			end
+		else
+			local got = ip_proxy_via_ipapi(sys) or ip_proxy_via_cftrace(sys)
+			if got then
+				got.ts = now
+				out.proxy = got
+			else
+				if p_old and p_old.ip then
+					out.proxy = {ip = p_old.ip, loc = p_old.loc or "", ts = p_ts, stale = true}
+				end
+				out.proxy_fail_ts = now
+			end
+		end
 	end
 	write_file(IP_CACHE, jsonc.stringify(out))
 	return out
@@ -1126,6 +1227,9 @@ function page()
 		st.clash_lat = clash_latency()
 		local mi = clash_manual_info()
 		if mi then st.manual_now = mi.now st.manual_sub = mi.sub st.manual_delay = mi.delay end
+		-- 状态页摘要（合并后；只在运行态传；锁定模式视图不渲染）
+		local groups = clash_groups()
+		st.summary = clash_summary(groups, clash_scheme_now())
 		latency_history_snapshot(clash_proxies_doc())
 	end
 	luci.template.render("sing-box/sing-box", st)
@@ -1948,6 +2052,8 @@ function action()
 	elseif act == "traffic" then
 		-- 当前选中节点 + 实时连接：返回 JSON，页面用 AJAX 刷新
 		local doc = { groups = clash_groups() or {}, connections = clash_connections() or {} }
+		-- 状态页摘要用（traffic 轮询带回，10 秒刷新）；节点页表仍用 doc.groups
+		doc.summary = clash_summary(doc.groups, clash_scheme_now())
 		-- 锁定态“当前模式”行的订阅/延迟也随这路刷新走（不用锁定那一刻的快照）；
 		-- 只在真正锁定时才回 manual，避免未锁定也覆盖 A/B 行
 		local tcfg = read_json(CONFFILE)
@@ -1971,8 +2077,8 @@ function action()
 		http.write_json(doc)
 		return
 	elseif act == "ip" then
-		-- IP 地址：直连 IP 与代理 IP（带 5 分钟缓存），返回 JSON
-		local doc = ip_info()
+		-- IP 地址：直连 IP 与代理 IP（成功缓存 5 分钟；?force=1 跳过缓存实时查）
+		local doc = ip_info(http.formvalue("force") == "1")
 		http.prepare_content("application/json")
 		http.write_json(doc)
 		return
@@ -2583,6 +2689,9 @@ function action()
 		st.clash_lat = clash_latency()
 		local mi = clash_manual_info()
 		if mi then st.manual_now = mi.now st.manual_sub = mi.sub st.manual_delay = mi.delay end
+		-- 状态页摘要（合并后；POST 后重渲染路径，与 page() 同口径）
+		local groups = clash_groups()
+		st.summary = clash_summary(groups, clash_scheme_now())
 		latency_history_snapshot(clash_proxies_doc())
 	end
 	luci.template.render("sing-box/sing-box", st)
