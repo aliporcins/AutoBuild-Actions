@@ -22,8 +22,11 @@ local MANUAL_STATE = "/etc/sing-box/manual-lock.json"  -- 锁定前原出口备�
 local SCHEME_TAG = "scheme"  -- 方案 A/B selector 的 tag（不重启切换方案用）
 local LAT_CACHE = "/tmp/sing-box-latency.json"  -- 延迟缓存（异步刷新，页面不阻塞）
 local LAT_LOCK = "/tmp/sing-box-latency.lock"  -- 延迟后台刷新锁（防并发，30 秒过期）
-local IP_CACHE = "/tmp/sing-box-ip.json"  -- IP 归属缓存（5 分钟，ip-api 免费限流 45 次/分钟）
+local IP_CACHE = "/tmp/sing-box-ip.json"  -- IP 归属缓存：成功值 5 分钟，直连/代理分开记新鲜度
+local IP_CACHE_TTL = 300  -- 成功结果缓存（ip-api 免费限流 45 次/分钟，缓存后远低于限流）
+local IP_FAIL_TTL = 30  -- 全部查不到时 30 秒内不再重查（防页面反复加载连续打失败的源）
 local CPU_CACHE = "/tmp/sing-box-cpu.json"  -- CPU 采样缓存（两次采样算使用率）
+local CHECK_CACHE = "/tmp/sing-box-check-cache.json"  -- check／version 缓存：check 按配置 md5、version 按二进制 mtime（见 get_state）
 local LAT_HIST_FILE = "/tmp/sing-box-latency-history.json"  -- 节点延迟历史（每节点最近 10 次变化点）+ 自动组换节点历史
 local TRAFFIC_ACCUM_FILE = "/tmp/sing-box-traffic-accum.json"  -- 按站点流量累加（过去 1 小时窗口，Top 10 用）
 local USERINFOFILE = "/etc/sing-box/sub-userinfo.json"  -- 订阅流量/到期（Subscription-Userinfo 响应头，刷新时更新）
@@ -210,6 +213,31 @@ local function current_scheme()
 	if out == MANUAL_TAG then return "manual" end
 	if out == "warp-masque" then return "a" end  -- 旧配置（未迁移）
 	if out == "other" then return "b" end  -- 旧配置
+	if out == "route-scheme" then
+		-- 已迁移到开关结构：route-scheme 开关的成员只有 {manual, scheme}，
+		-- 选中 scheme 时要再读一层 scheme 选择器（warp-masque/other）才能定 a/b。
+		local sys = require("luci.sys")
+		if sb_running() then
+			local now = clash_proxy_now("route-scheme")
+			if now == "manual" then return "manual" end
+			if now == "scheme" then
+				local snow = clash_proxy_now(SCHEME_TAG)
+				if snow == "warp-masque" then return "a" end
+				if snow == "other" then return "b" end
+			end
+		end
+		-- clash_api 读不到（如服务未运行）：以开关 default 为准；
+		-- default=scheme 时再以 scheme 选择器的 default 为准。
+		local sel = route_switch_find(cfg, "route-scheme")
+		local d = sel and sel.default or nil
+		if d == "manual" then return "manual" end
+		if d == "scheme" then
+			local sd = scheme_default(cfg)
+			if sd == "warp-masque" then return "a" end
+			if sd == "other" then return "b" end
+		end
+		return nil
+	end
 	if out ~= SCHEME_TAG then return nil end
 	-- 国外规则指 scheme 选择器：以 clash_api 的当前选中为准
 	local sys = require("luci.sys")
@@ -342,6 +370,10 @@ local function proc_uptime(pid)
 	return string.format("%d秒", sec)
 end
 
+-- 前向声明：get_state() 在 manual_is_locked 的定义之前就用到它
+--（Lua 的 local 只在声明之后可见；同 get_manual_nodes_list / rebuild_outbounds 的做法）
+local manual_is_locked
+
 local function get_state()
 	local uci = require("luci.model.uci").cursor()
 	local sys = require("luci.sys")
@@ -352,14 +384,45 @@ local function get_state()
 		pid = sb_run_pid() or ""
 		uptime = proc_uptime(pid)
 	end
-	local sb_version = (sys.exec(PROG .. " version 2>/dev/null") or ""):match("([^\n]*)") or ""
+	local sb_version = ""
 	local enabled = uci:get("sing-box", "main", "enabled") or "0"
 	local user = uci:get("sing-box", "main", "user") or "root"
 	local conffile = uci:get("sing-box", "main", "conffile") or CONFFILE
 	local md5 = (sys.exec("md5sum " .. conffile .. " 2>/dev/null") or ""):match("^(%x+)") or ""
 	local socks = sys.call("(ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null) | grep -q '127.0.0.1:1080'") == 0
 	local tun0 = sys.call("ip link show tun0 >/dev/null 2>&1") == 0
-	local check_ok = sys.call(PROG .. " check -c " .. conffile .. " >/dev/null 2>&1") == 0
+	-- 慢调用缓存（10991 调查：面板每次请求 get_state() 都起 sing-box check 约 0.80s、
+	-- version 约 0.43s，pgrep 偶尔看到两个 sing-box 进程；AP 面板同款做法）：
+	-- check 结果只与配置内容有关，按配置 md5 缓存；version 只与二进制有关，
+	-- 按二进制 mtime 缓存；配置／二进制一变即自动失效重跑。
+	local chk = read_json(CHECK_CACHE) or {}
+	local check_ok
+	if md5 ~= "" and chk.md5 == md5 and chk.check_ok ~= nil then
+		check_ok = chk.check_ok
+	else
+		check_ok = sys.call(PROG .. " check -c " .. conffile .. " >/dev/null 2>&1") == 0
+		chk.md5 = md5
+		chk.check_ok = check_ok
+		write_file(CHECK_CACHE, jsonc.stringify(chk))
+	end
+	-- 二进制 mtime 用 nixio.fs.stat 取（主路由无 stat 命令，与 AP 面板同款做法；
+	-- 取不到时退化为“有缓存版本即复用”）。
+	local ver_mtime = nil
+	do
+		local ok_nix, nixio = pcall(require, "nixio")
+		if ok_nix and nixio and nixio.fs and nixio.fs.stat then
+			local stt = nixio.fs.stat(PROG)
+			if stt then ver_mtime = stt.mtime end
+		end
+	end
+	if tostring(chk.ver_mtime) == tostring(ver_mtime) and chk.version and chk.version ~= "" then
+		sb_version = chk.version
+	else
+		sb_version = (sys.exec(PROG .. " version 2>/dev/null") or ""):match("([^\n]*)") or ""
+		chk.ver_mtime = ver_mtime
+		chk.version = sb_version
+		write_file(CHECK_CACHE, jsonc.stringify(chk))
+	end
 	local config_text = read_file(conffile) or ""
 	local cfg = read_json(conffile)
 	local n_out = 0
@@ -387,7 +450,7 @@ local function get_state()
 		n_out = n_out, n_rules = n_rules, default_out = default_out,
 		lat_google = lat_google, lat_yt = lat_yt, lat_baidu = lat_baidu, lat_github = lat_github,
 		scheme = current_scheme(), sub_auto = sub_auto_enabled(),
-		manual_locked = (function() local _c = cfg local _i = _c and foreign_rule_index(_c) if _i and _c.route.rules[_i].outbound == MANUAL_TAG then return true end return false end)(),
+		manual_locked = manual_is_locked(cfg),
 		sub_log = sub_refresh_log_tail(),
 		scheme_a_name = scheme_a_name, scheme_b_name = scheme_b_name,
 	}
@@ -489,13 +552,111 @@ local function clash_groups()
 		local p = doc.proxies[name]
 		if p then
 			local delay = nil
-			if p.history and p.history[1] and p.history[1].delay then
+			if p.history and p.history[1] then
 				delay = p.history[1].delay
 			end
+			-- now 一律返回（节点页表与状态页摘要都显示 now；history 为空时 delay 为 nil，
+			-- 两处都显示“测速中…”，不再一处藏节点、一处显示）
 			groups[#groups + 1] = { name = name, now = p.now or "", delay = delay, sub = submap[p.now or ""] or "" }
 		end
 	end
 	return groups
+end
+
+-- 推荐节点：每组按延迟历史平均延迟最低且稳定者；不达标则该组无推荐，不回落 now。
+-- doc：/proxies 文档；tags：延迟历史文件 tags 段；submap：tag->订阅映射（nodes.json）。
+-- 入选门槛：成功测速 >= 3 次、成功率 >= 70%、且最近一次样本成功（当前没死）。
+-- 只考虑订阅节点（submap 里有归属的）；warp-masque 等非订阅出站不参与。
+-- 平均延迟取整（ms）。返回 { [组名] = { node=..., avg=..., ok=..., n=..., sub=... } }；
+-- 无推荐的组不在表里。
+local RECOMM_MIN_OK = 3
+local RECOMM_MIN_RATE = 0.7
+local function group_recommendations(doc, tags, submap)
+	local recs = {}
+	if type(doc) ~= "table" or type(doc.proxies) ~= "table" then return recs end
+	if type(tags) ~= "table" then tags = {} end
+	if type(submap) ~= "table" then submap = {} end
+	for _, g in ipairs({ "us", "hk", "jp", "tw", "sg", "other", "apro" }) do
+		local p = doc.proxies[g]
+		local members = (p and p.all) or {}
+		local best = nil
+		for _, m in ipairs(members) do
+			if submap[m] then
+				local list = tags[m]
+				if type(list) == "table" and #list > 0 then
+					local n, ok, sum = 0, 0, 0
+					for _, s in ipairs(list) do
+						n = n + 1
+						if s.d ~= nil then ok = ok + 1 sum = sum + s.d end
+					end
+					local last = list[#list]
+					if ok >= RECOMM_MIN_OK and last and last.d ~= nil and (ok / n) >= RECOMM_MIN_RATE then
+						local avg = math.floor(sum / ok + 0.5)
+						if not best or avg < best.avg or (avg == best.avg and ok > best.ok) then
+							best = { node = m, avg = avg, ok = ok, n = n, sub = submap[m] }
+						end
+					end
+				end
+			end
+		end
+		if best then recs[g] = best end
+	end
+	return recs
+end
+
+-- 推荐节点合并（供 traffic 动作）：把 group_recommendations 的结果并进 groups，
+-- 每组加 rec/rec_avg/rec_n/rec_ok/rec_sub；不达标的组无推荐字段。
+-- 注意：action() 的 upvalue 已满 60（Lua 5.1 上限），此处必须用模块级函数
+-- （全局查找，不占 upvalue），合并循环不能直接写进 action() 里。
+function merge_recommendations(groups, lat_hist)
+	local recs = group_recommendations(clash_proxies_doc(), lat_hist, node_sub_map())
+	for _, g in ipairs(groups) do
+		local r = recs[g.name]
+		if r then
+			g.rec = r.node
+			g.rec_avg = r.avg
+			g.rec_n = r.n
+			g.rec_ok = r.ok
+			g.rec_sub = r.sub
+		end
+	end
+end
+
+-- 状态页摘要（合并后）：方案出口实际节点 + AI（us 组）当前节点。
+-- 与节点页“当前选中节点”表同源（都取 clash_groups() 的 now），两处说法一致。
+-- groups 为 clash_groups() 的返回值；scheme_now 为 clash_scheme_now() 的返回值。
+-- 返回 { scheme_kind="group"|"warp", scheme_label, scheme_node, scheme_sub, scheme_delay,
+--         ai_label="美国组", ai_node, ai_sub, ai_delay }；缺关键数据时返回 nil。
+-- scheme_sub/ai_sub 取自对应组的 sub（nodes.json 的 tag->订阅映射，与节点页表同源）；
+-- scheme=warp-masque 时 scheme_sub 为 ""（warp 不是订阅节点，不画徽章）。
+local function clash_summary(groups, scheme_now)
+	if type(groups) ~= "table" or scheme_now == nil or scheme_now == "" then return nil end
+	local by_name = {}
+	for _, g in ipairs(groups) do by_name[g.name] = g end
+	local s = {}
+	if scheme_now == "warp-masque" then
+		s.scheme_kind = "warp"
+		s.scheme_label = "warp-masque"
+		s.scheme_node = "warp-masque"
+		s.scheme_sub = ""
+		s.scheme_delay = nil
+	else
+		local g = by_name[scheme_now]
+		if not g then return nil end
+		local label = ({us="美国",hk="香港",jp="日本",tw="台湾",sg="新加坡",other="其他",apro="apro"})[scheme_now] or scheme_now
+		s.scheme_kind = "group"
+		s.scheme_label = label .. "组"
+		s.scheme_node = (g.now ~= nil and g.now ~= "") and g.now or "—"
+		s.scheme_sub = g.sub or ""
+		s.scheme_delay = g.delay
+	end
+	local us = by_name["us"]
+	if not us then return nil end
+	s.ai_label = "美国组"
+	s.ai_node = (us.now ~= nil and us.now ~= "") and us.now or "—"
+	s.ai_sub = us.sub or ""
+	s.ai_delay = us.delay
+	return s
 end
 
 -- 实时连接（Clash API /connections）：每条连接的来源、目标与所走代理
@@ -753,28 +914,93 @@ local function runtime_stats()
 	}
 end
 
--- IP 地址：直连 IP（myip.ipip.net，国内服务，走直连）与代理 IP（ip-api 经 SOCKS，走代理出口）
--- 结果缓存 5 分钟（IP 不常变；ip-api 免费限流 45 次/分钟，缓存后远低于限流）
-local function ip_info()
-	local cached = read_json(IP_CACHE)
-	if cached and cached.ts and (os.time() - cached.ts) < 300 then
-		return cached
+-- 代理 IP 主源：ip-api.com 经 SOCKS，lang=zh-CN 取中文归属地（免费版只支持 http，不支持 https）
+-- 失败等 1 秒重试一次（偶发抖动当场过去）；两次都失败回 nil，由调用方回落备用源
+local function ip_proxy_via_ipapi(sys)
+	local url = "http://ip-api.com/json/?lang=zh-CN&fields=status,country,regionName,city,isp,query"
+	for attempt = 1, 2 do
+		local body = sys.exec("curl -s --max-time 8 --socks5-hostname 127.0.0.1:1080 '" .. url .. "' 2>/dev/null") or ""
+		local ok, doc = pcall(jsonc.parse, body)
+		if ok and doc and doc.status == "success" and doc.query then
+			local loc = doc.country or ""
+			if doc.city and doc.city ~= "" and doc.city ~= doc.country then loc = loc .. " " .. doc.city end
+			if doc.isp and doc.isp ~= "" then loc = loc .. " " .. doc.isp end
+			loc = loc:gsub("^%s+", ""):gsub("%s+$", "")
+			return {ip = doc.query, loc = loc}
+		end
+		if attempt == 1 then sys.call("sleep 1") end
 	end
+	return nil
+end
+
+-- 代理 IP 备用源：Cloudflare trace 经同一 SOCKS 出口（只取 ip= 与 loc= 两行，无 ISP 信息）
+local CF_LOC_ZH = {HK = "香港", US = "美国", JP = "日本", SG = "新加坡", TW = "台湾", MO = "澳门", KR = "韩国"}
+local function ip_proxy_via_cftrace(sys)
+	local body = sys.exec("curl -s --max-time 8 --socks5-hostname 127.0.0.1:1080 https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null") or ""
+	local ip = body:match("ip=([^\r\n]+)")
+	if ip then ip = ip:gsub("%s+$", "") end
+	if not ip or ip == "" or (not ip:find(".", 1, true) and not ip:find(":", 1, true)) then return nil end
+	local code = body:match("loc=(%u+)")
+	local loc = (code and CF_LOC_ZH[code]) or code or ""
+	if loc ~= "" then loc = loc .. "（备用源）" else loc = "备用源" end
+	return {ip = ip, loc = loc}
+end
+
+-- IP 地址：直连 IP（myip.ipip.net，国内服务，走直连）与代理 IP（ip-api 经 SOCKS，走代理出口）
+-- 缓存按直连/代理分开记新鲜度（各自带 ts；旧缓存只有顶层 ts 时用顶层 ts 兜底）。
+-- 失败不污染成功值：查不到时保留上一次的好值并标 stale=true（页面显示“（上次）”）；
+-- 全部查不到才记 proxy_fail_ts，30 秒内不再重查。force=true 时跳过缓存与失败节流、实时重查。
+local function ip_info(force)
+	local cached = read_json(IP_CACHE)
+	local now = os.time()
+	local function part_ts(part)
+		if part and part.ts then return part.ts end
+		if cached and cached.ts then return cached.ts end
+		return nil
+	end
+	local d_old = cached and cached.direct or nil
+	local p_old = cached and cached.proxy or nil
+	local d_ts, p_ts = part_ts(d_old), part_ts(p_old)
+	local d_fresh = (not force) and d_old and d_old.ip and d_ts and (now - d_ts) < IP_CACHE_TTL
+	local p_fresh = (not force) and p_old and p_old.ip and p_ts and (now - p_ts) < IP_CACHE_TTL
+	if d_fresh and p_fresh then return cached end
 	local sys = require("luci.sys")
-	local out = {ts = os.time()}
-	-- 直连：myip.ipip.net 返回“当前 IP：x 来自于：y”（中文归属地）
-	local direct = (sys.exec("curl -s --max-time 8 https://myip.ipip.net 2>/dev/null") or ""):gsub("%s+$", "")
-	local dip, dloc = direct:match("当前 IP：([%d%.]+)%s+来自于：(.+)")
-	if dip then out.direct = {ip = dip, loc = (dloc or ""):gsub("%s+$", "")} end
-	-- 代理：ip-api.com 经 SOCKS，lang=zh-CN 取中文归属地（免费版只支持 http，不支持 https）
-	local proxy_body = sys.exec("curl -s --max-time 8 --socks5-hostname 127.0.0.1:1080 'http://ip-api.com/json/?lang=zh-CN&fields=status,country,regionName,city,isp,query' 2>/dev/null") or ""
-	local ok, doc = pcall(jsonc.parse, proxy_body)
-	if ok and doc and doc.status == "success" and doc.query then
-		local loc = doc.country or ""
-		if doc.city and doc.city ~= "" and doc.city ~= doc.country then loc = loc .. " " .. doc.city end
-		if doc.isp and doc.isp ~= "" then loc = loc .. " " .. doc.isp end
-		loc = loc:gsub("^%s+", ""):gsub("%s+$", "")
-		out.proxy = {ip = doc.query, loc = loc}
+	local out = {ts = now}
+	-- 直连：只在不新鲜时重查；失败保留旧值（标 stale）
+	if d_fresh then
+		out.direct = {ip = d_old.ip, loc = d_old.loc or "", ts = d_ts}
+	else
+		local direct = (sys.exec("curl -s --max-time 8 https://myip.ipip.net 2>/dev/null") or ""):gsub("%s+$", "")
+		local dip, dloc = direct:match("当前 IP：([%d%.]+)%s+来自于：(.+)")
+		if dip then
+			out.direct = {ip = dip, loc = (dloc or ""):gsub("%s+$", ""), ts = now}
+		elseif d_old and d_old.ip then
+			out.direct = {ip = d_old.ip, loc = d_old.loc or "", ts = d_ts, stale = true}
+		end
+	end
+	-- 代理：只在不新鲜时重查；失败重试一次→回落 Cloudflare trace→仍失败保留旧值（标 stale）
+	if p_fresh then
+		out.proxy = {ip = p_old.ip, loc = p_old.loc or "", ts = p_ts}
+	else
+		local p_fail_ts = cached and cached.proxy_fail_ts or nil
+		local throttled = (not force) and p_fail_ts and (now - p_fail_ts) < IP_FAIL_TTL
+		if throttled then
+			out.proxy_fail_ts = p_fail_ts
+			if p_old and p_old.ip then
+				out.proxy = {ip = p_old.ip, loc = p_old.loc or "", ts = p_ts, stale = true}
+			end
+		else
+			local got = ip_proxy_via_ipapi(sys) or ip_proxy_via_cftrace(sys)
+			if got then
+				got.ts = now
+				out.proxy = got
+			else
+				if p_old and p_old.ip then
+					out.proxy = {ip = p_old.ip, loc = p_old.loc or "", ts = p_ts, stale = true}
+				end
+				out.proxy_fail_ts = now
+			end
+		end
 	end
 	write_file(IP_CACHE, jsonc.stringify(out))
 	return out
@@ -881,8 +1107,19 @@ local function manual_write_state(doc)
 	return write_file(MANUAL_STATE, jsonc.stringify(doc, true))
 end
 
-local function manual_is_locked(cfg)
+-- 删除锁文件（恢复自动后调用）。全局函数：不占 action() 的 upvalue。
+function manual_remove_state()
+	os.remove(MANUAL_STATE)
+end
+
+-- 锁定态判定（兼容新旧两种结构；定义见文件前部的 local manual_is_locked 前向声明）：
+-- 已迁移到开关结构：锁定 = 三个开关的 default 均为 manual（重启后仍有效）；
+-- 未迁移（旧结构）：外国规则指 manual。
+function manual_is_locked(cfg)
 	if not cfg then return false end
+	if route_switches_present(cfg) then
+		return route_switches_default_locked(cfg)
+	end
 	local idx = foreign_rule_index(cfg)
 	if not idx then return false end
 	return (cfg.route.rules[idx].outbound or "") == MANUAL_TAG
@@ -908,8 +1145,9 @@ local function manual_proxy_rules(cfg)
 	return found
 end
 
--- 确保 manual selector 存在（含全部订阅节点 + warp-masque 可选项）；缺失时新建
-local function manual_ensure_selector(cfg, default_node)
+-- manual 选择器的应有成员：配置里全部 vless/trojan/anytls 出站 tag（排序）＋ "warp-masque"。
+-- 全局函数（不加 local）：action() 的 upvalue 已满 60，全局查找不占 upvalue（同 merge_recommendations）。
+function manual_member_tags(cfg)
 	local tags = {}
 	for _, ob in ipairs(cfg.outbounds or {}) do
 		if ob.type == "vless" or ob.type == "trojan" or ob.type == "anytls" then
@@ -918,16 +1156,39 @@ local function manual_ensure_selector(cfg, default_node)
 	end
 	table.sort(tags)
 	tags[#tags + 1] = "warp-masque"
+	return tags
+end
+
+-- 节点是否在 manual 选择器的应有成员里（订阅刷新后改名/删节点即不在）。
+-- 全局函数（同上，不占 action() 的 upvalue）。
+function manual_has_node(cfg, node)
+	for _, t in ipairs(manual_member_tags(cfg)) do
+		if t == node then return true end
+	end
+	return false
+end
+
+-- 确保 manual selector 存在（含全部订阅节点 + warp-masque 可选项）；缺失时新建
+local function manual_ensure_selector(cfg, default_node)
+	local tags = manual_member_tags(cfg)
 	local sel = nil
 	for _, ob in ipairs(cfg.outbounds or {}) do
 		if ob.tag == MANUAL_TAG and ob.type == "selector" then sel = ob break end
 	end
 	if not sel then
-		sel = { type = "selector", tag = MANUAL_TAG, outbounds = tags, default = default_node or tags[1] }
+		-- default_node 不在成员列表时不采纳（取 tags[1]，不把不存在的 tag 写进 default）
+		local def = default_node
+		if not def or def == "" or not manual_has_node(cfg, def) then def = tags[1] end
+		sel = { type = "selector", tag = MANUAL_TAG, outbounds = tags, default = def }
 		cfg.outbounds[#cfg.outbounds + 1] = sel
 	else
 		sel.outbounds = tags
-		if default_node and default_node ~= "" then sel.default = default_node end
+		-- default_node 不在成员列表时不采纳：沿用原 default（须也在成员里），否则取 tags[1]
+		if default_node and default_node ~= "" and manual_has_node(cfg, default_node) then
+			sel.default = default_node
+		elseif not manual_has_node(cfg, sel.default) then
+			sel.default = tags[1]
+		end
 	end
 	return sel
 end
@@ -1034,6 +1295,193 @@ local function clash_set_manual(node)
 end
 
 
+-- ---------- 开关选择器（切回自动不重启） ----------
+-- 结构：ai/github 规则→route-us，sogou 规则→route-hk，
+-- foreign/gstatic 规则与 route.final→route-scheme；
+-- 每个开关是 2 成员 selector {manual, <自动目标>}。
+-- 锁定＝3 次 Clash API PUT 把开关拨到 manual；恢复＝拨回各自自动目标，
+-- 全程不改配置、不重启。开关的 config 内 default 跟随锁定态
+-- （锁定=manual、解锁=自动目标），只保存不重启，重启后仍回到锁定/自动态；
+-- 订阅刷新原样保留 selector（rebuild_outbounds 按类型保留，selector 不在排除之列）。
+-- 全部是全局函数：action() 的 upvalue 已满 60，全局查找不占 upvalue
+-- （同 manual_member_tags / merge_recommendations 的写法）。
+
+-- 开关定义：tag 与自动目标（锁定时的目标固定为 manual）
+local ROUTE_SWITCHES = {
+	{ tag = "route-us", auto = "us" },
+	{ tag = "route-hk", auto = "hk" },
+	{ tag = "route-scheme", auto = "scheme" },
+}
+
+-- 找配置里的一个开关选择器（按 tag）
+function route_switch_find(cfg, tag)
+	if not cfg or not cfg.outbounds then return nil end
+	for _, ob in ipairs(cfg.outbounds) do
+		if ob.tag == tag and ob.type == "selector" then return ob end
+	end
+	return nil
+end
+
+-- 配置是否已迁移到开关结构（外国规则与 final 均指 route-scheme，且 3 个开关都在）
+function route_switches_present(cfg)
+	if not cfg or not cfg.route then return false end
+	local proxy = manual_proxy_rules(cfg)
+	if not proxy.foreign or proxy.foreign.outbound ~= "route-scheme" then return false end
+	if (cfg.route.final or "") ~= "route-scheme" then return false end
+	for _, sw in ipairs(ROUTE_SWITCHES) do
+		if not route_switch_find(cfg, sw.tag) then return false end
+	end
+	return true
+end
+
+-- 开关的 default 是否全部为 manual（即锁定态；重启后仍有效）
+function route_switches_default_locked(cfg)
+	for _, sw in ipairs(ROUTE_SWITCHES) do
+		local sel = route_switch_find(cfg, sw.tag)
+		if not sel or sel.default ~= "manual" then return false end
+	end
+	return true
+end
+
+-- 运行态：3 个开关的当前选中是否全部为 manual（Clash API 读不到时返回 nil）
+function route_switches_runtime_locked()
+	local doc = clash_proxies_doc()
+	if not doc or not doc.proxies then return nil end
+	for _, sw in ipairs(ROUTE_SWITCHES) do
+		local p = doc.proxies[sw.tag]
+		if not p or p.now ~= "manual" then return false end
+	end
+	return true
+end
+
+-- 确保 3 个开关选择器存在（成员固定 {manual, 自动目标}），并按锁定态同步 default；
+-- 缺失时新建。只改内存里的 cfg 表，不保存（调用方保存）。
+function route_switches_ensure(cfg, locked)
+	for _, sw in ipairs(ROUTE_SWITCHES) do
+		local sel = route_switch_find(cfg, sw.tag)
+		local def = locked and "manual" or sw.auto
+		if not sel then
+			sel = { type = "selector", tag = sw.tag, outbounds = { "manual", sw.auto }, default = def }
+			cfg.outbounds[#cfg.outbounds + 1] = sel
+		else
+			sel.outbounds = { "manual", sw.auto }
+			sel.default = def
+		end
+	end
+end
+
+-- 一次性装机迁移：把规则与 final 改指开关（ai/github→route-us、sogou→route-hk、
+-- foreign/gstatic→route-scheme、final→route-scheme），开关 default 跟随当前锁定态；
+-- 已锁定且有锁文件时，把锁文件里的 orig 改写为开关 tag（恢复时指回开关，不破坏结构）。
+-- 只改配置并保存，不重启（调用方重启一次生效）。已迁移时直接返回 true。
+function route_switch_migrate(cfg)
+	if route_switches_present(cfg) then return true, nil end
+	local proxy = manual_proxy_rules(cfg)
+	local locked = manual_is_locked(cfg)
+	local state = manual_read_state()
+	if locked and state then
+		state.ai = "route-us"
+		state.github = "route-us"
+		state.sogou = "route-hk"
+		state.foreign = "route-scheme"
+		state.gstatic = "route-scheme"
+		state.final = "route-scheme"
+		manual_write_state(state)
+	end
+	if proxy.ai then cfg.route.rules[proxy.ai.idx].outbound = "route-us" end
+	if proxy.github then cfg.route.rules[proxy.github.idx].outbound = "route-us" end
+	if proxy.sogou then cfg.route.rules[proxy.sogou.idx].outbound = "route-hk" end
+	if proxy.foreign then cfg.route.rules[proxy.foreign.idx].outbound = "route-scheme" end
+	if proxy.gstatic then cfg.route.rules[proxy.gstatic.idx].outbound = "route-scheme" end
+	if cfg.route then cfg.route.final = "route-scheme" end
+	route_switches_ensure(cfg, locked)
+	return save_config_checked(cfg)
+end
+
+-- Clash API：读一个 selector 当前选中（复用本请求已抓的 /proxies 文档）
+function clash_proxy_now(tag)
+	local doc = clash_proxies_doc()
+	if not doc then return nil end
+	local p = doc.proxies[tag]
+	if not p then return nil end
+	return p.now or nil
+end
+
+-- Clash API：把一个 selector 切到指定出口（不重启），读回核对；
+-- PUT 或读回失败都重试一次（共 2 次），仍失败返回 false。
+function clash_set_proxy(tag, target)
+	local sys = require("luci.sys")
+	local esc = target:gsub("\\", "\\\\"):gsub('"', '\\"')
+	local body = '{"name":"' .. esc .. '"}'
+	local tmp = "/tmp/sb-proxy-set.json"
+	if not write_file(tmp, body) then return false, "写临时文件失败" end
+	local last_err = nil
+	for _ = 1, 2 do
+		local code = sys.exec("curl -s --max-time 5 -X PUT -H 'Content-Type: application/json' --data-binary @" .. tmp .. " -o /dev/null -w '%{http_code}' http://" .. CLASH_API .. "/proxies/" .. tag .. " 2>/dev/null") or ""
+		code = code:gsub("%s+$", "")
+		if code == "204" or code == "200" then
+			clash_cache_reset()
+			local now = clash_proxy_now(tag)
+			if now == target then
+				os.remove(tmp)
+				return true, nil
+			end
+			last_err = "切换未生效（当前仍为 " .. (now or "未知") .. "）"
+		else
+			last_err = "clash_api 返回 HTTP " .. (code ~= "" and code or "无响应")
+		end
+	end
+	os.remove(tmp)
+	return false, last_err
+end
+
+-- 把 3 个开关拨到目标态（locked=true 拨 manual，false 拨各自自动目标）；
+-- 先读当前选中，只拨不在目标态的；逐个读回核对，失败重试一次；
+-- 返回 ok, err（err 含失败的开关名；已成功的开关保持已拨态，重试可补齐，
+-- 防半截状态靠报错可见＋重试收敛）。
+function route_switches_set(locked)
+	local failed = {}
+	for _, sw in ipairs(ROUTE_SWITCHES) do
+		local target = locked and "manual" or sw.auto
+		local now = clash_proxy_now(sw.tag)
+		if now ~= target then
+			local ok, err = clash_set_proxy(sw.tag, target)
+			if not ok then failed[#failed + 1] = sw.tag .. "（" .. (err or "切换失败") .. "）" end
+		end
+	end
+	if #failed > 0 then
+		return false, "开关切换失败：" .. table.concat(failed, "、")
+	end
+	return true, nil
+end
+
+-- 锁定时的配置同步（只保存不重启）：开关 default 置 manual、manual 选择器
+-- default 置锁定节点、锁文件记 orig 为开关 tag 并记 node 为锁定节点
+-- （回落逻辑靠锁文件里的 node 找被删的节点）。
+-- 返回 ok, err。
+function route_switches_lock_config(cfg, node)
+	route_switches_ensure(cfg, true)
+	manual_ensure_selector(cfg, node)
+	local orig = manual_read_state()
+	if not orig then
+		orig = {
+			ai = "route-us", github = "route-us", sogou = "route-hk",
+			foreign = "route-scheme", gstatic = "route-scheme", final = "route-scheme",
+		}
+	end
+	orig.node = node
+	manual_write_state(orig)
+	return save_config_checked(cfg)
+end
+
+-- 恢复时的配置同步（只保存不重启）：开关 default 拨回各自自动目标。
+-- 返回 ok, err。
+function route_switches_unlock_config(cfg)
+	route_switches_ensure(cfg, false)
+	return save_config_checked(cfg)
+end
+
+
 -- ---------- 节点延迟历史（功能 1） ----------
 -- 实测结论（2026-11-29）：sing-box 的 /proxies history 每代理只保留最新 1 条，
 -- 且只在延迟变化时才更新（HK 06 的 58ms 从 04:00 重启后 6.5 小时未变，
@@ -1126,6 +1574,9 @@ function page()
 		st.clash_lat = clash_latency()
 		local mi = clash_manual_info()
 		if mi then st.manual_now = mi.now st.manual_sub = mi.sub st.manual_delay = mi.delay end
+		-- 状态页摘要（合并后；只在运行态传；锁定模式视图不渲染）
+		local groups = clash_groups()
+		st.summary = clash_summary(groups, clash_scheme_now())
 		latency_history_snapshot(clash_proxies_doc())
 	end
 	luci.template.render("sing-box/sing-box", st)
@@ -1372,10 +1823,50 @@ local function rebuild_with_manual()
 	return rebuild_outbounds(all_nodes)
 end
 
+-- 订阅更新后同步 manual 成员：始终重建 manual 选择器的成员列表
+-- （新节点进、已删节点出，否则 dangling 引用会让 sing-box check 失败）；
+-- 锁定的节点被订阅移除时回落（同地区节点优先，否则 warp-masque）。
+-- 注意：锁文件在这里不写，由调用方在配置保存成功后写（保存失败时不写，
+-- 锁文件与配置不脱节）。
+-- 返回回落信息（无回落时 nil）：{ removed = 旧节点, fallback = 新节点 }。
+-- 全局函数（同 manual_member_tags，不占 action() 的 upvalue）。
+function manual_sync_members(cfg)
+	-- 始终重建成员列表，保持当前 default（仍在成员里才保留，否则取首个节点）
+	local sel = nil
+	for _, ob in ipairs(cfg.outbounds or {}) do
+		if ob.tag == MANUAL_TAG and ob.type == "selector" then sel = ob break end
+	end
+	manual_ensure_selector(cfg, sel and sel.default or nil)
+	local state = manual_read_state()
+	if not state then return nil end
+	local node = (state.node or ""):gsub("^%s*(.-)%s*$", "%1")
+	if node == "" then return nil end
+	if manual_has_node(cfg, node) then return nil end
+	local fb = manual_fallback_node(cfg, node) or "warp-masque"
+	manual_ensure_selector(cfg, fb)
+	return { removed = node, fallback = fb }
+end
+
+-- 找回落节点：与被删节点同地区（group_of）的节点优先，否则返回 nil
+-- （调用方改用 warp-masque）。全局函数（同上）。
+function manual_fallback_node(cfg, removed)
+	local tags = manual_member_tags(cfg)
+	if #tags == 0 then return nil end
+	local g = group_of(removed)
+	if g then
+		for _, t in ipairs(tags) do
+			if group_of(t) == g then return t end
+		end
+	end
+	return nil
+end
+
+
 -- 用新节点集重建 outbounds（vless/trojan/anytls + 7 个 urltest 组）并写回 config；
 -- apro 订阅的节点只进 apro 组，不进地区组（现有地区组与流量走向保持原样）；
 -- 保留 warp-masque / direct / block 与 route.rules / dns / inbounds 原样。
--- 返回 true/false, errmsg, 统计
+-- 返回 true/false, errmsg, 统计, 回落信息
+-- （锁定的节点被订阅移除时为 {removed = 旧节点, fallback = 新节点}，否则 nil）。
 -- all_nodes 里的 outbound 可带 _sub（订阅名，仅用于 nodes.json，写配置前剥离）。
 function rebuild_outbounds(all_nodes)
 	local cfg = read_json(CONFFILE)
@@ -1416,11 +1907,13 @@ function rebuild_outbounds(all_nodes)
 		new_out[#new_out + 1] = clean
 	end
 	for _, g in ipairs({"us", "hk", "jp", "tw", "sg", "other", "apro"}) do
-		if #groups[g] > 0 then
-			-- us / other 组保留 warp-masque 兜底（订阅节点全挂时自动切 warp）；apro 组不加
+		-- 6 个地区组永远建组（0 节点时只剩 warp-masque 兜底）：删掉唯一提供某地区
+		-- 节点的订阅也不会让该组被 dropped，sing-box check 不会拦下；
+		-- apro 组无规则指它，空了仍 dropped（不建组）。
+		if #groups[g] > 0 or g ~= "apro" then
 			local members = {}
 			for _, t in ipairs(groups[g]) do members[#members + 1] = t end
-			if g == "us" or g == "other" then members[#members + 1] = "warp-masque" end
+			if g ~= "apro" then members[#members + 1] = "warp-masque" end
 			new_out[#new_out + 1] = {
 				type = "urltest", tag = g,
 				outbounds = members,
@@ -1438,8 +1931,16 @@ function rebuild_outbounds(all_nodes)
 		end
 	end
 	cfg.outbounds = new_out
+	-- 订阅刷新后同步 manual 成员：锁定的节点被订阅移除时回落
+	-- （同地区节点优先，否则 warp-masque），回落信息作第 4 个返回值带出。
+	local fb_info = manual_sync_members(cfg)
 	local ok, err = save_config_checked(cfg)
 	if not ok then return false, err, nil end
+	-- 配置保存成功后，再把回落写进锁文件（保存失败时不写，锁文件与配置不脱节）
+	if fb_info then
+		local st = manual_read_state()
+		if st then st.node = fb_info.fallback; manual_write_state(st) end
+	end
 	-- 更新 nodes.json（与沙箱 gen-config.py 同结构，供节点页用，不含凭证）
 	local sub_count = {}
 	for _, ob in ipairs(kept) do
@@ -1479,13 +1980,14 @@ function rebuild_outbounds(all_nodes)
 	write_file(NODESFILE, jsonc.stringify(nodes_doc, true))
 	local stats = {total = #kept}
 	for _, g in ipairs({"us", "hk", "jp", "tw", "sg", "other", "apro"}) do stats[g] = #groups[g] end
-	return true, nil, stats
+	return true, nil, stats, fb_info
 end
 
 -- 拉取全部订阅并重建节点（手动刷新与 cron 自动更新共用）。
--- 返回 ok, errmsg, stats, failed, zero, preserved：
+-- 返回 ok, errmsg, stats, failed, zero, preserved, fb_info：
 -- failed 为拉取失败的订阅名，zero 为拉取成功但解析出 0 个节点的订阅名，
--- preserved 为失败/0节点订阅保留的旧节点数（tag -> 数量）。
+-- preserved 为失败/0节点订阅保留的旧节点数（tag -> 数量），
+-- fb_info 为锁定的节点被订阅移除时的回落信息 {removed, fallback}（无回落时 nil）。
 -- 失败/0节点的订阅保留其旧节点（订阅方临时故障不应清空节点，urltest 会自动跳过死节点）；
 -- 全部失败或 0 节点时不改配置（保旧配置）。
 function refresh_all_subscriptions()
@@ -1567,7 +2069,7 @@ function refresh_all_subscriptions()
 	for _, ob in ipairs(get_manual_nodes_parsed()) do
 		all_nodes[#all_nodes + 1] = ob
 	end
-	local ok, err, stats = rebuild_outbounds(all_nodes)
+	local ok, err, stats, fb_info = rebuild_outbounds(all_nodes)
 	if not ok then return false, err, nil, failed, {}, preserved end
 	-- 订阅流量/到期：只更新本次拉到响应头的订阅，失败的保留旧数据（不清空）
 	local ui_old = get_userinfo()
@@ -1577,7 +2079,7 @@ function refresh_all_subscriptions()
 	for _, s in ipairs(subs) do
 		if per_sub[s.tag] == 0 then zero[#zero + 1] = s.tag end
 	end
-	return true, nil, stats, failed, zero, preserved
+	return true, nil, stats, failed, zero, preserved, fb_info
 end
 
 -- ---------- 动作 ----------
@@ -1948,6 +2450,8 @@ function action()
 	elseif act == "traffic" then
 		-- 当前选中节点 + 实时连接：返回 JSON，页面用 AJAX 刷新
 		local doc = { groups = clash_groups() or {}, connections = clash_connections() or {} }
+		-- 状态页摘要用（traffic 轮询带回，10 秒刷新）；节点页表仍用 doc.groups
+		doc.summary = clash_summary(doc.groups, clash_scheme_now())
 		-- 锁定态“当前模式”行的订阅/延迟也随这路刷新走（不用锁定那一刻的快照）；
 		-- 只在真正锁定时才回 manual，避免未锁定也覆盖 A/B 行
 		local tcfg = read_json(CONFFILE)
@@ -1961,6 +2465,9 @@ function action()
 		local hist = read_json(LAT_HIST_FILE) or {}
 		doc.switches = (type(hist) == "table" and hist.switches) or {}
 		doc.lat_hist = (type(hist) == "table" and hist.tags) or {}
+		-- 推荐节点（节点页表用）：基于刚快照过的延迟历史；不达标的组无推荐字段。
+		-- now/delay 原字段保留（状态页摘要与其它口径不受影响）。
+		merge_recommendations(doc.groups, doc.lat_hist)
 		http.prepare_content("application/json")
 		http.write_json(doc)
 		return
@@ -1971,8 +2478,8 @@ function action()
 		http.write_json(doc)
 		return
 	elseif act == "ip" then
-		-- IP 地址：直连 IP 与代理 IP（带 5 分钟缓存），返回 JSON
-		local doc = ip_info()
+		-- IP 地址：直连 IP 与代理 IP（成功缓存 5 分钟；?force=1 跳过缓存实时查）
+		local doc = ip_info(http.formvalue("force") == "1")
 		http.prepare_content("application/json")
 		http.write_json(doc)
 		return
@@ -2195,13 +2702,16 @@ function action()
 			else st.errmsg = "没有输入节点链接，未添加。" end
 		elseif write_file(MANUAL_NODES_FILE, table.concat(existing, "\n") .. "\n") then
 			sys.call("chmod 600 " .. MANUAL_NODES_FILE .. " 2>/dev/null")
-			local ok, err = rebuild_with_manual()
+			local ok, err, _, fb_info = rebuild_with_manual()
 			if not ok then
 				st.errmsg = "节点已写入文件，但重建配置失败（" .. (err or "未知错误") .. "），配置未改动。"
 			else
 				local msg = "已添加 " .. added .. " 条手动节点，配置已校验通过并保存；服务正在运行时请点“重启”生效。"
 				if bad > 0 then msg = msg .. "（" .. bad .. " 条格式不支持已跳过）" end
 				if dup > 0 then msg = msg .. "（" .. dup .. " 条重复已跳过）" end
+				if fb_info and fb_info.removed then
+					msg = msg .. "锁定的节点“" .. fb_info.removed .. "”已被订阅移除，已切到“" .. fb_info.fallback .. "”。"
+				end
 				st.message = msg
 			end
 		else
@@ -2226,17 +2736,21 @@ function action()
 			st.errmsg = "未找到手动节点“" .. tag .. "”。"
 		elseif write_file(MANUAL_NODES_FILE, table.concat(kept, "\n") .. (#kept > 0 and "\n" or "")) then
 			sys.call("chmod 600 " .. MANUAL_NODES_FILE .. " 2>/dev/null")
-			local ok, err = rebuild_with_manual()
+			local ok, err, _, fb_info = rebuild_with_manual()
 			if not ok then
 				st.errmsg = "节点已从文件删除，但重建配置失败（" .. (err or "未知错误") .. "），配置未改动。"
 			else
-				st.message = "手动节点“" .. tag .. "”已删除，配置已校验通过并保存；服务正在运行时请点“重启”生效。"
+				local msg = "手动节点“" .. tag .. "”已删除，配置已校验通过并保存；服务正在运行时请点“重启”生效。"
+				if fb_info and fb_info.removed then
+					msg = msg .. "锁定的节点“" .. fb_info.removed .. "”已被订阅移除，已切到“" .. fb_info.fallback .. "”。"
+				end
+				st.message = msg
 			end
 		else
 			st.errmsg = "写入手动节点文件失败。"
 		end
 	elseif act == "sub_refresh" then
-		local ok, err, stats, failed, zero, preserved = refresh_all_subscriptions()
+		local ok, err, stats, failed, zero, preserved, fb_info = refresh_all_subscriptions()
 		if not ok then
 			st.errmsg = err or "刷新失败。"
 			if zero and #zero > 0 then
@@ -2255,6 +2769,10 @@ function action()
 				local pp = {}
 				for tag, n in pairs(preserved) do pp[#pp + 1] = tag .. " " .. n .. " 个旧节点" end
 				if #pp > 0 then msg = msg .. "已保留：" .. table.concat(pp, "、") .. "。" end
+			end
+			-- 锁定的节点被订阅移除时已回落（同地区优先，否则 warp-masque），面板提示
+			if fb_info and fb_info.removed then
+				msg = msg .. "锁定的节点“" .. fb_info.removed .. "”已被订阅移除，已切到“" .. fb_info.fallback .. "”。"
 			end
 			msg = msg .. "配置已校验通过并保存；服务正在运行时请点“重启”生效。"
 			st.message = msg
@@ -2475,7 +2993,9 @@ function action()
 			end
 		end
 	elseif act == "set_manual" then
-		-- 手动切节点：只调 clash_api，不重启；未锁定时先上锁（改配置 + 重启一次）
+		-- 手动切节点：已迁移时只调 clash_api 拨开关＋同步配置，不重启；
+		-- 未迁移时先一次性装机迁移（改规则指开关），重启一次生效，
+		-- 之后锁定/恢复永不重启。
 		local node = http.formvalue("node") or ""
 		local resp = { ok = false }
 		if node == "" then
@@ -2487,45 +3007,65 @@ function action()
 			if not cfg then
 				resp.error = "读取配置失败。"
 			else
-				local need_restart = false
-				if not manual_is_locked(cfg) then
-					local ok, err = manual_apply_lock(cfg, node)
+				-- 先校验节点在 manual 选择器的应有成员里（订阅刷新后改名/删节点即不在）；
+				-- 不在直接报错，不动配置、不重启。
+				if not manual_has_node(cfg, node) then
+					resp.error = "节点不在 manual 选择器里（可能是订阅刷新后改名），请恢复自动选择后重试。"
+				end
+				-- 未迁移：一次性装机迁移并重启一次（之后永不重启）
+				local did_migrate_restart = false
+				if not resp.error and not route_switches_present(cfg) then
+					local ok, err = route_switch_migrate(cfg)
 					if not ok then
-						resp.error = "上锁失败：" .. (err or "")
+						resp.error = "装机迁移失败：" .. (err or "")
 					else
-						need_restart = true
-					end
-				end
-				if not resp.error and need_restart then
-					local rc = restart_preserve_autostart()
-					sys.call("sleep 3")
-					st = get_state()
-					if not st.running then
-						resp.error = "重启失败（init 脚本返回码 " .. tostring(rc) .. "），请用 SSH 检查。"
-					end
-				end
-				if not resp.error then
-					local cfg2 = read_json(CONFFILE)
-					local in_sel = false
-					if cfg2 then
-						for _, ob in ipairs(cfg2.outbounds or {}) do
-							if ob.tag == MANUAL_TAG and ob.type == "selector" then
-								for _, m in ipairs(ob.outbounds or {}) do
-									if m == node then in_sel = true end
-								end
-							end
+						local rc = restart_preserve_autostart()
+						sys.call("sleep 3")
+						st = get_state()
+						if not st.running then
+							resp.error = "迁移后重启失败（init 脚本返回码 " .. tostring(rc) .. "），请用 SSH 检查。"
+						else
+							did_migrate_restart = true
+							cfg = read_json(CONFFILE)
+							if not cfg then resp.error = "迁移后读取配置失败，请刷新页面后重试。" end
 						end
 					end
-					if not in_sel then
-						resp.error = "节点不在 manual 选择器里（可能是订阅刷新后改名），请恢复自动选择后重试。"
+				end
+				-- API 先、配置后：先把 3 个开关拨到 manual（不重启），
+				-- 再同步配置（开关 default=manual、manual default=锁定节点、锁文件），
+				-- 最后置 manual 选择器的 now。任何一步失败都报错，
+				-- 开关已拨的保持，重试可补齐（不留半截状态的静默）。
+				if not resp.error then
+					local was_locked = manual_is_locked(cfg)
+					local ok, err = route_switches_set(true)
+					if not ok then
+						resp.error = err or "切换开关失败。"
 					else
-						local ok, err = clash_set_manual(node)
-						if ok then
-							resp.ok = true
-							resp.now = node
-							resp.message = "已锁定到节点（不重启，即时生效）。"
+						local ok2, err2
+						if was_locked then
+							-- 已锁定：只同步 manual default（开关 default 已是 manual）
+							manual_ensure_selector(cfg, node)
+							ok2, err2 = save_config_checked(cfg)
 						else
-							resp.error = err or "切换失败。"
+							ok2, err2 = route_switches_lock_config(cfg, node)
+						end
+						if not ok2 then
+							resp.error = "开关已拨到手动，但保存配置失败（" .. (err2 or "未知错误") .. "），重启后可能恢复自动。"
+						else
+							local ok3, err3 = clash_set_manual(node)
+							if ok3 then
+								resp.ok = true
+								resp.now = node
+								if did_migrate_restart then
+									resp.message = "已锁定到节点（本次装机迁移重启了一次，之后切换不再重启）。"
+								elseif was_locked then
+									resp.message = "已切换到节点（不重启，即时生效）。"
+								else
+									resp.message = "已锁定到节点（不重启，即时生效）。"
+								end
+							else
+								resp.error = err3 or "切换失败。"
+							end
 						end
 					end
 				end
@@ -2535,12 +3075,40 @@ function action()
 		http.write_json(resp)
 		return
 	elseif act == "restore_auto" then
-		-- 恢复自动选择：按备份把出口指回原值，重启一次
+		-- 恢复自动选择：已迁移时只调 clash_api 把 3 个开关拨回自动目标，不重启；
+		-- 服务未运行时跳过 API、只改配置；未迁移时走旧路（改配置＋重启一次）。
 		local cfg = read_json(CONFFILE)
 		if not cfg then
 			st.errmsg = "读取配置失败。"
 		elseif not manual_is_locked(cfg) then
 			st.message = "当前已是自动选择（urltest），无需恢复。"
+		elseif route_switches_present(cfg) then
+			local ok, err = true, nil
+			if st.running then
+				ok, err = route_switches_set(false)
+			end
+			if not ok then
+				st.errmsg = err or "切换开关失败。"
+			else
+				local ok2, err2 = route_switches_unlock_config(cfg)
+				if not ok2 then
+					st.errmsg = "开关已拨回自动，但保存配置失败（" .. (err2 or "未知错误") .. "），重启后可能恢复锁定。"
+				else
+					manual_remove_state()
+					-- 解锁后回到上锁前所在的方案：scheme default 在上锁时已记下，
+					-- 不重启时 scheme 的 urltest 历史仍在，无需重新测速
+					local d = scheme_default(cfg)
+					local an, bn = scheme_names()
+					local back_name = nil
+					if d == "warp-masque" then back_name = an
+					elseif d == "other" then back_name = bn end
+					if back_name then
+						st.message = "已恢复自动选择，回到锁定前的方案“" .. back_name .. "”（urltest 各组自动选最快，不重启，即时生效）。"
+					else
+						st.message = "已恢复自动选择（urltest 各组自动选最快，不重启，即时生效）。"
+					end
+				end
+			end
 		else
 			local ok, err = manual_restore(cfg)
 			if not ok then
@@ -2583,6 +3151,9 @@ function action()
 		st.clash_lat = clash_latency()
 		local mi = clash_manual_info()
 		if mi then st.manual_now = mi.now st.manual_sub = mi.sub st.manual_delay = mi.delay end
+		-- 状态页摘要（合并后；POST 后重渲染路径，与 page() 同口径）
+		local groups = clash_groups()
+		st.summary = clash_summary(groups, clash_scheme_now())
 		latency_history_snapshot(clash_proxies_doc())
 	end
 	luci.template.render("sing-box/sing-box", st)

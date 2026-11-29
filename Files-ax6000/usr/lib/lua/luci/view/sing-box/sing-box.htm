@@ -18,22 +18,29 @@
 .sb-table .sb-col-num { width: 36px; }
 .sb-table .sb-col-out { width: 110px; }
 .sb-table .sb-col-act { width: 150px; text-align: center; }
-.sb-table .sb-col-act .cbi-button { padding: 2px 6px; margin: 1px; }
+.sb-table td:last-child .cbi-button { padding: 2px 6px; margin: 1px; }
 .sb-table .sb-col-sub { width: 70px; }
-.sb-table .sb-col-delay { width: 80px; }
+.sb-table .sb-col-delay { width: 120px; }
 .sb-table .sb-col-src { width: 22%; }
 .sb-table .sb-col-dst { width: 34%; }
 .sb-table .sb-col-proxy { width: 20%; }
 .sb-table .sb-col-bytes { width: 12%; }
 .sb-protect { color: #ff6b6b; font-weight: bold; }
 .sb-note { color: #999; font-size: 90%; }
+/* 状态页摘要（合并后，自动模式）：方案出口实际节点 + AI 行，紧凑小字，每行一条 */
+.sb-group-now { font-size: 13px; line-height: 1.7; }
+.sb-group-now .sb-gn-row { padding: 1px 0; }
+.sb-group-now .sb-gn-name { display: inline-block; min-width: 52px; color: #bbb; }
 /* 延迟配色：学 LuCI 接口状态盒（绿=好、橙=一般、红=差/不通） */
 .sb-lat-ok { color: #66bb6a; font-weight: bold; }
 .sb-lat-mid { color: #ffa726; font-weight: bold; }
 .sb-lat-bad { color: #ef5350; font-weight: bold; }
+/* 延迟值永不折行（推荐表“219 ms（平均）”曾在 80px 列里折成两行） */
+.sb-lat-ok, .sb-lat-mid, .sb-lat-bad { white-space: nowrap; }
 /* 订阅徽章 */
 .sb-sub-fy { color: #64b5f6; font-weight: bold; background: rgba(100,181,246,.15); padding: 1px 6px; border-radius: 3px; }
 .sb-sub-lj { color: #ba68c8; font-weight: bold; background: rgba(186,104,200,.15); padding: 1px 6px; border-radius: 3px; }
+.sb-sub-apro { color: #ef5350; font-weight: bold; background: rgba(239,83,80,.15); padding: 1px 6px; border-radius: 3px; }
 .sb-sub-manual { color: #ffb74d; font-weight: bold; background: rgba(255,183,77,.15); padding: 1px 6px; border-radius: 3px; }
 /* 订阅流量进度条（与 Clash 面板同款：按剩余%画条） */
 .sb-ui-bar { height: 8px; background: #2f2f2f; border-radius: 4px; overflow: hidden; margin: 2px 0 4px; }
@@ -82,7 +89,7 @@ tr.sb-locked-row td { background: rgba(0,105,214,.18); }
 /* 按钮组与点按尺寸（手机优先） */
 .sb-tabs button { min-height: 36px; }
 .sb-tab .cbi-button { min-height: 34px; padding: 6px 14px; }
-.sb-tab .sb-col-act .cbi-button { min-height: 30px; padding: 4px 10px; }
+.sb-table td:last-child .cbi-button { min-height: 30px; padding: 4px 10px; }
 .sb-btn-group { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
 .sb-btn-group .cbi-button { margin: 0; }
 /* 实时连接工具条与窄屏表格 */
@@ -95,6 +102,113 @@ tr.sb-locked-row td { background: rgba(0,105,214,.18); }
 	.sb-conns-table col:nth-child(4), .sb-conns-table col:nth-child(7),
 	.sb-conns-table th:nth-child(4), .sb-conns-table td:nth-child(4),
 	.sb-conns-table th:nth-child(7), .sb-conns-table td:nth-child(7) { display: none; }
+}
+/* 推荐表窄屏卡片化（≤640px，手机）：固定列宽之和（72+70+120+76+150=488px）超过手机视口，
+   table-layout:fixed 会把推荐节点列挤到 0 宽致节点名逐字竖排、操作列被切出屏。
+   窄屏下改卡片堆叠：每组一张卡片，每格一行带小标签，节点名独占整行不断字，按钮整宽可点。
+   卡片须撑满视口：tbody 也须 display:block（浏览器自动生成的 tbody 仍是 table-row-group，
+   会套一层匿名 shrink-to-fit 表把卡片收窄到约 2/3 宽），tr 显式 width:100% + box-sizing:border-box。
+   只在窄屏生效，桌面端布局与列顺序一律不动。 */
+@media (max-width: 640px) {
+	#sb-groups .sb-table { display: block; width: 100%; table-layout: auto; }
+	#sb-groups .sb-table tbody { display: block; width: 100%; }
+	#sb-groups .sb-table colgroup, #sb-groups .sb-table col { display: none; }
+	#sb-groups .sb-table tr:first-of-type { display: none; }
+	#sb-groups .sb-table tr { display: block; width: 100%; box-sizing: border-box; border: 1px solid #555; border-radius: 4px; margin: 0 0 10px; padding: 6px 10px; background: #262626; }
+	#sb-groups .sb-table td { display: block; border-bottom: none; padding: 2px 0; text-align: left; word-break: normal; }
+	#sb-groups .sb-table td::before { content: attr(data-label); display: inline-block; min-width: 64px; color: #999; font-size: 13px; margin-right: 8px; }
+	#sb-groups .sb-table td[data-label="操作"]::before { display: none; }
+	#sb-groups .sb-table td[data-label="操作"] .cbi-button { display: block; width: 100%; box-sizing: border-box; }
+}
+/* 节点表窄屏卡片化（≤640px，手机）：节点表 8 列、无 colgroup，table-layout:fixed 下各列均分挤压到约 48px，
+   节点名/服务器地址逐字竖排、端口/传输/安全折行、表头竖排、延迟被切。
+   窄屏下改卡片堆叠：每节点一张卡片，每格一行带小标签；服务器长地址用 word-break:normal +
+   overflow-wrap:break-word（只在长串溢出时断行，绝不用 break-all）；操作按钮整宽可点。
+   tbody 同样须 display:block（与推荐表同根因）；展开/收起（sb-node-extra）不动。
+   只在窄屏生效，桌面端节点表布局一律不动。 */
+@media (max-width: 640px) {
+	#tab-nodes .sb-table { display: block; width: 100%; table-layout: auto; }
+	#tab-nodes .sb-table tbody { display: block; width: 100%; }
+	#tab-nodes .sb-table tr:first-of-type { display: none; }
+	#tab-nodes .sb-table tr { display: block; width: 100%; box-sizing: border-box; border: 1px solid #555; border-radius: 4px; margin: 0 0 10px; padding: 6px 10px; background: #262626; }
+	#tab-nodes .sb-table td { display: block; border-bottom: none; padding: 2px 0; text-align: left; word-break: normal; overflow-wrap: break-word; }
+	#tab-nodes .sb-table td::before { content: attr(data-label); display: inline-block; min-width: 64px; color: #999; font-size: 13px; margin-right: 8px; }
+	#tab-nodes .sb-table td[data-label="操作"]::before { display: none; }
+	#tab-nodes .sb-table td[data-label="操作"] .cbi-button { display: block; width: 100%; box-sizing: border-box; }
+}
+/* 订阅表窄屏卡片化（≤640px，手机）：5 列固定宽合计 710px（80+60+120+300+150），手机内容区约 360px，
+   操作列（测通/删除）被切出屏，须横向滚约 320px 才点得到。
+   窄屏下改卡片堆叠：每订阅一张卡片，每格一行带小标签；流量列的进度条＋文字独占整行；
+   操作两按钮上下堆叠整宽（.sb-act-btns 的 flex nowrap 在卡片里会把按钮挤出，改 block 堆叠）。
+   tbody 同样须 display:block（与推荐表/节点表同根因）。
+   只在窄屏生效，桌面端订阅表布局一律不动。 */
+@media (max-width: 640px) {
+	#tab-subs .sb-subs-table { display: block; width: 100%; table-layout: auto; }
+	#tab-subs .sb-subs-table tbody { display: block; width: 100%; }
+	#tab-subs .sb-subs-table colgroup, #tab-subs .sb-subs-table col { display: none; }
+	#tab-subs .sb-subs-table tr:first-of-type { display: none; }
+	#tab-subs .sb-subs-table tr { display: block; width: 100%; box-sizing: border-box; border: 1px solid #555; border-radius: 4px; margin: 0 0 10px; padding: 6px 10px; background: #262626; }
+	#tab-subs .sb-subs-table td { display: block; border-bottom: none; padding: 2px 0; text-align: left; word-break: normal; overflow-wrap: break-word; }
+	#tab-subs .sb-subs-table td::before { content: attr(data-label); display: inline-block; min-width: 64px; color: #999; font-size: 13px; margin-right: 8px; }
+	#tab-subs .sb-subs-table td[data-label="操作"]::before { display: none; }
+	#tab-subs .sb-subs-table td[data-label="操作"] .sb-act-btns { display: block; }
+	#tab-subs .sb-subs-table td[data-label="操作"] .sb-act-btns form { display: block; margin: 2px 0; }
+	#tab-subs .sb-subs-table td[data-label="操作"] .cbi-button { display: block; width: 100%; box-sizing: border-box; }
+}
+/* 手动节点表窄屏卡片化（≤640px，手机）：4 列无 colgroup、无 data-label，table-layout:fixed 下窄屏均分约 90px，
+   节点名/服务器地址会逐字竖排（与节点表同款问题）；当前手动节点 0 个未渲染，是潜伏问题。
+   窄屏下改卡片堆叠：每节点一张卡片，每格一行带小标签；服务器长地址用 word-break:normal +
+   overflow-wrap:break-word（只在长串溢出时断行，绝不用 break-all）；操作按钮整宽可点。
+   注意：它在订阅页签内、不在 #tab-nodes 下，节点表卡片 CSS 覆盖不到，须另写规则（表自身带 id="sb-manual-nodes"）。
+   只在窄屏生效，桌面端布局一律不动。 */
+@media (max-width: 640px) {
+	#sb-manual-nodes { display: block; width: 100%; table-layout: auto; }
+	#sb-manual-nodes tbody { display: block; width: 100%; }
+	#sb-manual-nodes tr:first-of-type { display: none; }
+	#sb-manual-nodes tr { display: block; width: 100%; box-sizing: border-box; border: 1px solid #555; border-radius: 4px; margin: 0 0 10px; padding: 6px 10px; background: #262626; }
+	#sb-manual-nodes td { display: block; border-bottom: none; padding: 2px 0; text-align: left; word-break: normal; overflow-wrap: break-word; }
+	#sb-manual-nodes td::before { content: attr(data-label); display: inline-block; min-width: 64px; color: #999; font-size: 13px; margin-right: 8px; }
+	#sb-manual-nodes td[data-label="操作"]::before { display: none; }
+	#sb-manual-nodes td[data-label="操作"] .cbi-button { display: block; width: 100%; box-sizing: border-box; }
+}
+/* 分流规则表窄屏卡片化（≤640px，手机）：列宽 36（#）＋auto（匹配）＋110（出口）＋150（操作），
+   手机内容区约 360px 时匹配列仅剩约 64px、匹配文字折约 10 行；操作三按钮约 150px 挤进约 134px 内容框溢出约 16px。
+   窄屏下改卡片堆叠：每规则一张卡片，匹配/出口/操作各一行，匹配文字整行显示不断字；
+   操作三按钮并排居中（复用 .sb-act-btns 的 flex，不改整宽堆叠），溢出由 F6 紧凑内边距一并修掉。
+   只在窄屏生效，桌面端规则表布局一律不动。 */
+@media (max-width: 640px) {
+	#tab-rules .sb-table { display: block; width: 100%; table-layout: auto; }
+	#tab-rules .sb-table tbody { display: block; width: 100%; }
+	#tab-rules .sb-table colgroup, #tab-rules .sb-table col { display: none; }
+	#tab-rules .sb-table tr:first-of-type { display: none; }
+	#tab-rules .sb-table tr { display: block; width: 100%; box-sizing: border-box; border: 1px solid #555; border-radius: 4px; margin: 0 0 10px; padding: 6px 10px; background: #262626; }
+	#tab-rules .sb-table td { display: block; border-bottom: none; padding: 2px 0; text-align: left; word-break: normal; overflow-wrap: break-word; }
+	#tab-rules .sb-table td::before { content: attr(data-label); display: inline-block; min-width: 64px; color: #999; font-size: 13px; margin-right: 8px; }
+	#tab-rules .sb-table td[data-label="操作"]::before { display: none; }
+}
+/* Top 10 窄屏卡片化（≤640px，手机）：6 列只有占比固定 30%，其余 5 列均分 70%，站点列窄屏仅约 50px，
+   长域名逐字竖排（与节点表同款问题）。
+   窄屏下改卡片堆叠：每站点一张卡片，站点名独占整行不断字，其余 5 项各一行带小标签；
+   站点长地址用 word-break:normal + overflow-wrap:break-word（只在长串溢出时断行，绝不用 break-all）。
+   只在窄屏生效，桌面端 Top 10 布局一律不动。 */
+@media (max-width: 640px) {
+	#sb-top-hosts .sb-table { display: block; width: 100%; table-layout: auto; }
+	#sb-top-hosts .sb-table tbody { display: block; width: 100%; }
+	#sb-top-hosts .sb-table tr:first-of-type { display: none; }
+	#sb-top-hosts .sb-table tr { display: block; width: 100%; box-sizing: border-box; border: 1px solid #555; border-radius: 4px; margin: 0 0 10px; padding: 6px 10px; background: #262626; }
+	#sb-top-hosts .sb-table td { display: block; border-bottom: none; padding: 2px 0; text-align: left; word-break: normal; overflow-wrap: break-word; }
+	#sb-top-hosts .sb-table td::before { content: attr(data-label); display: inline-block; min-width: 64px; color: #999; font-size: 13px; margin-right: 8px; }
+}
+/* 换节点历史表窄屏卡片化（≤640px，手机）：三列均分，手机上每列约 120px，时间与“旧 → 新”各折约 3 行、行高臃肿。
+   窄屏下改卡片堆叠：每条记录一张卡片，组/时间/旧 → 新各一行带小标签，时间与节点名各占整行、不再折行。
+   只在窄屏生效，桌面端布局一律不动。 */
+@media (max-width: 640px) {
+	#sb-switches .sb-table { display: block; width: 100%; table-layout: auto; }
+	#sb-switches .sb-table tbody { display: block; width: 100%; }
+	#sb-switches .sb-table tr:first-of-type { display: none; }
+	#sb-switches .sb-table tr { display: block; width: 100%; box-sizing: border-box; border: 1px solid #555; border-radius: 4px; margin: 0 0 10px; padding: 6px 10px; background: #262626; }
+	#sb-switches .sb-table td { display: block; border-bottom: none; padding: 2px 0; text-align: left; word-break: normal; overflow-wrap: break-word; }
+	#sb-switches .sb-table td::before { content: attr(data-label); display: inline-block; min-width: 64px; color: #999; font-size: 13px; margin-right: 8px; }
 }
 /* 诊断：迷你折线与 Top 10 条形 */
 .sb-spark { display: inline-block; vertical-align: middle; margin-left: 4px; }
@@ -149,12 +263,15 @@ function sbTab(id) {
 </form>
 <% end %>
 </div></div>
-<div class="cbi-value"><label class="cbi-value-title">当前模式</label><div class="cbi-value-field"><span id="sb-mode-now"><% if scheme == "b" then %><b><%=scheme_b_name%></b><% elseif scheme == "a" then %><b><%=scheme_a_name%></b><% elseif scheme == "manual" then %><b>已锁定代理出口<% if manual_now and manual_now ~= "" then %>：<%=pcdata(manual_now)%><% end %></b><% if manual_now and manual_now ~= "" then %><% if manual_sub and manual_sub ~= "" then %> · <span id="sb-mode-sub" class="<% if manual_sub == "fy" then %>sb-sub-fy<% elseif manual_sub == "lj" then %>sb-sub-lj<% end %>"><%=pcdata(manual_sub)%></span><% end %> · <span id="sb-mode-delay" class="<% if manual_delay and manual_delay < 150 then %>sb-lat-ok<% elseif manual_delay and manual_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><% if manual_delay then %><%=manual_delay%>ms<% else %>—<% end %></span><% end %><% else %>未知<% end %></span></div></div>
+<div class="cbi-value"><label class="cbi-value-title">当前模式</label><div class="cbi-value-field"><span id="sb-mode-now"><% if scheme == "b" then %><b><%=scheme_b_name%></b><% elseif scheme == "a" then %><b><%=scheme_a_name%></b><% elseif scheme == "manual" then %><b>已锁定代理出口<% if manual_now and manual_now ~= "" then %>：<%=pcdata(manual_now)%><% end %></b><% if manual_now and manual_now ~= "" then %><% if manual_sub and manual_sub ~= "" then %> · <span id="sb-mode-sub" class="<% if manual_sub == "fy" then %>sb-sub-fy<% elseif manual_sub == "lj" then %>sb-sub-lj<% elseif manual_sub == "apro" then %>sb-sub-apro<% elseif manual_sub == "手动" then %>sb-sub-manual<% end %>"><%=pcdata(manual_sub)%></span><% end %> · <span id="sb-mode-delay" class="<% if manual_delay and manual_delay < 150 then %>sb-lat-ok<% elseif manual_delay and manual_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><% if manual_delay then %><%=manual_delay%>ms<% else %>—<% end %></span><% end %><% else %>未知<% end %></span></div></div>
+<% if scheme == "a" or scheme == "b" then %>
+<div class="cbi-value" id="sb-group-now-row"><label class="cbi-value-title">当前出口</label><div class="cbi-value-field"><div id="sb-group-now" class="sb-group-now"><% if summary then %><div class="sb-gn-row"><span class="sb-gn-name">方案出口</span><%=pcdata(summary.scheme_label)%><% if summary.scheme_kind == "group" then %> → <%=pcdata(summary.scheme_node or "—")%><% if summary.scheme_sub and summary.scheme_sub ~= "" then %> · <span class="<% if summary.scheme_sub == "fy" then %>sb-sub-fy<% elseif summary.scheme_sub == "lj" then %>sb-sub-lj<% elseif summary.scheme_sub == "apro" then %>sb-sub-apro<% elseif summary.scheme_sub == "手动" then %>sb-sub-manual<% end %>"><%=pcdata(summary.scheme_sub)%></span><% end %><% if summary.scheme_delay then %> · <span class="<% if summary.scheme_delay < 150 then %>sb-lat-ok<% elseif summary.scheme_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><%=summary.scheme_delay%>ms</span><% else %> · <span>测速中…</span><% end %><% end %></div><div class="sb-gn-row"><span class="sb-gn-name">AI</span><%=pcdata(summary.ai_label)%> → <%=pcdata(summary.ai_node or "—")%><% if summary.ai_sub and summary.ai_sub ~= "" then %> · <span class="<% if summary.ai_sub == "fy" then %>sb-sub-fy<% elseif summary.ai_sub == "lj" then %>sb-sub-lj<% elseif summary.ai_sub == "apro" then %>sb-sub-apro<% elseif summary.ai_sub == "手动" then %>sb-sub-manual<% end %>"><%=pcdata(summary.ai_sub)%></span><% end %><% if summary.ai_delay then %> · <span class="<% if summary.ai_delay < 150 then %>sb-lat-ok<% elseif summary.ai_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><%=summary.ai_delay%>ms</span><% else %> · <span>测速中…</span><% end %></div><div class="sb-gn-row"><span class="sb-note">各组详情见 <a href="#" onclick="sbTab('nodes'); return false;">节点页</a></span></div><% else %><span class="sb-note">暂无数据</span><% end %></div></div></div>
+<% end %>
 <div class="cbi-value"><label class="cbi-value-title">TUN</label><div class="cbi-value-field"><% if tun0 then %>tun0 已建立<% else %>未建立<% end %></div></div>
-<div class="cbi-value"><label class="cbi-value-title">Google 延迟</label><div class="cbi-value-field" id="lat-google"><% if lat_google ~= "" then %><%=lat_google%> 秒<% else %>—（测速中…）<% end %></div></div>
-<div class="cbi-value"><label class="cbi-value-title">YouTube 延迟</label><div class="cbi-value-field" id="lat-yt"><% if lat_yt ~= "" then %><%=lat_yt%> 秒<% else %>—（测速中…）<% end %></div></div>
-<div class="cbi-value"><label class="cbi-value-title">国内延迟</label><div class="cbi-value-field" id="lat-baidu"><% if lat_baidu ~= "" then %><%=lat_baidu%> 秒<% else %>—（测速中…）<% end %></div></div>
-<div class="cbi-value"><label class="cbi-value-title">GitHub 延迟</label><div class="cbi-value-field" id="lat-github"><% if lat_github ~= "" then %><%=lat_github%> 秒<% else %>—（测速中…）<% end %></div></div>
+<div class="cbi-value"><label class="cbi-value-title">Google 延迟</label><div class="cbi-value-field" id="lat-google"><% if not running then %>—（服务未运行）<% elseif lat_google ~= "" then %><%=lat_google%> 秒<% else %>—（测速中…）<% end %></div></div>
+<div class="cbi-value"><label class="cbi-value-title">YouTube 延迟</label><div class="cbi-value-field" id="lat-yt"><% if not running then %>—（服务未运行）<% elseif lat_yt ~= "" then %><%=lat_yt%> 秒<% else %>—（测速中…）<% end %></div></div>
+<div class="cbi-value"><label class="cbi-value-title">国内延迟</label><div class="cbi-value-field" id="lat-baidu"><% if not running then %>—（服务未运行）<% elseif lat_baidu ~= "" then %><%=lat_baidu%> 秒<% else %>—（测速中…）<% end %></div></div>
+<div class="cbi-value"><label class="cbi-value-title">GitHub 延迟</label><div class="cbi-value-field" id="lat-github"><% if not running then %>—（服务未运行）<% elseif lat_github ~= "" then %><%=lat_github%> 秒<% else %>—（测速中…）<% end %></div></div>
 <p><button type="button" class="cbi-button" id="sb-retest-lat" onclick="sbRetestLatency()">重新测速</button> <span class="sb-note">重新测 Google / YouTube / 国内（百度）/ GitHub 延迟（约几秒到十几秒，测速时按钮不可点）。</span></p>
 <h3>运行数据</h3>
 <div class="sb-rt-grid">
@@ -173,7 +290,7 @@ function sbTab(id) {
 <div class="sb-ip-cell"><div class="sb-rt-label">直连 IP（宽带）</div><div class="sb-rt-val" id="sb-ip-direct">查询中…</div></div>
 <div class="sb-ip-cell"><div class="sb-rt-label">代理 IP（出口）</div><div class="sb-rt-val" id="sb-ip-proxy">查询中…</div></div>
 </div>
-<p><button type="button" class="cbi-button" onclick="sbLoadIP()">刷新 IP</button> <span class="sb-note">IP 每 5 分钟才重新查一次（查多了会被限流）；直连 IP 是宽带公网 IP，代理 IP 是当前出口节点的 IP。</span></p>
+<p><button type="button" class="cbi-button" onclick="sbLoadIP(true)">刷新 IP</button> <span class="sb-note">IP 每 5 分钟才重新查一次（查多了会被限流）；点“刷新 IP”立即重查；查不到时显示上一次的结果并标“上次”。直连 IP 是宽带公网 IP，代理 IP 是当前出口节点的 IP。</span></p>
 <div class="cbi-value"><label class="cbi-value-title">开机自启</label><div class="cbi-value-field"><form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>" style="display:inline"><input type="hidden" name="action" value="autostart" /><input type="checkbox" name="enabled" value="1" <% if enabled == "1" then %>checked="checked"<% end %> onchange="this.form.submit()" /> <% if enabled == "1" then %>已开启<% else %>已关闭<% end %></form>（勾选即开启，取消即关闭；只改自启，不启停服务）</div></div>
 <details class="sb-details"><summary>详情（版本 / 监听 / 配置）</summary>
 <div class="cbi-value"><label class="cbi-value-title">版本</label><div class="cbi-value-field"><%=sb_version%></div></div>
@@ -204,8 +321,8 @@ function sbTab(id) {
 </form>
 <p class="sb-note">切换不重启、即时生效（只调 clash_api 切选择器）。订阅节点组一直在后台测速，切换后立即走当前最快节点。改名只改显示，不动规则。</p>
 
-<h3>当前选中节点（各组自动选最快）</h3>
-<p class="sb-note">us 组供 AI 域名用，<span id="sb-scheme-desc"><% if scheme == "b" then %>其他国外流量走订阅节点（other 组），warp-masque 兜底<% elseif scheme == "manual" then %>已锁定代理出口，全部代理流量走该节点（切换不重启）<% else %>其他国外流量走 warp-masque（默认出口）<% end %></span>。下表显示每个 urltest 组当前选中的节点。</p>
+<h3>推荐节点（平均延迟低且稳定）</h3>
+<p class="sb-note">us 组供 AI 域名用，<span id="sb-scheme-desc"><% if scheme == "b" then %>其他国外流量走订阅节点（other 组），warp-masque 兜底<% elseif scheme == "manual" then %>已锁定代理出口，全部代理流量走该节点（切换不重启）<% else %>其他国外流量走 warp-masque（默认出口）<% end %></span>。下表按各组节点的平均延迟推荐：平均延迟最低、且最近测速稳定的节点；测不出来的组不显示推荐。</p>
 <div id="sb-groups">加载中…</div>
 
 <h3>实时连接（按流量倒序，最多 30 条）</h3>
@@ -223,7 +340,7 @@ function sbTab(id) {
 <div id="tab-nodes" class="sb-tab">
 <h3>节点</h3>
 <div class="sb-lock-banner" id="sb-manual-banner">
-<span id="sb-manual-locked"<% if not manual_locked then %> style="display:none"<% end %>>当前已锁定：<b id="sb-manual-now"><%=pcdata(manual_now or "—")%></b>（手动选择，切换不重启）。<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>" style="display:inline"><input type="hidden" name="action" value="restore_auto" /><input type="submit" class="cbi-button" value="恢复自动选择" onclick="return confirm('恢复自动选择将改回 urltest 各组并重启 sing-box 一次，继续吗？')" /></form></span>
+<span id="sb-manual-locked"<% if not manual_locked then %> style="display:none"<% end %>>当前已锁定：<b id="sb-manual-now"><%=pcdata(manual_now or "—")%></b>（手动选择，切换不重启）。<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>" style="display:inline"><input type="hidden" name="action" value="restore_auto" /><input type="submit" class="cbi-button" value="恢复自动选择" onclick="return confirm('恢复自动选择将改回 urltest 各组（不重启，即时生效），继续吗？')" /></form><% if manual_now == "warp-masque" then %><button type="button" class="cbi-button" data-manual-node="warp-masque" data-label="切到 warp" disabled="disabled">已锁定</button><% else %><button type="button" class="cbi-button" data-manual-node="warp-masque" data-label="切到 warp" onclick="sbSetManual(this.getAttribute('data-manual-node'), this)">切到 warp</button><% end %></span>
 <span id="sb-manual-auto"<% if manual_locked then %> style="display:none"<% end %>>当前为自动选择（urltest 各组自动选最快）。点下面任意节点的“设为代理出口”可锁定到该节点，切换不重启。</span>
 </div>
 <div id="sb-manual-status" class="sb-note"></div>
@@ -242,14 +359,14 @@ function sbTab(id) {
 <tr><th>节点</th><th>服务器</th><th>端口</th><th>传输</th><th>安全</th><th>订阅</th><th>延迟</th><th class="sb-col-act">操作</th></tr>
 <% for idx, n in ipairs(glist) do %>
 <tr<% if idx > 5 then %> class="sb-node-extra" style="display:none"<% end %>>
-<td><%=pcdata(n.tag)%></td>
-<td><%=pcdata(n.server)%></td>
-<td><%=n.port%></td>
-<td><%=pcdata(n.transport or "")%></td>
-<td><%=pcdata(n.security or "")%></td>
-<td><%=pcdata(n.sub or "")%></td>
-<td><% if clash_lat and clash_lat[n.tag] then %><% local ms = clash_lat[n.tag] %><span class="<% if ms < 150 then %>sb-lat-ok<% elseif ms <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><%=ms%> ms</span><% else %><span class="sb-lat-bad">—</span><% end %> <span class="sb-spark" data-tag="<%=pcdata(n.tag)%>"></span></td>
-<td><button type="button" class="cbi-button" data-manual-node="<%=pcdata(n.tag)%>" onclick="sbSetManual(this.getAttribute('data-manual-node'), this)"<% if manual_now and manual_now == n.tag then %> disabled="disabled"<% end %>><% if manual_now and manual_now == n.tag then %>已锁定<% else %>设为代理出口<% end %></button></td>
+<td data-label="节点"><%=pcdata(n.tag)%></td>
+<td data-label="服务器"><%=pcdata(n.server)%></td>
+<td data-label="端口"><%=n.port%></td>
+<td data-label="传输"><%=pcdata(n.transport or "")%></td>
+<td data-label="安全"><%=pcdata(n.security or "")%></td>
+<td data-label="订阅"><%=pcdata(n.sub or "")%></td>
+<td data-label="延迟"><% if clash_lat and clash_lat[n.tag] then %><% local ms = clash_lat[n.tag] %><span class="<% if ms < 150 then %>sb-lat-ok<% elseif ms <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><%=ms%> ms</span><% else %><span class="sb-lat-bad">—</span><% end %> <span class="sb-spark" data-tag="<%=pcdata(n.tag)%>"></span></td>
+<td data-label="操作"><button type="button" class="cbi-button" data-manual-node="<%=pcdata(n.tag)%>" onclick="sbSetManual(this.getAttribute('data-manual-node'), this)"<% if manual_locked and manual_now and manual_now == n.tag then %> disabled="disabled"<% end %>><% if manual_locked and manual_now and manual_now == n.tag then %>已锁定<% else %>设为代理出口<% end %></button></td>
 </tr>
 <% end %>
 </table>
@@ -275,11 +392,11 @@ function sbTab(id) {
 <% local nc = "—" %>
 <% if nodes and nodes.subscriptions then for _, sc in ipairs(nodes.subscriptions) do if sc.tag == s.tag then nc = tostring(sc.node_count or "—") end end end %>
 <tr>
-<td><%=pcdata(s.tag)%></td>
-<td><%=nc%></td>
-<td><% if nodes and nodes.generated_at then %><%=pcdata(nodes.generated_at)%><% else %>—<% end %></td>
-<td><% local u = sub_ui and sub_ui[s.tag] %><% if u then %><div class="sb-ui-bar"><div class="sb-ui-fill <%=u.cls%>" style="width:<%=u.pct%>%"></div></div><div class="sb-ui-text"><%=pcdata(u.text)%></div><% else %>—<% end %></td>
-<td>
+<td data-label="订阅名"><%=pcdata(s.tag)%></td>
+<td data-label="节点数"><%=nc%></td>
+<td data-label="最后刷新"><% if nodes and nodes.generated_at then %><%=pcdata(nodes.generated_at)%><% else %>—<% end %></td>
+<td data-label="流量 / 有效期"><% local u = sub_ui and sub_ui[s.tag] %><% if u then %><div class="sb-ui-bar"><div class="sb-ui-fill <%=u.cls%>" style="width:<%=u.pct%>%"></div></div><div class="sb-ui-text"><%=pcdata(u.text)%></div><% else %>—<% end %></td>
+<td data-label="操作">
 <div class="sb-act-btns">
 <form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>">
 <input type="hidden" name="action" value="sub_test" />
@@ -330,14 +447,14 @@ function sbTab(id) {
 </form>
 <p class="sb-note">手动添加的节点单独保存，订阅刷新不会清除；添加后配置校验通过即保存，服务正在运行时请点“重启”生效。只支持 vless / trojan / anytls 链接，非法链接与重复链接会自动跳过。</p>
 <% if manual_nodes and table.getn(manual_nodes) > 0 then %>
-<table class="sb-table">
+<table class="sb-table" id="sb-manual-nodes">
 <tr><th>节点</th><th>服务器</th><th>端口</th><th class="sb-col-act">操作</th></tr>
 <% for _, n in ipairs(manual_nodes) do %>
 <tr>
-<td><%=pcdata(n.tag)%></td>
-<td><%=pcdata(n.server)%></td>
-<td><%=n.port%></td>
-<td>
+<td data-label="节点"><%=pcdata(n.tag)%></td>
+<td data-label="服务器"><%=pcdata(n.server)%></td>
+<td data-label="端口"><%=n.port%></td>
+<td data-label="操作">
 <form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>" onsubmit="return confirm('删除手动节点“<%=pcdata(n.tag)%>”？')">
 <input type="hidden" name="action" value="node_del" />
 <input type="hidden" name="tag" value="<%=pcdata(n.tag)%>" />
@@ -361,8 +478,8 @@ function sbTab(id) {
 <% local OUT_LABEL = {us="us（美国组）", hk="hk（香港组）", jp="jp（日本组）", tw="tw（台湾组）", sg="sg（新加坡组）", other="other（其他组）", ["warp-masque"]="warp-masque（MASQUE）", direct="direct（直连）", block="block（拦截）", manual="manual（手动锁定）", scheme="scheme（方案）"} %>
 <% for i, r in ipairs(rules) do %>
 <tr>
-<td><%=i%></td>
-<td>
+<td data-label="#"><%=i%></td>
+<td data-label="匹配">
 <% if r.source_ip_cidr and r.source_ip_cidr[1] == "192.168.2.4/32" then %><span class="sb-protect">保护：102 直连排除</span><br />
 <% elseif r.source_ip_cidr and r.source_ip_cidr[1] == "192.168.2.100/32" then %><span class="sb-protect">保护：VM 直连排除（保隧道）</span><br />
 <% elseif r.domain_suffix and table.getn(r.domain_suffix) == 1 and r.domain_suffix[1] == "tailscale.com" then %><span class="sb-protect">保护：Tailscale 直连（保隧道）</span><br />
@@ -393,8 +510,8 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 %>
 <span title="<%=pcdata(full_text)%>"><%=pcdata(match_text)%></span>
 </td>
-<td><%=pcdata(OUT_LABEL[r.outbound or (r.action or "")] or (r.outbound or (r.action or "")))%></td>
-<td>
+<td data-label="出口"><%=pcdata(OUT_LABEL[r.outbound or (r.action or "")] or (r.outbound or (r.action or "")))%></td>
+<td data-label="操作">
 <div class="sb-act-btns">
 <form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>">
 <input type="hidden" name="action" value="rule_move" />
@@ -549,7 +666,7 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 		if (!modeEl) return;
 		var h = '<b>已锁定代理出口：' + esc(now || '') + '</b>';
 		if (sub) {
-			var cls = sub === 'fy' ? 'sb-sub-fy' : (sub === 'lj' ? 'sb-sub-lj' : '');
+			var cls = sub === 'fy' ? 'sb-sub-fy' : (sub === 'lj' ? 'sb-sub-lj' : (sub === 'apro' ? 'sb-sub-apro' : (sub === '手动' ? 'sb-sub-manual' : '')));
 			h += ' · <span id="sb-mode-sub"' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(sub) + '</span>';
 		}
 		h += ' · <span id="sb-mode-delay" class="' + latClass(delay) + '">' + (delay != null ? esc(delay) + 'ms' : '—') + '</span>';
@@ -667,11 +784,11 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 	setInterval(sbLoadRuntime, 5000);
 	sbLoadRuntime();
 
-	// IP 地址（页面加载时查一次；“刷新 IP”按钮可手动重查；控制器缓存 5 分钟）
-	window.sbLoadIP = function() {
+	// IP 地址（页面加载时查一次；“刷新 IP”按钮强制重查，跳过控制器缓存；控制器成功缓存 5 分钟）
+	window.sbLoadIP = function(force) {
 		var ixhr = new XMLHttpRequest();
-		ixhr.open('GET', '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>?action=ip', true);
-		ixhr.timeout = 25000;
+		ixhr.open('GET', '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>?action=ip' + (force ? '&force=1' : ''), true);
+		ixhr.timeout = 45000;
 		ixhr.ontimeout = ixhr.onerror = function() {
 			sbSetText('sb-ip-direct', '—（查询失败）');
 			sbSetText('sb-ip-proxy', '—（查询失败）');
@@ -685,8 +802,8 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 			}
 			try {
 				var d = JSON.parse(ixhr.responseText);
-				sbSetText('sb-ip-direct', (d.direct && d.direct.ip) ? d.direct.ip + ' · ' + (d.direct.loc || '') : '—');
-				sbSetText('sb-ip-proxy', (d.proxy && d.proxy.ip) ? d.proxy.ip + ' · ' + (d.proxy.loc || '') : '—');
+				sbSetText('sb-ip-direct', (d.direct && d.direct.ip) ? d.direct.ip + ' · ' + (d.direct.loc || '') + (d.direct.stale ? '（上次）' : '') : '—');
+				sbSetText('sb-ip-proxy', (d.proxy && d.proxy.ip) ? d.proxy.ip + ' · ' + (d.proxy.loc || '') + (d.proxy.stale ? '（上次）' : '') : '—');
 			} catch (e) {
 				sbSetText('sb-ip-direct', '—（查询失败）');
 				sbSetText('sb-ip-proxy', '—（查询失败）');
@@ -733,12 +850,12 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 		xhr.timeout = 60000;
 		// 超时/断网也要走失败分支（不能只靠 onreadystatechange 隐式触发）
 		xhr.ontimeout = xhr.onerror = function() {
-			if (btn) { btn.disabled = false; btn.textContent = '设为代理出口'; }
+			if (btn) { btn.disabled = false; btn.textContent = btn.getAttribute('data-label') || '设为代理出口'; }
 			sbOpResult(false, '切换失败：接口无响应或超时，请重试。');
 		};
 		xhr.onreadystatechange = function() {
 			if (xhr.readyState !== 4) return;
-			if (btn) { btn.disabled = false; btn.textContent = '设为代理出口'; }
+			if (btn) { btn.disabled = false; btn.textContent = btn.getAttribute('data-label') || '设为代理出口'; }
 			var d = null;
 			try { d = JSON.parse(xhr.responseText); } catch (e) { d = null; }
 			if (!d) { sbOpResult(false, '切换失败：接口无响应或解析失败（HTTP ' + xhr.status + '）。'); return; }
@@ -752,18 +869,31 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 			if (au) au.style.display = 'none';
 			// 同步更新状态栏“当前模式”（先画节点名，订阅/延迟随后由 traffic 刷新填入）
 			sbRenderModeLock(d.now, '', null);
+			// 锁定后方案按钮全部禁用并去掉高亮；说明文字改锁定态；sbSchemeCurrent 置 manual
+			// （恢复自动是整页重载，服务端重渲染，不用补反向）
+			var btnA = document.getElementById('sb-scheme-btn-a');
+			var btnB = document.getElementById('sb-scheme-btn-b');
+			if (btnA) { btnA.disabled = true; btnA.classList.remove('cbi-button-apply'); }
+			if (btnB) { btnB.disabled = true; btnB.classList.remove('cbi-button-apply'); }
+			sbSchemeCurrent = 'manual';
+			var scDesc = document.getElementById('sb-scheme-desc');
+			if (scDesc) scDesc.textContent = '已锁定代理出口，全部代理流量走该节点（切换不重启）';
+			// 锁定后隐藏状态页摘要块（自动模式专用；恢复自动选择是整页重载，服务端重渲染）
+			var gnRow = document.getElementById('sb-group-now-row');
+			if (gnRow) gnRow.style.display = 'none';
 			sbLoadTraffic();
 			// 行高亮与按钮文字
-			var rows = document.querySelectorAll('#tab-nodes tr.sb-locked-row');
+			var rows = document.querySelectorAll('#tab-nodes tr.sb-locked-row, #sb-groups tr.sb-locked-row');
 			for (var i = 0; i < rows.length; i++) rows[i].classList.remove('sb-locked-row');
 			if (btn) {
 				var tr = btn.closest ? btn.closest('tr') : null;
 				if (tr) tr.classList.add('sb-locked-row');
 			}
-			var btns = document.querySelectorAll('#tab-nodes button[data-manual-node]');
+			var btns = document.querySelectorAll('#tab-nodes button[data-manual-node], #sb-groups button[data-manual-node], #sb-manual-locked button[data-manual-node]');
 			for (var j = 0; j < btns.length; j++) {
 				var isNow = btns[j].getAttribute('data-manual-node') === d.now;
-				btns[j].textContent = isNow ? '已锁定' : '设为代理出口';
+				var label = btns[j].getAttribute('data-label') || '设为代理出口';
+				btns[j].textContent = isNow ? '已锁定' : label;
 				btns[j].disabled = isNow;
 			}
 			var st = document.getElementById('sb-manual-status');
@@ -824,13 +954,15 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 		xhr.send('action=scheme&name=' + encodeURIComponent(want));
 	};
 
-	// 当前选中节点 + 实时连接（Clash API，异步加载；连接支持搜索与刷新）
+	// 推荐节点 + 实时连接（Clash API，异步加载；连接支持搜索与刷新）
 	var sbConnData = null;
 	var sbConnTimer = null;
-	// 分组延迟“无数据”计时：某组连续 3 分钟无 urltest 延迟，视为测速失败（不再一直显示“测速中…”）
-	var sbGroupNullSince = {};
 	// 分组中文名（与节点页分组标题一致；apro 是订阅名，无中文名）
 	var sbGroupLabel = {us: '美国', hk: '香港', jp: '日本', tw: '台湾', sg: '新加坡', other: '其他'};
+	// 推荐节点表（节点页）：只显示控制器按平均延迟＋稳定门槛算出的推荐节点；
+	// 无推荐的组整行跳过、不渲染。列顺序：组 | 推荐节点 | 订阅 | 延迟 | 稳定曲线 | 操作
+	// （延迟与曲线相邻：先看平均延迟数字，再看曲线佐证稳定性）。
+	// 稳定曲线复用 sbSpark，画推荐节点的延迟历史（traffic 的 lat_hist，与推荐计算同一份数据）。
 	function sbRenderGroups(d) {
 		var gEl = document.getElementById('sb-groups');
 		if (!gEl) return;
@@ -838,25 +970,68 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 			gEl.textContent = '—（无组信息）';
 			return;
 		}
-		var gh = '<table class="sb-table"><colgroup><col style="width:72px" /><col /><col class="sb-col-sub" /><col class="sb-col-delay" /></colgroup><tr><th>组</th><th>当前选中节点</th><th>订阅</th><th>延迟</th></tr>';
+		var gh = '<table class="sb-table"><colgroup><col style="width:72px" /><col /><col class="sb-col-sub" /><col class="sb-col-delay" /><col style="width:76px" /><col class="sb-col-act" /></colgroup><tr><th>组</th><th>推荐节点</th><th>订阅</th><th>延迟</th><th>稳定曲线</th><th>操作</th></tr>';
 		for (var i = 0; i < d.groups.length; i++) {
 			var g = d.groups[i];
-			// 订阅来自控制器（nodes.json 的 tag->订阅映射）；节点名本身不可靠（如 fy 节点是原始名，不带 fy- 前缀）
-			var sub = g.sub || '—';
+			var hasRec = !!(g.rec && g.rec_avg != null);
+			if (!hasRec) continue; // 无推荐的组整行不显示
+			// 订阅取推荐节点的归属（控制器 rec_sub，与节点页表同源）
+			var sub = g.rec_sub || '—';
 			var subCls = sub === 'fy' ? 'sb-sub-fy' : (sub === 'lj' ? 'sb-sub-lj' : '');
 			var subHtml = subCls ? '<span class="' + subCls + '">' + esc(sub) + '</span>' : esc(sub);
-			var latHtml;
-			if (g.delay != null) {
-				delete sbGroupNullSince[g.name];
-				latHtml = '<span class="' + latClass(g.delay) + '">' + esc(g.delay) + ' ms</span>';
-			} else {
-				var nowMs = Date.now();
-				if (!sbGroupNullSince[g.name]) sbGroupNullSince[g.name] = nowMs;
-				latHtml = (nowMs - sbGroupNullSince[g.name] > 180000) ? '<span class="sb-lat-bad">失败</span>' : '<span>测速中…</span>';
+			// 稳定曲线：推荐节点的延迟历史
+			var sparkHtml = '';
+			if (d.lat_hist) sparkHtml = sbSpark(d.lat_hist[g.rec]);
+			// 延迟显示平均值（控制器已取整，title 注明样本数）
+			var latTitle = (g.rec_n != null) ? ' title="最近 ' + g.rec_n + ' 次测速平均"' : '';
+			var latHtml = '<span class="' + latClass(g.rec_avg) + '"' + latTitle + '>' + esc(g.rec_avg) + ' ms（平均）</span>';
+			// 操作：“设为代理出口”按钮（无推荐的行已跳过，不到这里）。
+			// 已锁定行（traffic 的 manual.now）显示“已锁定”且不可点；tag 进属性值前转义双引号。
+			var lockedNow = (d.manual && d.manual.now) || '';
+			var actHtml = '';
+			{
+				var nodeAttr = esc(g.rec).replace(/"/g, '&quot;');
+				if (g.rec === lockedNow) {
+					actHtml = '<button type="button" class="cbi-button" data-manual-node="' + nodeAttr + '" disabled="disabled">已锁定</button>';
+				} else {
+					actHtml = '<button type="button" class="cbi-button" data-manual-node="' + nodeAttr + '" onclick="sbSetManual(this.getAttribute(\'data-manual-node\'), this)">设为代理出口</button>';
+				}
 			}
-			gh += '<tr><td>' + esc(sbGroupLabel[g.name] || g.name) + '</td><td>' + esc(g.now || '—') + '</td><td>' + subHtml + '</td><td>' + latHtml + '</td></tr>';
+			gh += '<tr><td data-label="组">' + esc(sbGroupLabel[g.name] || g.name) + '</td><td data-label="推荐节点">' + esc(g.rec) + '</td><td data-label="订阅">' + subHtml + '</td><td data-label="延迟">' + latHtml + '</td><td data-label="稳定曲线">' + sparkHtml + '</td><td data-label="操作">' + actHtml + '</td></tr>';
 		}
 		gEl.innerHTML = gh + '</table>';
+	}
+	// 订阅徽章（与节点页表同口径：fy 蓝 / lj 紫 / apro 红 / 手动 橙；未知订阅只写文字，空不画）
+	function sbSubBadge(sub) {
+		if (!sub) return '';
+		var cls = sub === 'fy' ? 'sb-sub-fy' : (sub === 'lj' ? 'sb-sub-lj' : (sub === 'apro' ? 'sb-sub-apro' : (sub === '手动' ? 'sb-sub-manual' : '')));
+		return cls ? ' · <span class="' + cls + '">' + esc(sub) + '</span>' : ' · ' + esc(sub);
+	}
+	// 状态页摘要（合并后）：方案出口实际节点 + AI（us 组）；traffic 轮询带回 summary 时刷新；
+	// 锁定模式下服务端不渲染该块（getElementById 为空，直接返回）
+	function sbRenderGroupNow(d) {
+		var el = document.getElementById('sb-group-now');
+		if (!el || !d.summary) return;
+		var s = d.summary;
+		var h = '';
+		h += '<div class="sb-gn-row"><span class="sb-gn-name">方案出口</span>' + esc(s.scheme_label || '—');
+		if (s.scheme_kind === 'group') {
+			h += ' → ' + esc(s.scheme_node || '—');
+			h += sbSubBadge(s.scheme_sub);
+			h += (s.scheme_delay != null)
+				? ' · <span class="' + latClass(s.scheme_delay) + '">' + esc(s.scheme_delay) + 'ms</span>'
+				: ' · <span>测速中…</span>';
+		}
+		h += '</div>';
+		h += '<div class="sb-gn-row"><span class="sb-gn-name">AI</span>' + esc(s.ai_label || '美国组')
+			+ ' → ' + esc(s.ai_node || '—')
+			+ sbSubBadge(s.ai_sub)
+			+ ((s.ai_delay != null)
+				? ' · <span class="' + latClass(s.ai_delay) + '">' + esc(s.ai_delay) + 'ms</span>'
+				: ' · <span>测速中…</span>')
+			+ '</div>';
+		h += '<div class="sb-gn-row"><span class="sb-note">各组详情见 <a href="#" onclick="sbTab(\'nodes\'); return false;">节点页</a></span></div>';
+		el.innerHTML = h;
 	}
 	function sbRenderConns() {
 		var cEl = document.getElementById('sb-conns');
@@ -944,7 +1119,7 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 			for (var j = list.length - 1; j >= 0; j--) {
 				var s = list[j];
 				var ts = s.t ? new Date(s.t * 1000).toLocaleString() : '—';
-				rows.push('<tr><td>' + esc(sbGroupLabel[g] || g) + '</td><td>' + esc(ts) + '</td><td>' + esc(s.from || '（初始）') + ' → ' + esc(s.to || '—') + '</td></tr>');
+				rows.push('<tr><td data-label="组">' + esc(sbGroupLabel[g] || g) + '</td><td data-label="时间">' + esc(ts) + '</td><td data-label="旧 → 新">' + esc(s.from || '（初始）') + ' → ' + esc(s.to || '—') + '</td></tr>');
 			}
 		}
 		if (rows.length === 0) {
@@ -968,7 +1143,7 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 			var r = list[j];
 			var tot = (r.down || 0) + (r.up || 0);
 			var pct = top > 0 ? Math.round(tot / top * 100) : 0;
-			h += '<tr><td>' + (j + 1) + '</td><td>' + esc(r.host || '—') + '</td><td>' + fmtBytes(r.down || 0) + '</td><td>' + fmtBytes(r.up || 0) + '</td><td>' + fmtBytes(tot) + '</td><td><div class="sb-topbar"><div class="sb-topfill" style="width:' + pct + '%"></div></div></td></tr>';
+			h += '<tr><td data-label="#">' + (j + 1) + '</td><td data-label="站点">' + esc(r.host || '—') + '</td><td data-label="下载">' + fmtBytes(r.down || 0) + '</td><td data-label="上传">' + fmtBytes(r.up || 0) + '</td><td data-label="合计">' + fmtBytes(tot) + '</td><td data-label="占比"><div class="sb-topbar"><div class="sb-topfill" style="width:' + pct + '%"></div></div></td></tr>';
 		}
 		el.innerHTML = h + '</table>';
 	}
@@ -1061,6 +1236,7 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 				var d = JSON.parse(txhr.responseText);
 				sbConnData = d;
 				sbRenderGroups(d);
+				sbRenderGroupNow(d);
 				sbRenderConns();
 				sbRenderSwitches(d.switches);
 				sbRenderSparks(d.lat_hist);

@@ -1,6 +1,7 @@
-# Static wireless config for Xiaomi AX6000 (RA72) -- 2026-11-21.
+# Static wireless config for Xiaomi AX6000 (RA72) -- 2026-11-29.
 # Written from the verified running state (radio paths / bands /
-# channels / htmodes as running on the live AP). Baked into the image
+# channels / htmodes / SSIDs as running on the live AP, 2026-11-29:
+# 5G-36/ch36, 2.4G/ch11, 5G-149/ch149). Baked into the image
 # via the files/ overlay; config_generate leaves it alone because it
 # already exists.
 # SECURITY: encryption is psk2 but there is NO key line in this file
@@ -20,7 +21,7 @@ config wifi-iface 'default_radio0'
 	option device 'radio0'
 	option network 'lan'
 	option mode 'ap'
-	option ssid '5G'
+	option ssid '5G-36'
 	option encryption 'psk2'
 	option disabled '0'
 
@@ -28,7 +29,7 @@ config wifi-device 'radio1'
 	option type 'mac80211'
 	option path 'platform/soc@0/c000000.wifi'
 	option band '2g'
-	option channel '1'
+	option channel '11'
 	option htmode 'HE20'
 	option disabled '0'
 
@@ -44,7 +45,7 @@ config wifi-device 'radio2'
 	option type 'mac80211'
 	option path 'soc@0/a0000000.pcie/pci0000:00/0000:00:00.0/0000:01:00.0'
 	option band '5g'
-	option channel '36'
+	option channel '149'
 	option htmode 'HE80'
 	option disabled '0'
 
@@ -52,6 +53,6 @@ config wifi-iface 'default_radio2'
 	option device 'radio2'
 	option network 'lan'
 	option mode 'ap'
-	option ssid '5G'
+	option ssid '5G-149'
 	option encryption 'psk2'
 	option disabled '0'
