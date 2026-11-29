@@ -1,14 +1,17 @@
 #!/bin/sh
 # First-boot initialization for Xiaomi AX6000 (RA72) -- 2026-11-21,
-# revised 2026-11-23 (fixed firmware).
+# revised 2026-11-29 for ROUTER MODE (Tongda Plaza main router).
 # Runs once via /etc/uci-defaults on first boot (factory state only).
-# The build defaults are now production-correct (LAN 192.168.2.5,
-# hostname ax6000, timezone CST-8 -- set in config_generate by the
-# DiyScript), so this script is a SAFETY NET, not the primary
-# mechanism: it only fixes things if they are somehow still at the
-# old defaults (e.g. a preserved pre-fix config, or a config_generate
-# fallback). It exits without touching anything when settings were
-# preserved from a fixed firmware.
+# Router mode: LAN 192.168.2.1, WAN PPPoE with EMPTY username/password
+# (the user enters them in LuCI after flashing; no credentials ever
+# enter the firmware), LAN DHCP on, NAT on (firewall default).
+# The build defaults are now production-correct (LAN 192.168.2.1 via
+# the workflow Tempoary_IP input, hostname ax6000, timezone CST-8 --
+# set in config_generate by the DiyScript), so this script is a SAFETY
+# NET, not the primary mechanism: it only fixes things if they are
+# somehow still at the old AP-mode defaults (e.g. a preserved pre-fix
+# config, or a config_generate fallback). It exits without touching
+# anything when settings are already correct.
 # Timezone is NOT set here (99-set-timezone already handles it, and
 # the build default is now CST-8 too).
 #
@@ -32,33 +35,64 @@ done
 
 # Hostname safety net (NOT gated on the LAN): the build default is
 # ax6000, but a preserved pre-fix config may still say OpenWrt.
-# (2026-11-23: previously this lived inside the LAN branch, so once
-# the build default became .5 the script exited before ever setting
-# the hostname.)
 HOSTNAME=$(uci get system.@system[0].hostname 2>/dev/null)
 if [ "$HOSTNAME" != "ax6000" ]; then
 	uci set system.@system[0].hostname='ax6000'
 	uci commit system
 fi
 
-# LAN safety net: the build default is now 192.168.2.5. If the LAN is
-# somehow still the old build default 192.168.2.1 (preserved pre-fix
-# config, or a config_generate fallback), fix it to .5. If it is
-# already .5 (preserved config) or anything else (user-changed),
-# leave it alone -- a sysupgrade that preserves settings must never
-# be overwritten by this script.
+# LAN safety net (router mode): the build default is now 192.168.2.1.
+# If the LAN is somehow still the old AP-mode build default
+# 192.168.2.5 (preserved pre-fix config, or a config_generate
+# fallback), fix it to .1. If it is already .1 (preserved config)
+# or anything else (user-changed), leave it alone -- a sysupgrade
+# that preserves settings must never be overwritten by this script.
 #
 # Race fix (2026-11-21): on the 40b10 flash this script ran before the
 # network config existed, so `uci get` returned empty, the guard below
 # failed, and the script exited + self-deleted while the LAN stayed at
-# the build default 192.168.2.1. Wait for the config to appear first;
-# if it still never appears, treat it as factory state (.1) -- that is
-# what config_generate will create.
-if [ "$LAN_IP" = "192.168.2.1" ]; then
-	uci set network.lan.ipaddr='192.168.2.5'
+# the build default. Wait for the config to appear first; if it still
+# never appears, treat it as factory state (.1) -- that is what
+# config_generate will create.
+if [ "$LAN_IP" = "192.168.2.5" ]; then
+	uci set network.lan.ipaddr='192.168.2.1'
 	uci commit network
 	/etc/init.d/network reload 2>/dev/null
 	wifi reload 2>/dev/null
+fi
+
+# LAN gateway/DNS cleanup (router mode): an AP-mode preserved config
+# points the LAN at the old main router (gateway/dns 192.168.2.1
+# meant the other box). A main router has no LAN gateway; delete
+# both options if present.
+if uci get network.lan.gateway >/dev/null 2>&1; then
+	uci delete network.lan.gateway
+	uci commit network
+fi
+if uci get network.lan.dns >/dev/null 2>&1; then
+	uci delete network.lan.dns
+	uci commit network
+fi
+
+# DHCP safety net (router mode): the LAN DHCP server must be on.
+# Delete a stale ignore flag if a preserved AP config left one.
+if [ "$(uci get dhcp.lan.ignore 2>/dev/null)" = "1" ]; then
+	uci delete dhcp.lan.ignore
+	uci commit dhcp
+	/etc/init.d/dnsmasq restart 2>/dev/null
+fi
+
+# WAN safety net (router mode): WAN must be PPPoE with EMPTY
+# credentials (the user enters them in LuCI after flashing). Only
+# touch it when it is still the factory default (proto dhcp) -- a
+# preserved config that already dials PPPoE (or anything else the
+# user set) is left alone.
+if [ "$(uci get network.wan.proto 2>/dev/null)" = "dhcp" ]; then
+	uci set network.wan.proto='pppoe'
+	uci set network.wan.username=''
+	uci set network.wan.password=''
+	uci commit network
+	/etc/init.d/network reload 2>/dev/null
 fi
 
 # WiFi is NOT touched here anymore (2026-11-21): the static wireless

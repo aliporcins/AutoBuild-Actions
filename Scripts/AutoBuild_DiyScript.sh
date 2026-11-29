@@ -334,8 +334,9 @@ PYEOF
 	# nodes, the crontab only schedules them, 99-set-timezone only
 	# sets timezone/zonename (the build default is now CST-8 too),
 	# and 99-firstboot-init is a safety net that fixes the LAN to
-	# 192.168.2.5 + hostname to ax6000 only if they are somehow still
-	# at the old defaults; it exits without touching anything when
+	# 192.168.2.1 (router mode) + hostname to ax6000 + WAN to PPPoE
+	# with empty credentials only if they are somehow still at the
+	# old AP-mode defaults; it exits without touching anything when
 	# settings were preserved. x86_64 (main router) has no such LED
 	# nodes and its timezone is already set via config, so this whole
 	# block is skipped there to keep the image identical to the
@@ -370,18 +371,24 @@ PYEOF
 	[ -x files/etc/uci-defaults/99-dns-fallback ] || { echo "ERROR: 99-dns-fallback not executable in tree files/"; exit 1; }
 	[ "$(wc -l < files/root/led-night.sh)" -eq 7 ] || { echo "ERROR: led-night.sh line count changed (expected 7)"; exit 1; }
 	[ "$(wc -l < files/root/led-day.sh)" -eq 2 ] || { echo "ERROR: led-day.sh line count changed (expected 2)"; exit 1; }
-	[ "$(wc -l < files/etc/crontabs/root)" -eq 2 ] || { echo "ERROR: crontab line count changed (expected 2)"; exit 1; }
+	[ "$(wc -l < files/etc/crontabs/root)" -eq 3 ] || { echo "ERROR: crontab line count changed (expected 3)"; exit 1; }
 	grep -Fq "0 22 * * * /root/led-night.sh" files/etc/crontabs/root || { echo "ERROR: crontab missing 22:00 night line"; exit 1; }
 	grep -Fq "0 7 * * * /root/led-day.sh" files/etc/crontabs/root || { echo "ERROR: crontab missing 07:00 day line"; exit 1; }
+	grep -Fq "0 4 * * * lua /etc/sing-box/sub-refresh-cron.lua" files/etc/crontabs/root || { echo "ERROR: crontab missing 04:00 sub-refresh line"; exit 1; }
 	grep -q "blue:power" files/root/led-night.sh || { echo "ERROR: led-night.sh missing blue:power"; exit 1; }
 	grep -q "blue:power" files/root/led-day.sh || { echo "ERROR: led-day.sh missing blue:power"; exit 1; }
 	grep -q "timezone='CST-8'" files/etc/uci-defaults/99-set-timezone || { echo "ERROR: timezone script missing CST-8"; exit 1; }
 	grep -q "zonename='Asia/Shanghai'" files/etc/uci-defaults/99-set-timezone || { echo "ERROR: timezone script missing Asia/Shanghai"; exit 1; }
 	grep -q "uci commit system" files/etc/uci-defaults/99-set-timezone || { echo "ERROR: timezone script missing uci commit"; exit 1; }
-	grep -q "192.168.2.5" files/etc/uci-defaults/99-firstboot-init || { echo "ERROR: firstboot-init missing production LAN 192.168.2.5"; exit 1; }
+	grep -q "192.168.2.1" files/etc/uci-defaults/99-firstboot-init || { echo "ERROR: firstboot-init missing production LAN 192.168.2.1"; exit 1; }
+	grep -q "pppoe" files/etc/uci-defaults/99-firstboot-init || { echo "ERROR: firstboot-init missing WAN PPPoE"; exit 1; }
+	grep -Fq "network.wan.username=''" files/etc/uci-defaults/99-firstboot-init || { echo "ERROR: firstboot-init missing empty PPPoE username"; exit 1; }
+	grep -Fq "network.wan.password=''" files/etc/uci-defaults/99-firstboot-init || { echo "ERROR: firstboot-init missing empty PPPoE password"; exit 1; }
+	! grep -qE "network\.wan\.username='[^']" files/etc/uci-defaults/99-firstboot-init || { echo "ERROR: firstboot-init must not contain a PPPoE username"; exit 1; }
+	! grep -qE "network\.wan\.password='[^']" files/etc/uci-defaults/99-firstboot-init || { echo "ERROR: firstboot-init must not contain a PPPoE password"; exit 1; }
 	! grep -q "192.168.2.209" files/etc/uci-defaults/99-firstboot-init || { echo "ERROR: firstboot-init still contains old LAN 192.168.2.209"; exit 1; }
 	grep -q "hostname='ax6000'" files/etc/uci-defaults/99-firstboot-init || { echo "ERROR: firstboot-init missing hostname ax6000"; exit 1; }
-	grep -Fq '"$LAN_IP" = "192.168.2.1"' files/etc/uci-defaults/99-firstboot-init || { echo "ERROR: firstboot-init missing factory-state guard (LAN 192.168.2.1)"; exit 1; }
+	grep -Fq '"$LAN_IP" = "192.168.2.5"' files/etc/uci-defaults/99-firstboot-init || { echo "ERROR: firstboot-init missing AP-mode guard (LAN 192.168.2.5)"; exit 1; }
 	grep -q "rm -f /overlay/sysupgrade.tgz" files/etc/uci-defaults/99-firstboot-init || { echo "ERROR: firstboot-init missing sysupgrade.tgz cleanup"; exit 1; }
 	grep -Fq "223.5.5.5" files/etc/uci-defaults/99-dns-fallback || { echo "ERROR: 99-dns-fallback missing 223.5.5.5"; exit 1; }
 	grep -Fq "223.6.6.6" files/etc/uci-defaults/99-dns-fallback || { echo "ERROR: 99-dns-fallback missing 223.6.6.6"; exit 1; }
@@ -496,6 +503,22 @@ PYEOF
 	grep -q "^START=99$" files/etc/init.d/sysupgrade-cleanup || { echo "ERROR: sysupgrade-cleanup missing START=99"; exit 1; }
 	sh -n files/etc/init.d/sysupgrade-cleanup || { echo "ERROR: sysupgrade-cleanup fails shell syntax check"; exit 1; }
 	echo "sysupgrade backup+cleanup check OK: sysupgrade.conf + openclash keep.d override + cleanup init + rc.d symlink in tree files/"
+	# ath11k WiFi calibration (2026-11-29 router build) -- AX6000
+	# (qualcommax) ONLY: bake the two calibration files from the
+	# live box into the image so WiFi comes up even if the files
+	# are not regenerated at boot (whether they self-generate is
+	# undetermined; the live files are per-device and belong to
+	# this exact box). 131,072 B each, SHA256-verified below.
+	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
+	mkdir -p files/lib/firmware/ath11k/IPQ5018/hw1.0 files/lib/firmware/ath11k/QCN9074/hw1.0
+	cp -a "$GITHUB_WORKSPACE/Files-ax6000/lib/firmware/ath11k/IPQ5018/hw1.0/cal-ahb-c000000.wifi.bin" files/lib/firmware/ath11k/IPQ5018/hw1.0/cal-ahb-c000000.wifi.bin
+	cp -a "$GITHUB_WORKSPACE/Files-ax6000/lib/firmware/ath11k/QCN9074/hw1.0/cal-pci-0000:01:00.0.bin" files/lib/firmware/ath11k/QCN9074/hw1.0/cal-pci-0000:01:00.0.bin
+	[ "$(stat -c%s files/lib/firmware/ath11k/IPQ5018/hw1.0/cal-ahb-c000000.wifi.bin)" -eq 131072 ] || { echo "ERROR: IPQ5018 cal file size changed (expected 131072)"; exit 1; }
+	[ "$(stat -c%s files/lib/firmware/ath11k/QCN9074/hw1.0/cal-pci-0000:01:00.0.bin)" -eq 131072 ] || { echo "ERROR: QCN9074 cal file size changed (expected 131072)"; exit 1; }
+	[ "$(sha256sum files/lib/firmware/ath11k/IPQ5018/hw1.0/cal-ahb-c000000.wifi.bin | cut -d' ' -f1)" = "35876654e265d82a5d08e335593e85de380ff2a3283361a6369763adcf269ec1" ] || { echo "ERROR: IPQ5018 cal file SHA256 mismatch"; exit 1; }
+	[ "$(sha256sum files/lib/firmware/ath11k/QCN9074/hw1.0/cal-pci-0000:01:00.0.bin | cut -d' ' -f1)" = "4bf9681943ec711be3a9bdbb9362f3e5a1a47dd9969bd7fde11868f9ac9a3977" ] || { echo "ERROR: QCN9074 cal file SHA256 mismatch"; exit 1; }
+	echo "ath11k calibration check OK: 2 files in tree files/, 131072 B each, SHA256 verified"
+	fi # end AX6000-only ath11k calibration
 	fi # end AX6000-only sysupgrade backup+cleanup
 
 	# sing-box-lx (2026-11-22) -- AX6000 (qualcommax) ONLY: bake the
@@ -509,8 +532,9 @@ PYEOF
 	# subscription auto-refresh cron + a starter config (direct
 	# + urltest skeleton, NO subscriptions -- the user adds
 	# those after flashing) + the geoip/geosite rule sets + the procd
-	# init script + UCI config (enabled=0 by default; the UI's Start
-	# button turns it on).
+	# init script + UCI config (enabled=1: the AX6000 is the main
+	# router now, so sing-box must start on boot, not wait for the
+	# UI's Start button).
 	# (2026-11-25 v5) WARP is injected into the starter at build time
 	# from GitHub Actions secrets (AX6000_WARP_PRIVATE_KEY / _IPV4 /
 	# _IPV6): a fresh WARP account registered 2026-11-25 for the AX6000
@@ -562,9 +586,10 @@ PYEOF
 	[ -x files/etc/init.d/sing-box ] || { echo "ERROR: sing-box init not executable in tree files/"; exit 1; }
 	[ "$(stat -c%s files/usr/bin/sing-box)" -eq 76742856 ] || { echo "ERROR: sing-box binary size changed (expected 76742856)"; exit 1; }
 	[ "$(sha256sum files/usr/bin/sing-box | cut -d' ' -f1)" = "29c6f1c83698132d35f779e13e125dce6d9a3947f052b228a3f310ab9db70ded" ] || { echo "ERROR: sing-box binary SHA256 mismatch"; exit 1; }
-	[ "$(md5sum files/usr/lib/lua/luci/controller/sing-box.lua | cut -d' ' -f1)" = "aa3d8e2f1db6ed21f6bff110c26c5d38" ] || { echo "ERROR: sing-box controller MD5 mismatch"; exit 1; }
-	[ "$(md5sum files/usr/lib/lua/luci/view/sing-box/sing-box.htm | cut -d' ' -f1)" = "5dca79dc7372cbb122c439b00b8e8b4c" ] || { echo "ERROR: sing-box view MD5 mismatch"; exit 1; }
+	[ "$(md5sum files/usr/lib/lua/luci/controller/sing-box.lua | cut -d' ' -f1)" = "71e7146b8fcf03f04c7aa16b0f0acfec" ] || { echo "ERROR: sing-box controller MD5 mismatch"; exit 1; }
+	[ "$(md5sum files/usr/lib/lua/luci/view/sing-box/sing-box.htm | cut -d' ' -f1)" = "d69dfca1a936a1f85abc408f09c146bd" ] || { echo "ERROR: sing-box view MD5 mismatch"; exit 1; }
 	[ "$(md5sum files/etc/sing-box/sub-refresh-cron.lua | cut -d' ' -f1)" = "3c9be3940f2b15c2cfcdb56e7baf797b" ] || { echo "ERROR: sing-box cron MD5 mismatch"; exit 1; }
+	grep -q "option enabled '1'" files/etc/config/sing-box || { echo "ERROR: sing-box UCI config must be enabled=1 for router mode"; exit 1; }
 	python3 -c "import json; json.load(open('files/etc/sing-box/config.json'))" || { echo "ERROR: sing-box starter config is not valid JSON"; exit 1; }
 	# Secret policy (2026-11-25 v2, revised v5): NO credentials in the
 	# REPO. The starter config in git must not contain private_key /

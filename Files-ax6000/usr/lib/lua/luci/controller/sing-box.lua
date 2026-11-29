@@ -1,9 +1,7 @@
 -- LuCI 控制器：sing-box 管理页（状态 / 节点 / 订阅 / 规则 / 高级 五页签）
 -- 后端用 Lua + luci.jsonc；订阅解析、节点分组、规则编辑全在路由器本地完成。
 -- config.json 只在用户保存且 sing-box check 通过后才原子替换。
--- 红线：DNS final=remote、102 排除（第一条）绝不动；warp-masque 出口仅在
--- 配置里存在时可用——固件 starter 不含它（无密钥），相关逻辑必须先判
--- 存在再引用（见 has_outbound / rebuild_outbounds / ensure_other_backup）。
+-- 红线：warp-masque 出口、DNS final=remote、102 排除（第一条）绝不动；
 -- VM 排除（192.168.2.100/32）与 Tailscale 排除（tailscale.com）是保隧道的默认规则，
 -- 页面上标为“保护规则”，102 排除不可删、不可移位。
 module("luci.controller.sing-box", package.seeall)
@@ -19,7 +17,18 @@ local TMPFILE = "/etc/sing-box/.config.json.tmp"
 local CHECKOUT = "/tmp/sing-box-check.out"
 local MAX_CONFIG = 524288  -- 512 KiB（新配置约 108KB）
 local CLASH_API = "127.0.0.1:9090"
+local MANUAL_TAG = "manual"  -- 手动锁定 selector 的 tag
+local MANUAL_STATE = "/etc/sing-box/manual-lock.json"  -- 锁定前原出口备份（恢复用）
+local SCHEME_TAG = "scheme"  -- 方案 A/B selector 的 tag（不重启切换方案用）
 local LAT_CACHE = "/tmp/sing-box-latency.json"  -- 延迟缓存（异步刷新，页面不阻塞）
+local LAT_LOCK = "/tmp/sing-box-latency.lock"  -- 延迟后台刷新锁（防并发，30 秒过期）
+local IP_CACHE = "/tmp/sing-box-ip.json"  -- IP 归属缓存（5 分钟，ip-api 免费限流 45 次/分钟）
+local CPU_CACHE = "/tmp/sing-box-cpu.json"  -- CPU 采样缓存（两次采样算使用率）
+local LAT_HIST_FILE = "/tmp/sing-box-latency-history.json"  -- 节点延迟历史（每节点最近 10 次变化点）+ 自动组换节点历史
+local TRAFFIC_ACCUM_FILE = "/tmp/sing-box-traffic-accum.json"  -- 按站点流量累加（过去 1 小时窗口，Top 10 用）
+local USERINFOFILE = "/etc/sing-box/sub-userinfo.json"  -- 订阅流量/到期（Subscription-Userinfo 响应头，刷新时更新）
+local SUB_UA = "ClashMeta/1.18.0"  -- 订阅拉取 UA（部分机场只给 Clash 客户端回 userinfo 响应头）
+local MANUAL_NODES_FILE = "/etc/sing-box/manual-nodes.txt"  -- 手动添加的节点链接（一行一条原始链接，600 权限）
 local SUB_CRON_SCRIPT = "/etc/sing-box/sub-refresh-cron.lua"  -- 订阅自动更新脚本（cron 调）
 local SUB_CRON_LOG = "/tmp/sing-box-sub-refresh.log"  -- 自动更新日志
 local SUB_CRON_LINE = "0 4 * * * lua " .. SUB_CRON_SCRIPT  -- 每天 04:00
@@ -58,37 +67,12 @@ local function urldecode(s)
 	return s
 end
 
--- ---------- 校验结果缓存 ----------
--- 页面打开不再同步跑全量 sing-box check（106K 配置、173 节点时该进程
--- VSZ 约 1.3G，在 AX6000 仅剩 20M 可用内存时卡死 D 状态；2026-11-24
--- 实锤）。校验结果改为缓存：每次保存/刷新/手动校验后写入，页面只读
--- 缓存显示；无缓存显示“未校验”。
-local CHECK_CACHE = "/tmp/sing-box-check.cache"  -- 内容：ok|fail + 空格 + 时间
-local function read_check_cache()
-	local s = read_file(CHECK_CACHE)
-	if not s or s == "" then return nil, nil end
-	s = s:gsub("%s+$", "")
-	local st, ts = s:match("^(%S+)%s+(.+)$")
-	if st == "ok" then return true, ts end
-	if st == "fail" then return false, ts end
-	return nil, nil
-end
-local function write_check_cache(ok)
-	write_file(CHECK_CACHE, (ok and "ok" or "fail") .. " " .. os.date("%Y-%m-%d %H:%M:%S"))
-end
-
--- 配置里是否存在某出站（warp-masque 只在用户导入的配置里有；
--- 固件 starter 不含它，相关逻辑必须先判存在再引用）
-local function has_outbound(cfg, tag)
-	if not cfg or not cfg.outbounds then return false end
-	for _, ob in ipairs(cfg.outbounds) do if ob.tag == tag then return true end end
-	return false
-end
-
--- ---------- 分流方案 A/B ----------
--- 国外流量规则（geosite geolocation-!cn）的出口决定当前方案：
--- warp-masque = 方案 A，other = 方案 B，direct = 直连（未走代理）；
--- 找不到规则返回 nil
+-- ---------- 分流方案 A/B（不重启切换） ----------
+-- 国外流量规则（geosite geolocation-!cn）与 route.final 改指 scheme 选择器，
+-- 切换只调 clash_api 改选择器的当前选中，不改配置、不重启。
+-- scheme 选择器：成员 warp-masque（方案 A）与 other（方案 B）；
+-- 其 default 与当前方案保持同步，重启后从 default 恢复，即回到切换/上锁时的方案。
+-- 旧配置（国外规则直接指 warp-masque/other，未迁移）仍按旧办法识别方案。
 local function foreign_rule_index(cfg)
 	if not cfg or not cfg.route or not cfg.route.rules then return nil end
 	for i, r in ipairs(cfg.route.rules) do
@@ -104,15 +88,140 @@ local function foreign_rule_index(cfg)
 	return nil
 end
 
+-- 确保 scheme 选择器存在（成员固定 warp-masque / other）；给 default 时同步更新
+local function scheme_ensure_selector(cfg, default_target)
+	local sel = nil
+	for _, ob in ipairs(cfg.outbounds or {}) do
+		if ob.tag == SCHEME_TAG and ob.type == "selector" then sel = ob break end
+	end
+	if not sel then
+		sel = { type = "selector", tag = SCHEME_TAG, outbounds = { "warp-masque", "other" }, default = default_target or "warp-masque" }
+		cfg.outbounds[#cfg.outbounds + 1] = sel
+	else
+		sel.outbounds = { "warp-masque", "other" }
+		if default_target and default_target ~= "" then sel.default = default_target end
+	end
+	return sel
+end
+
+-- 读 scheme 选择器的 default（重启后从它恢复）
+local function scheme_default(cfg)
+	if not cfg then return nil end
+	for _, ob in ipairs(cfg.outbounds or {}) do
+		if ob.tag == SCHEME_TAG and ob.type == "selector" then return ob.default end
+	end
+	return nil
+end
+
+-- ---------- Clash API 共享取数（整合优化） ----------
+-- /proxies 与 /connections 在一次请求里多处要用到（page/traffic/runtime），
+-- 以前每处各自 curl（traffic 一次轮询发 4 次 /proxies + 1 次 /connections）。
+-- 改成每请求只抓一次：模块级缓存 + 入口复位（page/action 开头清掉，
+-- 保证跨请求不拿旧数据；PUT 改选择器、重启服务后立即失效，读回时不读脏数据）。
+local _proxies_doc = nil
+local _conns_doc = nil
+local function clash_cache_reset()
+	_proxies_doc = nil
+	_conns_doc = nil
+end
+local function clash_proxies_doc()
+	if _proxies_doc then return _proxies_doc end
+	local sys = require("luci.sys")
+	local body = sys.exec("curl -s --max-time 5 http://" .. CLASH_API .. "/proxies 2>/dev/null") or ""
+	if body == "" then return nil end
+	local ok, doc = pcall(jsonc.parse, body)
+	if not ok or not doc or not doc.proxies then return nil end
+	_proxies_doc = doc
+	return doc
+end
+local function clash_connections_doc()
+	if _conns_doc then return _conns_doc end
+	local sys = require("luci.sys")
+	local body = sys.exec("curl -s --max-time 5 http://" .. CLASH_API .. "/connections 2>/dev/null") or ""
+	if body == "" then return nil end
+	local ok, doc = pcall(jsonc.parse, body)
+	if not ok or not doc or not doc.connections then return nil end
+	_conns_doc = doc
+	return doc
+end
+
+-- clash_api：读 scheme 当前选中出口（复用本请求已抓的 /proxies 文档）
+local function clash_scheme_now()
+	local doc = clash_proxies_doc()
+	if not doc then return nil end
+	local p = doc.proxies[SCHEME_TAG]
+	if not p then return nil end
+	return p.now or nil
+end
+
+-- clash_api：把 scheme 切换到指定出口（不重启），成功返回 true
+local function clash_set_scheme(target)
+	local sys = require("luci.sys")
+	local esc = target:gsub("\\", "\\\\"):gsub('"', '\\"')
+	local body = '{"name":"' .. esc .. '"}'
+	local tmp = "/tmp/sb-scheme-set.json"
+	if not write_file(tmp, body) then return false, "写临时文件失败" end
+	local code = sys.exec("curl -s --max-time 5 -X PUT -H 'Content-Type: application/json' --data-binary @" .. tmp .. " -o /dev/null -w '%{http_code}' http://" .. CLASH_API .. "/proxies/" .. SCHEME_TAG .. " 2>/dev/null") or ""
+	os.remove(tmp)
+	code = code:gsub("%s+$", "")
+	if code ~= "204" and code ~= "200" then
+		return false, "clash_api 返回 HTTP " .. (code ~= "" and code or "无响应")
+	end
+	clash_cache_reset()  -- PUT 后缓存失效，读回 now 时重新抓
+	local now = clash_scheme_now()
+	if now ~= target then
+		return false, "切换未生效（当前仍为 " .. (now or "未知") .. "）"
+	end
+	return true, nil
+end
+
+-- 只认 sing-box run（真正的服务进程）：pidof 会把 `sing-box check`
+--（校验配置的短命进程，页面每次加载/保存都会起）也算进去，拿它判
+--“运行中”会在 stop 后误报“进程仍在”。改读各候选 PID 的
+--/proc/<pid>/cmdline，只认 argv[1] == "run" 的那个。
+--注意：不用 pgrep -f 'sing-box run'——经 sh -c 调用时 sh 自身的
+--命令行也含该串，pgrep 会把父 shell 也匹配上，恒为真。
+local function sb_run_pid()
+	local sys = require("luci.sys")
+	local pids = sys.exec("pidof sing-box 2>/dev/null") or ""
+	for pid in pids:gmatch("%d+") do
+		local f = io.open("/proc/" .. pid .. "/cmdline", "rb")
+		if f then
+			local cmd = f:read("*a") or ""
+			f:close()
+			local args = {}
+			for a in cmd:gmatch("[^%z]+") do args[#args + 1] = a end
+			if args[2] == "run" then return pid end
+		end
+	end
+	return nil
+end
+
+local function sb_running()
+	return sb_run_pid() ~= nil
+end
+
 local function current_scheme()
 	local cfg = read_json(CONFFILE)
 	if not cfg then return nil end
 	local idx = foreign_rule_index(cfg)
 	if not idx then return nil end
 	local out = cfg.route.rules[idx].outbound or ""
-	if out == "other" then return "b" end
-	if out == "warp-masque" then return "a" end
-	if out == "direct" then return "direct" end
+	if out == MANUAL_TAG then return "manual" end
+	if out == "warp-masque" then return "a" end  -- 旧配置（未迁移）
+	if out == "other" then return "b" end  -- 旧配置
+	if out ~= SCHEME_TAG then return nil end
+	-- 国外规则指 scheme 选择器：以 clash_api 的当前选中为准
+	local sys = require("luci.sys")
+	if sb_running() then
+		local now = clash_scheme_now()
+		if now == "warp-masque" then return "a" end
+		if now == "other" then return "b" end
+	end
+	-- clash_api 读不到（如服务未运行）：以后备 default 为准
+	local d = scheme_default(cfg)
+	if d == "warp-masque" then return "a" end
+	if d == "other" then return "b" end
 	return nil
 end
 
@@ -126,28 +235,16 @@ local function scheme_names()
 	return a, b
 end
 
--- 确保 other 组含 warp-masque（方案 B 的兜底）与 direct（最终兜底）；
--- 缺失时补上，返回是否改动。无 warp-masque 出口时不补它（starter
--- 配置不含密钥；缺了它往组里加只会造出引用不存在出口的非法配置，
--- 校验必失败）。direct 始终存在，始终补（v5：节点与 WARP 全死时
--- other 组也要能走直连，不黑洞）。
+-- 确保 other 组含 warp-masque（方案 B 的兜底）；缺失时补上，返回是否改动
 local function ensure_other_backup(cfg)
 	local changed = false
-	local has_warp = has_outbound(cfg, "warp-masque")
 	for _, ob in ipairs(cfg.outbounds or {}) do
 		if ob.tag == "other" and ob.type == "urltest" then
-			ob.outbounds = ob.outbounds or {}
-			local has_w, has_d = false, false
-			for _, m in ipairs(ob.outbounds) do
-				if m == "warp-masque" then has_w = true end
-				if m == "direct" then has_d = true end
-			end
-			if has_warp and not has_w then
+			local has = false
+			for _, m in ipairs(ob.outbounds or {}) do if m == "warp-masque" then has = true end end
+			if not has then
+				ob.outbounds = ob.outbounds or {}
 				table.insert(ob.outbounds, "warp-masque")
-				changed = true
-			end
-			if not has_d then
-				table.insert(ob.outbounds, "direct")
 				changed = true
 			end
 		end
@@ -180,7 +277,6 @@ local function save_config_checked(cfg_table)
 	local mode = (sys.exec("stat -c %a " .. CONFFILE .. " 2>/dev/null") or ""):gsub("%s+$", "")
 	if mode ~= "" then sys.call("chmod " .. mode .. " " .. TMPFILE .. " 2>/dev/null") end
 	local rc = sys.call(PROG .. " check -c " .. TMPFILE .. " >" .. CHECKOUT .. " 2>&1")
-	write_check_cache(rc == 0)
 	if rc == 0 then
 		sys.call("mv " .. TMPFILE .. " " .. CONFFILE)
 		return true, nil
@@ -203,6 +299,7 @@ local function build_backup()
 		config = read_json(CONFFILE),
 		subscriptions = read_json(SUBSFILE),
 		nodes = read_json(NODESFILE),
+		manual_nodes = read_file(MANUAL_NODES_FILE) or "",
 		uci = {
 			enabled = uci:get("sing-box", "main", "enabled") or "0",
 			scheme_a_name = uci:get("sing-box", "main", "scheme_a_name"),
@@ -248,11 +345,11 @@ end
 local function get_state()
 	local uci = require("luci.model.uci").cursor()
 	local sys = require("luci.sys")
-	local running = sys.call("pidof sing-box >/dev/null 2>&1") == 0
+	local running = sb_running()
 	local pid = ""
 	local uptime = ""
 	if running then
-		pid = (sys.exec("pidof sing-box 2>/dev/null") or ""):gsub("%s+$", "")
+		pid = sb_run_pid() or ""
 		uptime = proc_uptime(pid)
 	end
 	local sb_version = (sys.exec(PROG .. " version 2>/dev/null") or ""):match("([^\n]*)") or ""
@@ -262,9 +359,7 @@ local function get_state()
 	local md5 = (sys.exec("md5sum " .. conffile .. " 2>/dev/null") or ""):match("^(%x+)") or ""
 	local socks = sys.call("(ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null) | grep -q '127.0.0.1:1080'") == 0
 	local tun0 = sys.call("ip link show tun0 >/dev/null 2>&1") == 0
-	-- 校验状态只读缓存，不在页面加载时同步跑全量 check（会卡死设备，
-	-- 见 CHECK_CACHE；手动校验见 action "check"）
-	local check_ok, check_ts = read_check_cache()
+	local check_ok = sys.call(PROG .. " check -c " .. conffile .. " >/dev/null 2>&1") == 0
 	local config_text = read_file(conffile) or ""
 	local cfg = read_json(conffile)
 	local n_out = 0
@@ -275,41 +370,77 @@ local function get_state()
 		if cfg.route and cfg.route.rules then n_rules = #cfg.route.rules end
 		if cfg.route then default_out = cfg.route.final or "" end
 	end
-	-- 延迟：只读缓存，不阻塞页面（Clash 式：后台异步刷新，见 refresh_latency）
-	local lat_google, lat_yt = "", ""
+	-- 延迟：只读缓存，不阻塞页面（Clash 式：后台异步刷新，见 trigger_latency_refresh / try_finish_latency）
+	local lat_google, lat_yt, lat_baidu, lat_github = "", "", "", ""
 	local lat_doc = read_json(LAT_CACHE)
 	if lat_doc then
 		lat_google = lat_doc.google or ""
 		lat_yt = lat_doc.youtube or ""
+		lat_baidu = lat_doc.baidu or ""
+		lat_github = lat_doc.github or ""
 	end
 	local scheme_a_name, scheme_b_name = scheme_names()
 	return {
 		running = running, pid = pid, uptime = uptime, sb_version = sb_version,
 		enabled = enabled, user = user, conffile = conffile, md5 = md5,
-		socks = socks, tun0 = tun0, check_ok = check_ok, check_ts = check_ts,
-		has_warp = has_outbound(cfg, "warp-masque"), config_text = config_text,
+		socks = socks, tun0 = tun0, check_ok = check_ok, config_text = config_text,
 		n_out = n_out, n_rules = n_rules, default_out = default_out,
-		lat_google = lat_google, lat_yt = lat_yt,
+		lat_google = lat_google, lat_yt = lat_yt, lat_baidu = lat_baidu, lat_github = lat_github,
 		scheme = current_scheme(), sub_auto = sub_auto_enabled(),
+		manual_locked = (function() local _c = cfg local _i = _c and foreign_rule_index(_c) if _i and _c.route.rules[_i].outbound == MANUAL_TAG then return true end return false end)(),
 		sub_log = sub_refresh_log_tail(),
 		scheme_a_name = scheme_a_name, scheme_b_name = scheme_b_name,
 	}
 end
 
--- 后台测延迟并写缓存（Clash 式异步：页面先出，数字随后填）
-local function refresh_latency()
+-- 后台测延迟（Clash 式异步：页面先出，数字随后填）
+-- 触发方式：detached shell 跑 4 个并行 curl（& + wait，总耗时取最慢一个，约 8 秒内），
+-- 结果写临时文件，完成后 touch done 标记；请求里由 try_finish_latency 组装写缓存。
+-- 不用 fork（uhttpd 下 fork 会复制 stdout 缓冲，子进程退出时可能把 HTTP 内容重复写出）。
+-- 临时文件：/tmp/sb-lat-g/y/b/h（各站 time_total），/tmp/sb-lat-done（完成标记）
+local LAT_TMP = "/tmp/sb-lat-"
+local LAT_DONE = "/tmp/sb-lat-done"
+local function trigger_latency_refresh()
 	local sys = require("luci.sys")
-	local running = sys.call("pidof sing-box >/dev/null 2>&1") == 0
-	local socks = false
-	if running then
-		socks = sys.call("(ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null) | grep -q '127.0.0.1:1080'") == 0
+	-- 锁文件防并发刷新（30 秒过期）
+	local f = io.open(LAT_LOCK, "r")
+	if f then
+		local t = tonumber((f:read("*a") or ""):match("%d+"))
+		f:close()
+		if t and (os.time() - t) < 30 then return false end
 	end
-	local lat_google, lat_yt = "", ""
-	if running and socks then
-		lat_google = (sys.exec("curl -o /dev/null -s -w '%{time_total}' --socks5-hostname 127.0.0.1:1080 --max-time 8 https://www.google.com/generate_204 2>/dev/null") or ""):gsub("%s+$", "")
-		lat_yt = (sys.exec("curl -o /dev/null -s -w '%{time_total}' --socks5-hostname 127.0.0.1:1080 --max-time 8 https://www.youtube.com/ 2>/dev/null") or ""):gsub("%s+$", "")
+	if not write_file(LAT_LOCK, tostring(os.time())) then return false end
+	sys.call(
+		"( rm -f " .. LAT_TMP .. "g " .. LAT_TMP .. "y " .. LAT_TMP .. "b " .. LAT_TMP .. "h " .. LAT_DONE .. "; " ..
+		"curl -o /dev/null -s -w '%{time_total}' --socks5-hostname 127.0.0.1:1080 --max-time 8 https://www.google.com/generate_204 2>/dev/null > " .. LAT_TMP .. "g & " ..
+		"curl -o /dev/null -s -w '%{time_total}' --socks5-hostname 127.0.0.1:1080 --max-time 8 https://www.youtube.com/ 2>/dev/null > " .. LAT_TMP .. "y & " ..
+		"curl -o /dev/null -s -w '%{time_total}' --max-time 8 https://www.baidu.com/ 2>/dev/null > " .. LAT_TMP .. "b & " ..
+		"curl -o /dev/null -s -w '%{time_total}' --socks5-hostname 127.0.0.1:1080 --max-time 8 https://github.com/ 2>/dev/null > " .. LAT_TMP .. "h & wait; " ..
+		"touch " .. LAT_DONE .. " ) >/dev/null 2>&1 &")
+	return true
+end
+
+-- 后台刷新完成时（done 标记存在），把临时文件组装成缓存并清理；
+-- 读完临时文件后二次确认 done 标记还在（防两个轮询并发，一个已处理完删了文件，
+-- 另一个读到空值又把好缓存覆盖掉）。未完成返回 nil。
+local function try_finish_latency()
+	local f = io.open(LAT_DONE, "r")
+	if not f then return nil end
+	f:close()
+	local function rd(path)
+		local s = read_file(path) or ""
+		return (s:gsub("%s+$", ""))
 	end
-	local doc = { google = lat_google, youtube = lat_yt, ts = os.time() }
+	local doc = { google = rd(LAT_TMP .. "g"), youtube = rd(LAT_TMP .. "y"), baidu = rd(LAT_TMP .. "b"), github = rd(LAT_TMP .. "h"), ts = os.time() }
+	f = io.open(LAT_DONE, "r")
+	if not f then return nil end
+	f:close()
+	os.remove(LAT_DONE)
+	os.remove(LAT_TMP .. "g")
+	os.remove(LAT_TMP .. "y")
+	os.remove(LAT_TMP .. "b")
+	os.remove(LAT_TMP .. "h")
+	os.remove(LAT_LOCK)
 	write_file(LAT_CACHE, jsonc.stringify(doc))
 	return doc
 end
@@ -334,22 +465,10 @@ local function node_sub_map()
 	return m
 end
 
--- TCP 连通时延（服务未运行时用，粗测到节点服务器的网络延迟）
-local function tcp_latency(server, port)
-	local sys = require("luci.sys")
-	local out = sys.exec("sh -c 's=$(date +%s%N); nc -z -w 5 " .. server .. " " .. port .. " 2>/dev/null && e=$(date +%s%N) && echo $(( (e-s)/1000000 ))' 2>/dev/null") or ""
-	out = out:gsub("%s+$", "")
-	if out:match("^%d+$") then return tonumber(out) end
-	return nil
-end
-
 -- clash_api 测速（服务运行时）：返回 {tag=ms}（urltest 组延迟）
 local function clash_latency()
-	local sys = require("luci.sys")
-	local body = sys.exec("curl -s --max-time 5 http://" .. CLASH_API .. "/proxies 2>/dev/null") or ""
-	if body == "" then return nil end
-	local ok, doc = pcall(jsonc.parse, body)
-	if not ok or not doc or not doc.proxies then return nil end
+	local doc = clash_proxies_doc()
+	if not doc then return nil end
 	local lat = {}
 	for tag, p in pairs(doc.proxies) do
 		if p.history and p.history[1] and p.history[1].delay then
@@ -361,13 +480,10 @@ end
 
 -- 各 urltest 组当前选中的节点（Clash API /proxies 的 now 字段）
 local function clash_groups()
-	local sys = require("luci.sys")
-	local body = sys.exec("curl -s --max-time 5 http://" .. CLASH_API .. "/proxies 2>/dev/null") or ""
-	if body == "" then return nil end
-	local ok, doc = pcall(jsonc.parse, body)
-	if not ok or not doc or not doc.proxies then return nil end
+	local doc = clash_proxies_doc()
+	if not doc then return nil end
 	local groups = {}
-	local names = { "us", "hk", "jp", "tw", "sg", "other" }
+	local names = { "us", "hk", "jp", "tw", "sg", "other", "apro" }
 	local submap = node_sub_map()
 	for _, name in ipairs(names) do
 		local p = doc.proxies[name]
@@ -384,11 +500,8 @@ end
 
 -- 实时连接（Clash API /connections）：每条连接的来源、目标与所走代理
 local function clash_connections()
-	local sys = require("luci.sys")
-	local body = sys.exec("curl -s --max-time 5 http://" .. CLASH_API .. "/connections 2>/dev/null") or ""
-	if body == "" then return nil end
-	local ok, doc = pcall(jsonc.parse, body)
-	if not ok or not doc or not doc.connections then return nil end
+	local doc = clash_connections_doc()
+	if not doc then return nil end
 	local list = {}
 	local submap = node_sub_map()
 	local latmap = clash_latency() or {}
@@ -419,11 +532,322 @@ local function clash_connections()
 	return list
 end
 
+-- ---------- 按站点流量（功能 3 瘦版：过去 1 小时 Top 10） ----------
+-- 复用 runtime 5 秒轮询已拉到的 /connections 文档：每轮按连接 id 算增量，
+-- 累加到 host 桶里；只留 1 小时窗口（超时的桶清掉），取前 10 名。
+-- 采样口径：连接在两次轮询之间关掉、不足 5 秒的短连接可能漏计；
+-- 用 downloadTotal/uploadTotal 的增量减已归因量，余数记为“短连接/未归因”，
+-- 总量以运行数据为准。首轮只记基线不归因（活连接此前累计的字节不算进本小时）。
+-- 文件封顶：host 桶最多 100 个（去最小的），文件超 100KB 时丢最小的桶。
+local TRAFFIC_ACCUM_MAX_HOSTS = 100
+local TRAFFIC_ACCUM_WINDOW = 3600
+local function traffic_accum_tick(doc)
+	if not doc or not doc.connections then return end
+	local acc = read_json(TRAFFIC_ACCUM_FILE)
+	if type(acc) ~= "table" then acc = {} end
+	acc.hosts = type(acc.hosts) == "table" and acc.hosts or {}
+	acc.last = type(acc.last) == "table" and acc.last or {}
+	acc.totals = type(acc.totals) == "table" and acc.totals or {}
+	local now = os.time()
+	local dl_total = tonumber(doc.downloadTotal)
+	local ul_total = tonumber(doc.uploadTotal)
+	local first = (acc.totals.dl == nil or acc.totals.ul == nil)
+	local dl_delta_total, ul_delta_total = 0, 0
+	if not first and dl_total and ul_total then
+		dl_delta_total = dl_total - (tonumber(acc.totals.dl) or 0)
+		ul_delta_total = ul_total - (tonumber(acc.totals.ul) or 0)
+		if dl_delta_total < 0 or ul_delta_total < 0 then
+			-- 计数器重置（服务重启），本轮只记基线
+			first = true
+			dl_delta_total, ul_delta_total = 0, 0
+		end
+	end
+	local attr_dl, attr_ul = 0, 0
+	local new_last = {}
+	for _, c in ipairs(doc.connections) do
+		local id = c.id or ""
+		if id ~= "" then
+			local d = tonumber(c.download) or 0
+			local u = tonumber(c.upload) or 0
+			new_last[id] = { d = d, u = u }
+			if not first then
+				local prev = acc.last[id]
+				if prev then
+					local pd = tonumber(prev.d) or 0
+					local pu = tonumber(prev.u) or 0
+					local dd = d - pd
+					local du = u - pu
+					if dd < 0 then dd = d end  -- id 复用或计数回绕，按当前值计
+					if du < 0 then du = u end
+					if dd > 0 or du > 0 then
+						attr_dl = attr_dl + dd
+						attr_ul = attr_ul + du
+						local m = c.metadata or {}
+						local host = (m.host and m.host ~= "") and m.host or (m.destinationIP or "")
+						if host == "" then host = "（未知）" end
+						local b = acc.hosts[host]
+						if type(b) ~= "table" then b = { d = 0, u = 0, ts = now } acc.hosts[host] = b end
+						b.d = (tonumber(b.d) or 0) + dd
+						b.u = (tonumber(b.u) or 0) + du
+						b.ts = now
+					end
+				end
+				-- 本轮新出现的连接：此前字节未知，不归因（下轮起算增量）
+			end
+		end
+	end
+	-- 未归因余数（短连接漏计的部分）单独记一桶，总量对得上
+	if not first then
+		local rem_dl = dl_delta_total - attr_dl
+		local rem_ul = ul_delta_total - attr_ul
+		if rem_dl > 0 or rem_ul > 0 then
+			local b = acc.hosts["（短连接/未归因）"]
+			if type(b) ~= "table" then b = { d = 0, u = 0, ts = now } acc.hosts["（短连接/未归因）"] = b end
+			if rem_dl > 0 then b.d = (tonumber(b.d) or 0) + rem_dl end
+			if rem_ul > 0 then b.u = (tonumber(b.u) or 0) + rem_ul end
+			b.ts = now
+		end
+	end
+	-- 清 1 小时窗口外的桶
+	for host, b in pairs(acc.hosts) do
+		if type(b) ~= "table" or (now - (tonumber(b.ts) or 0)) > TRAFFIC_ACCUM_WINDOW then
+			acc.hosts[host] = nil
+		end
+	end
+	-- host 桶封顶：去字节最小的
+	local n = 0
+	for _ in pairs(acc.hosts) do n = n + 1 end
+	while n > TRAFFIC_ACCUM_MAX_HOSTS do
+		local min_host, min_total = nil, nil
+		for host, b in pairs(acc.hosts) do
+			local t = (tonumber(b.d) or 0) + (tonumber(b.u) or 0)
+			if not min_total or t < min_total then min_host, min_total = host, t end
+		end
+		if not min_host then break end
+		acc.hosts[min_host] = nil
+		n = n - 1
+	end
+	acc.last = new_last
+	if dl_total and ul_total then acc.totals = { dl = dl_total, ul = ul_total } end
+	acc.ts = now
+	write_file(TRAFFIC_ACCUM_FILE, jsonc.stringify(acc))
+end
+
+-- 过去 1 小时 Top 10 站点（供 runtime 动作回给页面）
+local function traffic_top_hosts()
+	local acc = read_json(TRAFFIC_ACCUM_FILE)
+	if type(acc) ~= "table" or type(acc.hosts) ~= "table" then return {} end
+	local now = os.time()
+	local list = {}
+	for host, b in pairs(acc.hosts) do
+		if type(b) == "table" and (now - (tonumber(b.ts) or 0)) <= TRAFFIC_ACCUM_WINDOW then
+			list[#list + 1] = { host = host, down = tonumber(b.d) or 0, up = tonumber(b.u) or 0 }
+		end
+	end
+	table.sort(list, function(a, b) return (a.down + a.up) > (b.down + b.up) end)
+	while #list > 10 do table.remove(list) end
+	return list
+end
+
+-- ---------- 运行数据（Clash 面板同款） ----------
+-- /proc/<pid>/stat 第 14/15 字段是 utime/stime（时钟节拍，USER_HZ=100）
+local function proc_stat_fields(pid)
+	local f = io.open("/proc/" .. pid .. "/stat", "r")
+	if not f then return nil end
+	local s = f:read("*a")
+	f:close()
+	local rest = s:match(".*%) (.*)$")
+	if not rest then return nil end
+	local fields = {}
+	for w in rest:gmatch("%S+") do fields[#fields+1] = w end
+	return tonumber(fields[12]), tonumber(fields[13])
+end
+
+-- /proc/stat 首行 cpu 各字段之和（全部核的总时钟节拍）
+local function total_cpu_ticks()
+	local f = io.open("/proc/stat", "r")
+	if not f then return nil end
+	local line = f:read("*l")
+	f:close()
+	if not line then return nil end
+	local total = 0
+	for w in line:gmatch("%d+") do total = total + tonumber(w) end
+	return total
+end
+
+local function num_cpus()
+	local n = 0
+	local f = io.open("/proc/cpuinfo", "r")
+	if f then
+		for line in f:lines() do
+			if line:match("^processor%s*:") then n = n + 1 end
+		end
+		f:close()
+	end
+	if n == 0 then n = 1 end
+	return n
+end
+
+-- sing-box 进程 CPU%（两次采样算，与 top 同口径：单核满载=100%）。
+-- 顺序：先读旧采样，再写新采样，最后算差值。首次调用无旧采样，返回 nil（下次轮询即有数）；
+-- 进程重启后节拍归零（差值为负），返回 nil 一次。
+local function singbox_cpu_pct(pid)
+	local ut, st = proc_stat_fields(pid)
+	local total = total_cpu_ticks()
+	if not ut or not st or not total then return nil end
+	local prev = read_json(CPU_CACHE)
+	local cur = {utime = ut, stime = st, total = total, ts = os.time()}
+	write_file(CPU_CACHE, jsonc.stringify(cur))
+	if not prev or not prev.utime or not prev.stime or not prev.total then return nil end
+	local dproc = (ut + st) - (prev.utime + prev.stime)
+	local dtotal = total - prev.total
+	if dproc < 0 or dtotal <= 0 then return nil end
+	local pct = dproc / dtotal * 100 * num_cpus()
+	if pct < 0 then pct = 0 end
+	return pct
+end
+
+-- 内存：/proc/<pid>/status 的 VmRSS（KB）
+local function singbox_mem_kb(pid)
+	local f = io.open("/proc/" .. pid .. "/status", "r")
+	if not f then return nil end
+	for line in f:lines() do
+		local v = line:match("^VmRSS:%s*(%d+)")
+		if v then f:close() return tonumber(v) end
+	end
+	f:close()
+	return nil
+end
+
+-- 运行数据：Clash API 总量 + 连接数 + 进程内存/CPU + 系统负载
+-- （改走共享的 /connections 解析文档：总量/连接数与累加共用一次解析，
+-- 不再字符串匹配；顺手跑功能 3 瘦版的按站点累加）
+local function runtime_stats()
+	local pid = sb_run_pid()
+	if not pid then return {running = false} end
+	local doc = clash_connections_doc()
+	local down_total, up_total, conn_count = nil, nil, 0
+	if doc then
+		down_total = tonumber(doc.downloadTotal)
+		up_total = tonumber(doc.uploadTotal)
+		conn_count = #(doc.connections or {})
+		traffic_accum_tick(doc)
+	end
+	-- 负载：/proc/loadavg 前三数
+	local load1, load5, load15 = nil, nil, nil
+	local lf = io.open("/proc/loadavg", "r")
+	if lf then
+		local l = lf:read("*l")
+		lf:close()
+		if l then
+			load1, load5, load15 = l:match("^(%S+)%s+(%S+)%s+(%S+)")
+			load1 = tonumber(load1) load5 = tonumber(load5) load15 = tonumber(load15)
+		end
+	end
+	return {
+		running = true,
+		down_total = down_total, up_total = up_total, conn_count = conn_count,
+		mem_kb = singbox_mem_kb(pid), cpu_pct = singbox_cpu_pct(pid),
+		load1 = load1, load5 = load5, load15 = load15,
+		top_hosts = traffic_top_hosts(),
+	}
+end
+
+-- IP 地址：直连 IP（myip.ipip.net，国内服务，走直连）与代理 IP（ip-api 经 SOCKS，走代理出口）
+-- 结果缓存 5 分钟（IP 不常变；ip-api 免费限流 45 次/分钟，缓存后远低于限流）
+local function ip_info()
+	local cached = read_json(IP_CACHE)
+	if cached and cached.ts and (os.time() - cached.ts) < 300 then
+		return cached
+	end
+	local sys = require("luci.sys")
+	local out = {ts = os.time()}
+	-- 直连：myip.ipip.net 返回“当前 IP：x 来自于：y”（中文归属地）
+	local direct = (sys.exec("curl -s --max-time 8 https://myip.ipip.net 2>/dev/null") or ""):gsub("%s+$", "")
+	local dip, dloc = direct:match("当前 IP：([%d%.]+)%s+来自于：(.+)")
+	if dip then out.direct = {ip = dip, loc = (dloc or ""):gsub("%s+$", "")} end
+	-- 代理：ip-api.com 经 SOCKS，lang=zh-CN 取中文归属地（免费版只支持 http，不支持 https）
+	local proxy_body = sys.exec("curl -s --max-time 8 --socks5-hostname 127.0.0.1:1080 'http://ip-api.com/json/?lang=zh-CN&fields=status,country,regionName,city,isp,query' 2>/dev/null") or ""
+	local ok, doc = pcall(jsonc.parse, proxy_body)
+	if ok and doc and doc.status == "success" and doc.query then
+		local loc = doc.country or ""
+		if doc.city and doc.city ~= "" and doc.city ~= doc.country then loc = loc .. " " .. doc.city end
+		if doc.isp and doc.isp ~= "" then loc = loc .. " " .. doc.isp end
+		loc = loc:gsub("^%s+", ""):gsub("%s+$", "")
+		out.proxy = {ip = doc.query, loc = loc}
+	end
+	write_file(IP_CACHE, jsonc.stringify(out))
+	return out
+end
+
 -- ---------- 订阅 ----------
 local function get_subs()
 	local doc = read_json(SUBSFILE)
 	if not doc or not doc.subscriptions then return {} end
 	return doc.subscriptions
+end
+
+-- 订阅流量/到期：解析 Subscription-Userinfo 响应头
+-- （upload=X; download=Y; total=Z; expire=T，expire 为空表示长期有效）
+local function parse_userinfo_header(hdr)
+	if not hdr or hdr == "" then return nil end
+	local line = hdr:match("[Ss][Uu][Bb][Ss][Cc][Rr][Ii][Pp][Tt][Ii][Oo][Nn]%-[Uu][Ss][Ee][Rr][Ii][Nn][Ff][Oo]:%s*([^\r\n]+)")
+	if not line then return nil end
+	local function num(key)
+		local v = line:match(key .. "%s*=%s*(%d+)")
+		return v and tonumber(v) or nil
+	end
+	local total = num("total")
+	if not total or total <= 0 then return nil end
+	return {
+		upload = num("upload") or 0,
+		download = num("download") or 0,
+		total = total,
+		expire = num("expire"),
+		updated_at = os.time(),
+	}
+end
+
+local function get_userinfo()
+	local doc = read_json(USERINFOFILE)
+	if type(doc) ~= "table" then return {} end
+	return doc
+end
+
+-- 字节数自动换算（B/KB/MB/GB/TB，1 位小数）
+local function fmt_bytes(n)
+	n = tonumber(n) or 0
+	if n >= 1099511627776 then return string.format("%.1f TB", n / 1099511627776) end
+	if n >= 1073741824 then return string.format("%.1f GB", n / 1073741824) end
+	if n >= 1048576 then return string.format("%.1f MB", n / 1048576) end
+	if n >= 1024 then return string.format("%.1f KB", n / 1024) end
+	return tostring(math.floor(n)) .. " B"
+end
+
+-- 订阅流量展示（供订阅表渲染）：每订阅一条 {pct, cls, text}
+-- 进度条按“剩余%”画（与 Clash 面板同款）：绿>20%／黄5–20%／红<5%或用完
+local function userinfo_display()
+	local ui = get_userinfo()
+	local out = {}
+	for tag, v in pairs(ui) do
+		if type(v) == "table" and v.total and v.total > 0 then
+			local used = (v.upload or 0) + (v.download or 0)
+			local rem = v.total - used
+			if rem < 0 then rem = 0 end
+			local pct = math.floor(rem / v.total * 1000 + 0.5) / 10
+			local cls = pct > 20 and "sb-ui-ok" or (pct >= 5 and "sb-ui-mid" or "sb-ui-bad")
+			local text = "剩余 " .. fmt_bytes(rem) .. " / " .. fmt_bytes(v.total) .. "（" .. string.format("%.1f", pct) .. "%）"
+			if v.expire and v.expire > 0 then
+				local days = math.floor((v.expire - os.time()) / 86400)
+				if days < 0 then days = 0 end
+				text = text .. " • 到期 " .. os.date("%Y-%m-%d", v.expire) .. "（剩余 " .. tostring(days) .. " 天）"
+			else
+				text = text .. " • 长期有效"
+			end
+			out[tag] = { pct = pct, cls = cls, text = text }
+		end
+	end
+	return out
 end
 
 -- ---------- 规则 ----------
@@ -436,20 +860,249 @@ local function is_protected_rule(rule)
 	return false
 end
 
-local function rule_label(rule)
-	if not rule then return "" end
-	if rule.source_ip_cidr then return "来源 " .. table.concat(rule.source_ip_cidr, ",") end
-	if rule.domain_suffix then return "域名后缀 " .. table.concat(rule.domain_suffix, ",") end
-	if rule.domain then return "域名 " .. table.concat(rule.domain, ",") end
-	if rule.domain_keyword then return "域名关键词 " .. table.concat(rule.domain_keyword, ",") end
-	if rule.port then return "端口 " .. tostring(rule.port) end
-	if rule.geosite then return "geosite " .. table.concat(rule.geosite, ",") end
-	if rule.geoip then return "geoip " .. table.concat(rule.geoip, ",") end
-	if rule.rule_set then return "规则集 " .. tostring(rule.rule_set) end
-	if rule.action == "sniff" then return "嗅探（sniff）" end
-	if rule.inbound then return "入站 " .. tostring(rule.inbound) end
-	return "(其他)"
+-- ---------- 手动锁定节点（selector，不重启切换） ----------
+-- 锁定原理：配置里加一个 selector 出站 "manual"（含全部订阅节点），
+-- 把走代理的规则（AI→us、GitHub→us、搜狗→hk、国外→other、final→other）
+-- 的出口改指 manual；直连规则（102、私网、geosite-cn、geoip-cn、苹果/微软等）
+-- 一律不动，顺序也不动。切换节点只调 clash_api（PUT /proxies/manual），不重启。
+-- 恢复：按备份文件把规则与 final 指回原出口，重启一次。
+-- 选方案 (b) 的原因：直连规则（geosite-cn/geoip-cn 等）与分组规则（AI/GitHub/搜狗）
+-- 在规则表里是交错的，单条插入式锁定规则无法同时“在全部直连规则之后、在全部分组
+-- 规则之前”，重排会打破搜狗→hk 先于 geosite-cn→direct 的既有优先级；改出口
+-- 是改动最小、最不破坏现有分流的做法。
+
+local function manual_read_state()
+	local doc = read_json(MANUAL_STATE)
+	if type(doc) ~= "table" then return nil end
+	return doc
 end
+
+local function manual_write_state(doc)
+	return write_file(MANUAL_STATE, jsonc.stringify(doc, true))
+end
+
+local function manual_is_locked(cfg)
+	if not cfg then return false end
+	local idx = foreign_rule_index(cfg)
+	if not idx then return false end
+	return (cfg.route.rules[idx].outbound or "") == MANUAL_TAG
+end
+
+-- 找到走代理的规则（AI/GitHub/搜狗/gstatic/国外），返回 {key={idx=, outbound=}}
+local function manual_proxy_rules(cfg)
+	local found = {}
+	if not cfg or not cfg.route or not cfg.route.rules then return found end
+	for i, r in ipairs(cfg.route.rules) do
+		local key = nil
+		if r.domain_suffix then
+			for _, d in ipairs(r.domain_suffix) do
+				if d == "openai.com" then key = "ai" end
+				if d == "github.com" then key = "github" end
+				if d == "sogou.com" then key = "sogou" end
+				if d == "gstatic.com" then key = "gstatic" end
+			end
+		end
+		if r.rule_set == "geosite-geolocation-!cn" then key = "foreign" end
+		if key then found[key] = { idx = i, outbound = r.outbound or "" } end
+	end
+	return found
+end
+
+-- 确保 manual selector 存在（含全部订阅节点 + warp-masque 可选项）；缺失时新建
+local function manual_ensure_selector(cfg, default_node)
+	local tags = {}
+	for _, ob in ipairs(cfg.outbounds or {}) do
+		if ob.type == "vless" or ob.type == "trojan" or ob.type == "anytls" then
+			tags[#tags + 1] = ob.tag
+		end
+	end
+	table.sort(tags)
+	tags[#tags + 1] = "warp-masque"
+	local sel = nil
+	for _, ob in ipairs(cfg.outbounds or {}) do
+		if ob.tag == MANUAL_TAG and ob.type == "selector" then sel = ob break end
+	end
+	if not sel then
+		sel = { type = "selector", tag = MANUAL_TAG, outbounds = tags, default = default_node or tags[1] }
+		cfg.outbounds[#cfg.outbounds + 1] = sel
+	else
+		sel.outbounds = tags
+		if default_node and default_node ~= "" then sel.default = default_node end
+	end
+	return sel
+end
+
+-- 应用锁定：首次锁定先备份原出口，改规则 + final 指 manual，保存并校验
+local function manual_apply_lock(cfg, default_node)
+	local proxy = manual_proxy_rules(cfg)
+	local orig = manual_read_state()
+	if not orig then
+		orig = {
+			ai = (proxy.ai and proxy.ai.outbound) or "us",
+			github = (proxy.github and proxy.github.outbound) or "us",
+			sogou = (proxy.sogou and proxy.sogou.outbound) or "hk",
+			foreign = (proxy.foreign and proxy.foreign.outbound) or "other",
+			gstatic = (proxy.gstatic and proxy.gstatic.outbound) or "scheme",
+			final = (cfg.route and cfg.route.final) or "other",
+		}
+		manual_write_state(orig)
+	elseif not orig.gstatic and proxy.gstatic then
+		-- 旧锁文件（gstatic 丢失前建的 5 键版）无 gstatic 项时按当前出口补记；
+		-- 当前出口若已是 manual（锁定态），记 "scheme"（gstatic 未锁定时本就指 scheme）。
+		local cur = proxy.gstatic.outbound or ""
+		orig.gstatic = (cur ~= "" and cur ~= MANUAL_TAG) and cur or "scheme"
+		manual_write_state(orig)
+	end
+	manual_ensure_selector(cfg, default_node)
+	-- 上锁期间 A/B 切换被禁用；把当前方案记进 scheme 选择器的 default，
+	-- 解锁重启后 scheme 从 default 恢复，即回到上锁前所在的方案。
+	-- （clash_api 读不到时按配置文件推断：default 不行则按当前国外规则出口）
+	local scheme_now = clash_scheme_now() or scheme_default(cfg)
+	if not scheme_now then
+		local fo = (proxy.foreign and proxy.foreign.outbound) or ""
+		if fo == "other" then scheme_now = "other"
+		elseif fo == "warp-masque" then scheme_now = "warp-masque" end
+	end
+	scheme_ensure_selector(cfg, scheme_now)
+	if proxy.ai then cfg.route.rules[proxy.ai.idx].outbound = MANUAL_TAG end
+	if proxy.github then cfg.route.rules[proxy.github.idx].outbound = MANUAL_TAG end
+	if proxy.sogou then cfg.route.rules[proxy.sogou.idx].outbound = MANUAL_TAG end
+	if proxy.foreign then cfg.route.rules[proxy.foreign.idx].outbound = MANUAL_TAG end
+	if proxy.gstatic then cfg.route.rules[proxy.gstatic.idx].outbound = MANUAL_TAG end
+	if cfg.route then cfg.route.final = MANUAL_TAG end
+	return save_config_checked(cfg)
+end
+
+-- 恢复自动：按备份把出口指回原值，删备份
+local function manual_restore(cfg)
+	local orig = manual_read_state() or { ai = "us", github = "us", sogou = "hk", foreign = "other", final = "other" }
+	local proxy = manual_proxy_rules(cfg)
+	if proxy.ai then cfg.route.rules[proxy.ai.idx].outbound = orig.ai end
+	if proxy.github then cfg.route.rules[proxy.github.idx].outbound = orig.github end
+	if proxy.sogou then cfg.route.rules[proxy.sogou.idx].outbound = orig.sogou end
+	if proxy.foreign then cfg.route.rules[proxy.foreign.idx].outbound = orig.foreign end
+	if proxy.gstatic then cfg.route.rules[proxy.gstatic.idx].outbound = orig.gstatic or "scheme" end
+	if cfg.route then cfg.route.final = orig.final end
+	local ok, err = save_config_checked(cfg)
+	if ok then os.remove(MANUAL_STATE) end
+	return ok, err
+end
+
+-- clash_api：读 manual 当前选中节点（复用本请求已抓的 /proxies 文档）
+local function clash_manual_now()
+	local doc = clash_proxies_doc()
+	if not doc then return nil end
+	local p = doc.proxies[MANUAL_TAG]
+	if not p then return nil end
+	return p.now or nil
+end
+
+-- clash_api：读 manual 当前选中节点 + 订阅 + 延迟（供状态栏“当前模式”行与 traffic 刷新）
+-- 延迟优先取该节点自身的 urltest 延迟（与节点表同源），取不到时回落到 manual 选择器自身的 history
+local function clash_manual_info()
+	local doc = clash_proxies_doc()
+	if not doc then return nil end
+	local p = doc.proxies[MANUAL_TAG]
+	if not p or not p.now then return nil end
+	local now = p.now
+	local delay = nil
+	if p.history and p.history[1] and p.history[1].delay then delay = p.history[1].delay end
+	local latmap = clash_latency() or {}
+	if latmap[now] then delay = latmap[now] end
+	return { now = now, sub = node_sub_map()[now] or "", delay = delay }
+end
+
+-- clash_api：把 manual 切换到指定节点（不重启），成功返回 true
+local function clash_set_manual(node)
+	local sys = require("luci.sys")
+	local esc = node:gsub("\\", "\\\\"):gsub('"', '\\"')
+	local body = '{"name":"' .. esc .. '"}'
+	local tmp = "/tmp/sb-manual-set.json"
+	if not write_file(tmp, body) then return false, "写临时文件失败" end
+	local code = sys.exec("curl -s --max-time 5 -X PUT -H 'Content-Type: application/json' --data-binary @" .. tmp .. " -o /dev/null -w '%{http_code}' http://" .. CLASH_API .. "/proxies/" .. MANUAL_TAG .. " 2>/dev/null") or ""
+	os.remove(tmp)
+	code = code:gsub("%s+$", "")
+	if code ~= "204" and code ~= "200" then
+		return false, "clash_api 返回 HTTP " .. (code ~= "" and code or "无响应")
+	end
+	clash_cache_reset()  -- PUT 后缓存失效，读回 now 时重新抓
+	local now = clash_manual_now()
+	if now ~= node then
+		return false, "切换未生效（当前仍为 " .. (now or "未知") .. "）"
+	end
+	return true, nil
+end
+
+
+-- ---------- 节点延迟历史（功能 1） ----------
+-- 实测结论（2026-11-29）：sing-box 的 /proxies history 每代理只保留最新 1 条，
+-- 且只在延迟变化时才更新（HK 06 的 58ms 从 04:00 重启后 6.5 小时未变，
+-- 10:48 才变为 62ms）。所以快照按 API 自带时间去重：时间没变就不记，
+-- 只记真正变化的点；稳定节点历史天然是平的，这是实情不是 bug。
+-- 曾有成功记录、现在无延迟的节点记一个空点（疑似失联），连续空点只记一个。
+-- 换节点历史：7 个 urltest 组的 now 变化时记一行（时间 + 旧 → 新）；
+-- 首次只记基线（last_now），不算一次切换。
+-- 取数搭在已有刷新上（page 渲染与 traffic 轮询复用本次已抓的 /proxies 文档，
+-- 不另发请求）；文件封顶：每节点 10 条、每组换节点 10 条、文件超 150KB 时每 tag 留 5 条。
+local LAT_HIST_MAX = 10
+local function latency_history_snapshot(doc)
+	if not doc or not doc.proxies then return false end
+	local hist = read_json(LAT_HIST_FILE)
+	if type(hist) ~= "table" then hist = {} end
+	hist.tags = type(hist.tags) == "table" and hist.tags or {}
+	hist.switches = type(hist.switches) == "table" and hist.switches or {}
+	hist.last_now = type(hist.last_now) == "table" and hist.last_now or {}
+	local changed = false
+	for tag, p in pairs(doc.proxies) do
+		local h = p.history
+		if h and h[1] and h[1].delay and h[1].time then
+			local t = tostring(h[1].time):match("^(%d+%-%d+%-%d+T%d+:%d+:%d+)") or tostring(h[1].time)
+			local list = hist.tags[tag]
+			if type(list) ~= "table" then list = {} hist.tags[tag] = list end
+			local last = list[#list]
+			if not last or last.t ~= t then
+				list[#list + 1] = { t = t, d = h[1].delay }
+				while #list > LAT_HIST_MAX do table.remove(list, 1) end
+				changed = true
+			end
+		else
+			local list = hist.tags[tag]
+			if type(list) == "table" and #list > 0 then
+				local last = list[#list]
+				if last and last.d ~= nil then
+					list[#list + 1] = { t = os.date("!%Y-%m-%dT%H:%M:%SZ") }
+					while #list > LAT_HIST_MAX do table.remove(list, 1) end
+					changed = true
+				end
+			end
+		end
+	end
+	for _, g in ipairs({ "us", "hk", "jp", "tw", "sg", "other", "apro" }) do
+		local p = doc.proxies[g]
+		if p and p.now and p.now ~= "" then
+			local prev = hist.last_now[g]
+			if prev and prev ~= p.now then
+				local sw = hist.switches[g]
+				if type(sw) ~= "table" then sw = {} hist.switches[g] = sw end
+				sw[#sw + 1] = { t = os.time(), from = prev, to = p.now }
+				while #sw > LAT_HIST_MAX do table.remove(sw, 1) end
+				changed = true
+			end
+			hist.last_now[g] = p.now
+			if prev ~= p.now then changed = true end  -- 基线首次写入也落盘
+		end
+	end
+	if not changed then return false end
+	local s = jsonc.stringify(hist)
+	if #s > 153600 then
+		for _, list in pairs(hist.tags) do while #list > 5 do table.remove(list, 1) end end
+		s = jsonc.stringify(hist)
+	end
+	return write_file(LAT_HIST_FILE, s)
+end
+
+-- 前向声明：page()（在下）在定义之前调用 get_manual_nodes_list，local 须先声明才可见
+local get_manual_nodes_list
 
 function index()
 	entry({"admin", "services", "sing-box"}, call("page"), _("sing-box"), 60).dependent = false
@@ -457,13 +1110,24 @@ function index()
 end
 
 function page()
+	clash_cache_reset()  -- 本请求内 /proxies 与 /connections 只抓一次
 	local st = get_state()
 	st.nodes = get_nodes()
 	st.subs = get_subs()
+	st.sub_ui = userinfo_display()
+	st.manual_nodes = get_manual_nodes_list()
 	local cfg = read_json(CONFFILE)
 	st.rules = (cfg and cfg.route and cfg.route.rules) or {}
 	st.clash_lat = nil
-	if st.running then st.clash_lat = clash_latency() end
+	st.manual_now = nil
+	st.manual_sub = ""
+	st.manual_delay = nil
+	if st.running then
+		st.clash_lat = clash_latency()
+		local mi = clash_manual_info()
+		if mi then st.manual_now = mi.now st.manual_sub = mi.sub st.manual_delay = mi.delay end
+		latency_history_snapshot(clash_proxies_doc())
+	end
 	luci.template.render("sing-box/sing-box", st)
 end
 
@@ -475,7 +1139,7 @@ local REGION_KEYWORDS = {
 	tw = {"台湾", "🇹🇼", "TW", "Taiwan", "台北"},
 	sg = {"新加坡", "🇸🇬", "SG", "Singapore"},
 }
-local GROUP_LABEL = {us = "美国", hk = "香港", jp = "日本", tw = "台湾", sg = "新加坡", other = "其他"}
+local GROUP_LABEL = {us = "美国", hk = "香港", jp = "日本", tw = "台湾", sg = "新加坡", other = "其他", apro = "apro"}
 local EXCLUDE_WORDS = {"永久官网", "剩余流量", "套餐到期"}
 
 local function group_of(name)
@@ -537,12 +1201,69 @@ local function parse_vless(link)
 	return ob
 end
 
+-- 解析一条 trojan:// 链接；失败返回 nil
+local function parse_trojan(link)
+	local password, server, port, query, name = link:match("^trojan://([^@]+)@([^:]+):(%d+)%?([^#]*)#?(.*)$")
+	if not password or not server or not port then return nil end
+	name = urldecode(name or "")
+	if name == "" then name = server .. ":" .. port end
+	local params = {}
+	for kv in (query or ""):gmatch("([^&]+)") do
+		local k, v = kv:match("^([^=]+)=(.*)$")
+		if k then params[k] = urldecode(v or "") end
+	end
+	local ob = {
+		type = "trojan", tag = name, server = server,
+		server_port = tonumber(port), password = urldecode(password),
+	}
+	local sni = params.sni or params.peer or ""
+	local fp = params.fp or params.fingerprint or "chrome"
+	local tls = {
+		enabled = true, server_name = sni,
+		utls = {enabled = true, fingerprint = fp},
+	}
+	if params.allowInsecure == "1" or params.allowInsecure == "true" then tls.insecure = true end
+	ob.tls = tls
+	local t = params.type or "tcp"
+	if t == "ws" then
+		ob.transport = {
+			type = "ws", path = params.path or "/",
+			headers = {Host = params.host or server},
+		}
+	elseif t == "grpc" then
+		ob.transport = {type = "grpc", service_name = params.serviceName or ""}
+	end
+	return ob
+end
+
+-- 解析一条 anytls:// 链接；失败返回 nil（anytls 协议本身走 TLS，无 transport）
+local function parse_anytls(link)
+	local password, server, port, query, name = link:match("^anytls://([^@]+)@([^:]+):(%d+)%?([^#]*)#?(.*)$")
+	if not password or not server or not port then return nil end
+	name = urldecode(name or "")
+	if name == "" then name = server .. ":" .. port end
+	local params = {}
+	for kv in (query or ""):gmatch("([^&]+)") do
+		local k, v = kv:match("^([^=]+)=(.*)$")
+		if k then params[k] = urldecode(v or "") end
+	end
+	local ob = {
+		type = "anytls", tag = name, server = server,
+		server_port = tonumber(port), password = urldecode(password),
+	}
+	local sni = params.sni or params.peer or ""
+	local tls = {enabled = true, server_name = sni}
+	if params.insecure == "1" or params.insecure == "true" then tls.insecure = true end
+	ob.tls = tls
+	return ob
+end
+
 -- 从订阅文本（base64 或明文）解析出 outbound 列表
 local function parse_subscription_text(text)
 	local nodes = {}
 	-- 若整段是 base64，先解码
 	local decoded = text
-	if not text:find("vless://", 1, true) then
+	if not (text:find("vless://", 1, true) or text:find("trojan://", 1, true) or text:find("anytls://", 1, true)) then
 		local sys = require("luci.sys")
 		local tmp = "/tmp/sb-sub-decode.txt"
 		-- 订阅 base64 常为几万字节的单行：本机 openssl base64 -d 的行缓冲装不下长单行，
@@ -564,25 +1285,106 @@ local function parse_subscription_text(text)
 	end
 	for line in (decoded or ""):gmatch("[^\r\n]+") do
 		line = line:gsub("^%s+", ""):gsub("%s+$", "")
+		local ob = nil
 		if line:sub(1, 8) == "vless://" then
-			local ob = parse_vless(line)
-			if ob then nodes[#nodes + 1] = ob end
+			ob = parse_vless(line)
+		elseif line:sub(1, 9) == "trojan://" then
+			ob = parse_trojan(line)
+		elseif line:sub(1, 9) == "anytls://" then
+			ob = parse_anytls(line)
 		end
+		if ob then nodes[#nodes + 1] = ob end
 	end
 	return nodes
 end
 
--- 用新节点集重建 outbounds（vless + 6 个 urltest 组）并写回 config；
+-- ---------- 手动添加节点 ----------
+-- 手动节点存独立文件（一行一条原始链接），订阅刷新时合并进来，不会被清掉。
+-- 解析一条手动链接（只收 vless/trojan/anytls），失败返回 nil
+local function parse_manual_link(link)
+	if link:sub(1, 8) == "vless://" then return parse_vless(link)
+	elseif link:sub(1, 9) == "trojan://" then return parse_trojan(link)
+	elseif link:sub(1, 9) == "anytls://" then return parse_anytls(link)
+	end
+	return nil
+end
+
+-- 读手动节点文件，返回原始链接行（去空白、去空行）
+local function get_manual_links()
+	local text = read_file(MANUAL_NODES_FILE) or ""
+	local links = {}
+	for line in (text .. "\n"):gmatch("([^\r\n]*)\n") do
+		line = line:gsub("^%s+", ""):gsub("%s+$", "")
+		if line ~= "" then links[#links + 1] = line end
+	end
+	return links
+end
+
+-- 手动节点解析成 outbound 列表（_sub 标“手动”，供重建与展示用）
+local function get_manual_nodes_parsed()
+	local out = {}
+	for _, link in ipairs(get_manual_links()) do
+		local ob = parse_manual_link(link)
+		if ob then ob._sub = "手动" out[#out + 1] = ob end
+	end
+	return out
+end
+
+-- 供订阅页展示：{tag, server, port}（按文件顺序）
+function get_manual_nodes_list()
+	local list = {}
+	for _, ob in ipairs(get_manual_nodes_parsed()) do
+		list[#list + 1] = {tag = ob.tag, server = ob.server, port = ob.server_port}
+	end
+	return list
+end
+
+-- 前向声明：rebuild_with_manual 在下文定义之前调用 rebuild_outbounds，local 须先声明才可见
+local rebuild_outbounds
+
+-- 用当前配置里的订阅节点 + 文件里的手动节点重建（node_add/node_del 用，不重新拉订阅）。
+-- 配置里已有的手动节点（nodes.json 里 sub=“手动”）跳过，改从文件重加，避免重复。
+local function rebuild_with_manual()
+	local submap = node_sub_map()
+	local cfg = read_json(CONFFILE)
+	local all_nodes = {}
+	if cfg and cfg.outbounds then
+		for _, ob in ipairs(cfg.outbounds) do
+			if (ob.type == "vless" or ob.type == "trojan" or ob.type == "anytls") and ob.tag then
+				local stag = submap[ob.tag]
+				if not stag then
+					for _, s in ipairs(get_subs()) do
+						if ob.tag:sub(1, #s.tag + 1) == s.tag .. "-" then stag = s.tag end
+					end
+				end
+				if stag and stag ~= "手动" then
+					local copy = {}
+					for k, v in pairs(ob) do copy[k] = v end
+					copy._sub = stag
+					all_nodes[#all_nodes + 1] = copy
+				end
+			end
+		end
+	end
+	for _, ob in ipairs(get_manual_nodes_parsed()) do
+		all_nodes[#all_nodes + 1] = ob
+	end
+	return rebuild_outbounds(all_nodes)
+end
+
+-- 用新节点集重建 outbounds（vless/trojan/anytls + 7 个 urltest 组）并写回 config；
+-- apro 订阅的节点只进 apro 组，不进地区组（现有地区组与流量走向保持原样）；
 -- 保留 warp-masque / direct / block 与 route.rules / dns / inbounds 原样。
 -- 返回 true/false, errmsg, 统计
 -- all_nodes 里的 outbound 可带 _sub（订阅名，仅用于 nodes.json，写配置前剥离）。
-local function rebuild_outbounds(all_nodes)
+function rebuild_outbounds(all_nodes)
 	local cfg = read_json(CONFFILE)
 	if not cfg then return false, "读取现有配置失败。", nil end
-	local groups = {us = {}, hk = {}, jp = {}, tw = {}, sg = {}, other = {}}
+	local groups = {us = {}, hk = {}, jp = {}, tw = {}, sg = {}, other = {}, apro = {}}
 	local kept = {}
 	for _, ob in ipairs(all_nodes) do
-		local g = group_of(ob.tag)
+		-- apro 订阅的节点只进 apro 组，不进地区组
+		local g = (ob._sub == "apro") and "apro" or group_of(ob.tag)
 		if g then
 			groups[g][#groups[g] + 1] = ob.tag
 			kept[#kept + 1] = ob
@@ -600,9 +1402,9 @@ local function rebuild_outbounds(all_nodes)
 		seen[ob.tag] = true
 	end
 	-- 重新按去重后的 tag 建分组
-	groups = {us = {}, hk = {}, jp = {}, tw = {}, sg = {}, other = {}}
+	groups = {us = {}, hk = {}, jp = {}, tw = {}, sg = {}, other = {}, apro = {}}
 	for _, ob in ipairs(kept) do
-		local g = group_of(ob.tag)
+		local g = (ob._sub == "apro") and "apro" or group_of(ob.tag)
 		if g then groups[g][#groups[g] + 1] = ob.tag end
 	end
 	local new_out = {}
@@ -613,21 +1415,12 @@ local function rebuild_outbounds(all_nodes)
 		end
 		new_out[#new_out + 1] = clean
 	end
-	-- warp-masque 兜底只在配置里真有该出口时加（starter 无密钥、无此出口；
-	-- 无出口还往组里加会造出非法配置，校验必失败）
-	local has_warp = has_outbound(cfg, "warp-masque")
-	for _, g in ipairs({"us", "hk", "jp", "tw", "sg", "other"}) do
+	for _, g in ipairs({"us", "hk", "jp", "tw", "sg", "other", "apro"}) do
 		if #groups[g] > 0 then
-			-- us / other 组保留 warp-masque 兜底（订阅节点全挂时自动切 warp）
+			-- us / other 组保留 warp-masque 兜底（订阅节点全挂时自动切 warp）；apro 组不加
 			local members = {}
 			for _, t in ipairs(groups[g]) do members[#members + 1] = t end
-			if (g == "us" or g == "other") and has_warp then members[#members + 1] = "warp-masque" end
-			-- (v5) ultimate fallback: direct. Subscription nodes AND
-			-- warp-masque both dead -> urltest falls back to direct so
-			-- traffic still flows instead of black-holing (2026-11-25:
-			-- nodes dead + WARP dead -> "other" gave 000 on
-			-- Google/YouTube). "direct" always exists as an outbound.
-			if g == "us" or g == "other" then members[#members + 1] = "direct" end
+			if g == "us" or g == "other" then members[#members + 1] = "warp-masque" end
 			new_out[#new_out + 1] = {
 				type = "urltest", tag = g,
 				outbounds = members,
@@ -636,10 +1429,11 @@ local function rebuild_outbounds(all_nodes)
 			}
 		end
 	end
-	-- 保留非 vless / 非 urltest 的原有出站（warp-masque / direct / block）
+	-- 保留非节点 / 非 urltest 的原有出站（warp-masque / direct / block）；
+	-- 节点出站（vless/trojan/anytls）一律由订阅重建，不保留旧的（否则新旧同名节点会重复）
 	local old = cfg.outbounds or {}
 	for _, ob in ipairs(old) do
-		if ob.type ~= "vless" and ob.type ~= "urltest" then
+		if ob.type ~= "vless" and ob.type ~= "trojan" and ob.type ~= "anytls" and ob.type ~= "urltest" then
 			new_out[#new_out + 1] = ob
 		end
 	end
@@ -658,14 +1452,14 @@ local function rebuild_outbounds(all_nodes)
 	end
 	table.sort(subs_list, function(a, b) return a.tag < b.tag end)
 	local groups_list = {}
-	for _, g in ipairs({"us", "hk", "jp", "tw", "sg", "other"}) do
+	for _, g in ipairs({"us", "hk", "jp", "tw", "sg", "other", "apro"}) do
 		if #groups[g] > 0 then
 			groups_list[#groups_list + 1] = {tag = g, name = GROUP_LABEL[g], node_count = #groups[g]}
 		end
 	end
 	local nodes_list = {}
 	for _, ob in ipairs(kept) do
-		local g = group_of(ob.tag)
+		local g = (ob._sub == "apro") and "apro" or group_of(ob.tag)
 		local sec = ""
 		if ob.tls and ob.tls.reality then sec = "reality"
 		elseif ob.tls then sec = "tls" end
@@ -684,7 +1478,7 @@ local function rebuild_outbounds(all_nodes)
 	}
 	write_file(NODESFILE, jsonc.stringify(nodes_doc, true))
 	local stats = {total = #kept}
-	for _, g in ipairs({"us", "hk", "jp", "tw", "sg", "other"}) do stats[g] = #groups[g] end
+	for _, g in ipairs({"us", "hk", "jp", "tw", "sg", "other", "apro"}) do stats[g] = #groups[g] end
 	return true, nil, stats
 end
 
@@ -704,7 +1498,7 @@ function refresh_all_subscriptions()
 	local old_cfg = read_json(CONFFILE)
 	if old_cfg and old_cfg.outbounds then
 		for _, ob in ipairs(old_cfg.outbounds) do
-			if ob.type == "vless" and ob.tag then
+			if (ob.type == "vless" or ob.type == "trojan" or ob.type == "anytls") and ob.tag then
 				local stag = submap[ob.tag]
 				if not stag then
 					for _, s in ipairs(subs) do
@@ -730,13 +1524,20 @@ function refresh_all_subscriptions()
 	end
 	local per_sub = {}
 	local preserved = {}
+	local userinfo_new = {}
 	for _, s in ipairs(subs) do
 		local tmp = "/tmp/sb-sub-fetch.txt"
-		-- URL 用单引号包裹（内含单引号时转义），防 shell 元字符
+		local hdr = "/tmp/sb-sub-fetch.hdr"
+		-- URL 用单引号包裹（内含单引号时转义），防 shell 元字符；
+		-- 带 Clash UA（部分机场只给 Clash 客户端回 userinfo 响应头），-D 抓响应头取流量/到期
 		local qurl = "'" .. s.url:gsub("'", "'\\''") .. "'"
-		local rc = sys.call("curl -s --max-time 30 -o " .. tmp .. " " .. qurl .. " 2>/dev/null")
+		local rc = sys.call("curl -s --max-time 30 -A '" .. SUB_UA .. "' -D " .. hdr .. " -o " .. tmp .. " " .. qurl .. " 2>/dev/null")
 		local text = read_file(tmp) or ""
+		local hdr_text = read_file(hdr) or ""
 		os.remove(tmp)
+		os.remove(hdr)
+		local ui = parse_userinfo_header(hdr_text)
+		if ui then userinfo_new[s.tag] = ui end
 		if rc ~= 0 or text == "" then
 			failed[#failed + 1] = s.tag
 			local n = keep_old(s.tag)
@@ -762,8 +1563,16 @@ function refresh_all_subscriptions()
 		end
 		return false, "所有订阅拉取失败（" .. table.concat(failed, "、") .. "），配置未改动。", nil, failed, zero, preserved
 	end
+	-- 手动节点：订阅刷新时合并进来（订阅全挂时上面已返回，不会把订阅节点清掉）
+	for _, ob in ipairs(get_manual_nodes_parsed()) do
+		all_nodes[#all_nodes + 1] = ob
+	end
 	local ok, err, stats = rebuild_outbounds(all_nodes)
 	if not ok then return false, err, nil, failed, {}, preserved end
+	-- 订阅流量/到期：只更新本次拉到响应头的订阅，失败的保留旧数据（不清空）
+	local ui_old = get_userinfo()
+	for tag, v in pairs(userinfo_new) do ui_old[tag] = v end
+	write_file(USERINFOFILE, jsonc.stringify(ui_old, true))
 	local zero = {}
 	for _, s in ipairs(subs) do
 		if per_sub[s.tag] == 0 then zero[#zero + 1] = s.tag end
@@ -793,29 +1602,283 @@ local function restart_preserve_autostart()
 	-- （路由器 busybox 的 sleep 不支持小数，只能用整秒）
 	sys.call(INIT .. " stop")
 	for _ = 1, 5 do
-		if sys.call("pidof sing-box >/dev/null 2>&1") ~= 0 then break end
+		if not sb_running() then break end
 		sys.call("sleep 1")
 	end
 	sys.call(INIT .. " start")
 	-- 等新进程起来（最多 10 秒）；起不来补一次 start，再等 5 秒
 	local ok = false
 	for _ = 1, 10 do
-		if sys.call("pidof sing-box >/dev/null 2>&1") == 0 then ok = true break end
+		if sb_running() then ok = true break end
 		sys.call("sleep 1")
 	end
 	if not ok then sys.call(INIT .. " start") end
 	for _ = 1, 5 do
-		if sys.call("pidof sing-box >/dev/null 2>&1") == 0 then ok = true break end
+		if sb_running() then ok = true break end
 		sys.call("sleep 1")
 	end
 	-- 恢复原自启值
 	if enabled ~= "1" then
 		sys.call("uci set sing-box.main.enabled='0'; uci commit sing-box; " .. INIT .. " disable")
 	end
+	clash_cache_reset()  -- 服务重启过，本请求内再读 clash_api 时重新抓
 	return ok and 0 or 1
 end
 
+-- ---------- 规则追踪诊断（功能 2） ----------
+-- 三步：(a) DNS 经 dnsmasq(:53) -> sing-box dns-in(:5353) 解析；
+-- (b) 按顺序走 config.json 规则表做静态匹配（domain_suffix/domain/
+-- domain_keyword/domain_regex/ip_cidr/port/inbound 可判定；rule_set/
+-- geosite/geoip 是二进制规则集（/etc/sing-box/*.srs），静态展不开，
+-- 记为候选、由 (c) 实测裁决）；(c) 经 SOCKS 真实 curl 一次拿 HTTP 状态，
+-- 再经 nixio 发 SOCKS CONNECT 建连保持、读 /connections 拿 sing-box
+-- 实际命中的规则与出口链（ground truth）。
+-- 追踪模拟从路由器本机经 SOCKS 发起的请求（入站 socks-in）；
+-- 来源 IP 规则（102/VM 排除）针对局域网设备，不参与本次判定。
+local function trace_parse_host(input)
+	if not input then return nil end
+	local s = tostring(input):gsub("^%s+", ""):gsub("%s+$", "")
+	if s == "" then return nil end
+	local curl_url = s
+	if not curl_url:match("^https?://") then curl_url = "https://" .. s end
+	s = s:gsub("^https?://", "")
+	s = s:gsub("^[^/]*@", "")
+	local hostport = s:match("^([^/%?#]+)")
+	if not hostport or hostport == "" then return nil end
+	local host = hostport:match("^([^%:]+)")
+	local port = hostport:match("%:(%d+)$")
+	if not host or host == "" then return nil end
+	host = host:lower()
+	if not host:match("^[a-z0-9%.%-]+$") then return nil end
+	if not host:find(".", 1, true) then return nil end
+	if #host > 253 then return nil end
+	if host:match("^%d+%.%d+%.%d+%.%d+$") then return nil end  -- 纯 IP 不在本次追踪范围
+	local pnum = tonumber(port)
+	if not pnum then pnum = curl_url:match("^https://") and 443 or 80 end
+	return host, curl_url, pnum
+end
+
+-- DNS：经 dnsmasq(:53) 查，dnsmasq 通用上游就是 sing-box dns-in(:5353)
+local function trace_dns(host)
+	local sys = require("luci.sys")
+	local out = sys.exec("nslookup " .. host .. " 127.0.0.1 2>&1") or ""
+	local ips = {}
+	for ip in out:gmatch("Address:%s*(%d+%.%d+%.%d+%.%d+)") do
+		if ip ~= "127.0.0.1" then ips[#ips + 1] = ip end
+	end
+	local seen, uniq = {}, {}
+	for _, ip in ipairs(ips) do
+		if not seen[ip] then seen[ip] = true uniq[#uniq + 1] = ip end
+	end
+	return uniq, out
+end
+
+local function trace_ip_to_num(ip)
+	local a, b, c, d = ip:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+	if not a then return nil end
+	return ((tonumber(a) * 256 + tonumber(b)) * 256 + tonumber(c)) * 256 + tonumber(d)
+end
+
+local function trace_cidr_match(ip, cidr)
+	local base, bits = cidr:match("^([^/]+)/(%d+)$")
+	if not base then return ip == cidr end
+	local n_ip, n_base = trace_ip_to_num(ip), trace_ip_to_num(base)
+	if not n_ip or not n_base then return false end
+	bits = tonumber(bits)
+	if bits == 0 then return true end
+	if bits == 32 then return n_ip == n_base end
+	local div = 2 ^ (32 - bits)
+	return math.floor(n_ip / div) == math.floor(n_base / div)
+end
+
+-- 静态匹配一条规则：true=命中，false=不命中，nil=无法判定
+-- （规则内多个条件是 AND：任一可判定条件不命中即 false；有无法判定的
+-- 条件且其余全命中即 nil；未知条件一律按无法判定处理）
+local TRACE_KNOWN_KEYS = {
+	domain_suffix = true, domain = true, domain_keyword = true, domain_regex = true,
+	ip_cidr = true, source_ip_cidr = true, port = true,
+	rule_set = true, geosite = true, geoip = true,
+	protocol = true, network = true, inbound = true,
+	outbound = true, action = true,
+}
+local function trace_rule_match(rule, ctx)
+	if rule.action and not rule.outbound then return false end  -- sniff/hijack-dns 等动作规则不参与出口判定
+	if rule.inbound and rule.inbound ~= "socks-in" then return false end
+	local undecidable = false
+	if rule.domain_suffix then
+		local hit = false
+		for _, suf in ipairs(rule.domain_suffix) do
+			if ctx.host == suf or ctx.host:sub(-(#suf + 1)) == "." .. suf then hit = true break end
+		end
+		if not hit then return false end
+	end
+	if rule.domain then
+		local hit = false
+		for _, d in ipairs(rule.domain) do if ctx.host == d then hit = true break end end
+		if not hit then return false end
+	end
+	if rule.domain_keyword then
+		local hit = false
+		for _, kw in ipairs(rule.domain_keyword) do if ctx.host:find(kw, 1, true) then hit = true break end end
+		if not hit then return false end
+	end
+	if rule.domain_regex then
+		local hit = false
+		for _, pat in ipairs(rule.domain_regex) do
+			local ok, m = pcall(string.match, ctx.host, pat)
+			if ok and m then hit = true break end
+		end
+		if not hit then return false end
+	end
+	if rule.ip_cidr then
+		local hit = false
+		for _, ip in ipairs(ctx.ips) do
+			for _, cidr in ipairs(rule.ip_cidr) do
+				if trace_cidr_match(ip, cidr) then hit = true break end
+			end
+			if hit then break end
+		end
+		if not hit then return false end
+	end
+	if rule.source_ip_cidr then return false end  -- 来源 IP 规则不适用本次追踪
+	if rule.port then
+		local p = rule.port
+		local hit = false
+		if type(p) == "number" then hit = (p == ctx.port)
+		elseif type(p) == "string" then
+			local lo, hi = p:match("^(%d+)%-(%d+)$")
+			if lo then hit = (ctx.port >= tonumber(lo) and ctx.port <= tonumber(hi))
+			else hit = (tonumber(p) == ctx.port) end
+		end
+		if not hit then return false end
+	end
+	if rule.protocol then
+		if rule.protocol ~= "tcp" then return false end  -- 本次是 TCP 请求
+	end
+	if rule.network then
+		if rule.network ~= "tcp" then return false end
+	end
+	if rule.rule_set or rule.geosite or rule.geoip then undecidable = true end
+	for k in pairs(rule) do
+		if not TRACE_KNOWN_KEYS[k] then undecidable = true break end
+	end
+	if undecidable then return nil end
+	return true
+end
+
+-- 规则一句话描述（供追踪结果展示；与分流规则页的匹配列同口径）
+local function trace_rule_text(rule)
+	if not rule then return "" end
+	local function short_list(prefix, list, max_n)
+		if not list or #list == 0 then return nil end
+		if #list <= max_n then return prefix .. " " .. table.concat(list, ",") end
+		local shown = {}
+		for k = 1, max_n do shown[#shown + 1] = list[k] end
+		return prefix .. " " .. table.concat(shown, ",") .. " 等 " .. #list .. " 个"
+	end
+	return short_list("来源", rule.source_ip_cidr, 3)
+		or short_list("目标 IP", rule.ip_cidr, 3)
+		or short_list("域名后缀", rule.domain_suffix, 3)
+		or short_list("域名", rule.domain, 3)
+		or short_list("域名关键词", rule.domain_keyword, 3)
+		or short_list("域名正则", rule.domain_regex, 3)
+		or (rule.port and ("端口 " .. tostring(rule.port)))
+		or short_list("geosite", rule.geosite, 3)
+		or short_list("geoip", rule.geoip, 3)
+		or (rule.rule_set and ("规则集 " .. rule.rule_set))
+		or (rule.action and ("动作 " .. rule.action))
+		or (rule.inbound and ("入站 " .. tostring(rule.inbound)))
+		or "(其他)"
+end
+
+-- 按顺序走规则表：返回首个静态命中的规则，及其之前无法判定的规则集候选；
+-- 无静态命中则落到 route.final（before 里仍可能有候选）
+local function trace_static_walk(cfg, ctx)
+	local cands = {}
+	for i, r in ipairs((cfg.route and cfg.route.rules) or {}) do
+		local m = trace_rule_match(r, ctx)
+		if m == true then
+			return { idx = i, outbound = r.outbound or r.action or "", rule = r, before = cands }
+		elseif m == nil then
+			local tag = r.rule_set
+				or (r.geosite and ("geosite:" .. table.concat(r.geosite, ",")))
+				or (r.geoip and ("geoip:" .. table.concat(r.geoip, ",")))
+				or "规则集"
+			cands[#cands + 1] = { idx = i, tag = tag, outbound = r.outbound or "" }
+		end
+	end
+	return { idx = nil, outbound = (cfg.route and cfg.route.final) or "", rule = nil, before = cands, final = true }
+end
+
+-- 实测路由：经 nixio 直连 SOCKS（127.0.0.1:1080）发 CONNECT 建连并保持，
+-- 不发 TLS/HTTP——连接本身即由 sing-box 按规则选路，/connections 里直接有
+-- 该域名的 rule 与出口链。比慢速 curl 可靠：小响应（如 Google 302 仅 372 字节）
+-- 在 --limit-rate 1 下也会一次读完立即关闭，连接只活约 0.3 秒，sleep 1 再查
+-- 必定错过（2026-11-29 实测三连 miss）；而 SOCKS 建连保持多久由我们定。
+-- 超时用 setblocking(false) + nixio.poll 做（poll 的 fd 须传 socket 对象本身，
+-- events 用 poll_flags("in"/"out")，实测为准）。
+local function trace_ground_truth(host, port)
+	local ok_nix, nixio = pcall(require, "nixio")
+	if not ok_nix then return nil end
+	local sock = nixio.socket("inet", "stream")
+	if not sock then return nil end
+	local function close() pcall(function() sock:close() end) end
+	local function send_all(data)
+		local sent = 0
+		while sent < #data do
+			local n, err = sock:send(data:sub(sent + 1))
+			if not n then return false end
+			sent = sent + n
+		end
+		return true
+	end
+	local function recv_exact(n, timeout_ms)
+		local buf = ""
+		local deadline = os.time() + math.ceil(timeout_ms / 1000) + 1
+		while #buf < n do
+			local fds = {{ fd = sock, events = nixio.poll_flags("in") }}
+			local r = nixio.poll(fds, 500)
+			if r and r > 0 then
+				local chunk = sock:recv(n - #buf)
+				if not chunk or #chunk == 0 then return nil end
+				buf = buf .. chunk
+			elseif os.time() > deadline then
+				return nil
+			end
+		end
+		return buf
+	end
+	local ok = sock:connect("127.0.0.1", 1080)  -- 本机回环，阻塞 connect 即时返回
+	if not ok then close() return nil end
+	sock:setblocking(false)
+	if not send_all(string.char(0x05, 0x01, 0x00)) then close() return nil end
+	local g = recv_exact(2, 3000)
+	if not g or g:byte(1) ~= 0x05 or g:byte(2) ~= 0x00 then close() return nil end
+	port = port or 443
+	if not send_all(string.char(0x05, 0x01, 0x00, 0x03, #host) .. host .. string.char(math.floor(port / 256), port % 256)) then close() return nil end
+	local r = recv_exact(2, 5000)
+	if not r or r:byte(1) ~= 0x05 or r:byte(2) ~= 0x00 then close() return nil end
+	-- 建连已成、保持住：给 sing-box 一点时间登记连接，再读 /connections
+	local sys = require("luci.sys")
+	sys.call("sleep 1")
+	clash_cache_reset()  -- 再抓 /connections 时不读旧缓存
+	local doc = clash_connections_doc()
+	local best = nil
+	if doc then
+		for _, c in ipairs(doc.connections or {}) do
+			local h = (c.metadata or {}).host or ""
+			if h == host then
+				if not best or (c.start or "") > (best.start or "") then best = c end
+			end
+		end
+	end
+	close()
+	if not best then return nil end
+	return { rule = best.rule or "", chains = best.chains or {} }
+end
+
 function action()
+	clash_cache_reset()  -- 本请求内 /proxies 与 /connections 只抓一次
 	local http = require("luci.http")
 	local sys = require("luci.sys")
 	-- 备份导入：只在 multipart 文件上传时才注册文件处理器；
@@ -866,29 +1929,95 @@ function action()
 		if want then st.message = "开机自启已开启（服务未启动时仍需点“启动”才会立即运行）。"
 		else st.message = "开机自启已关闭。" end
 	elseif act == "latency" then
-		-- 异步测延迟：返回 JSON，页面用 AJAX 刷新数字，不阻塞渲染
-		local doc = refresh_latency()
+		-- 只读缓存立即返回，不阻塞（uhttpd 单线程，同步测速会卡住整个 UI）；
+		-- 先看后台刷新是否已完成（有则组装新缓存），再按需触发一次后台刷新，
+		-- 页面随后轮询拿新值
+		local doc = try_finish_latency() or read_json(LAT_CACHE) or { google = "", youtube = "", baidu = "", github = "", ts = 0 }
+		local running = sb_running()
+		if running then
+			trigger_latency_refresh()
+		else
+			-- 服务未运行：直接写空值缓存（带新时间戳），页面显示“服务未运行”
+			local empty = { google = "", youtube = "", baidu = "", github = "", ts = os.time() }
+			write_file(LAT_CACHE, jsonc.stringify(empty))
+			doc = empty
+		end
 		http.prepare_content("application/json")
 		http.write_json(doc)
 		return
 	elseif act == "traffic" then
 		-- 当前选中节点 + 实时连接：返回 JSON，页面用 AJAX 刷新
 		local doc = { groups = clash_groups() or {}, connections = clash_connections() or {} }
+		-- 锁定态“当前模式”行的订阅/延迟也随这路刷新走（不用锁定那一刻的快照）；
+		-- 只在真正锁定时才回 manual，避免未锁定也覆盖 A/B 行
+		local tcfg = read_json(CONFFILE)
+		if tcfg and manual_is_locked(tcfg) then
+			local mi = clash_manual_info()
+			if mi then doc.manual = mi end
+		end
+		-- 功能 1：快照延迟历史（复用本次已抓的 /proxies 文档，不另发请求），
+		-- 并把换节点历史与节点延迟历史回给页面（折线图与切换列表用）
+		latency_history_snapshot(clash_proxies_doc())
+		local hist = read_json(LAT_HIST_FILE) or {}
+		doc.switches = (type(hist) == "table" and hist.switches) or {}
+		doc.lat_hist = (type(hist) == "table" and hist.tags) or {}
 		http.prepare_content("application/json")
 		http.write_json(doc)
 		return
-	elseif act == "check" then
-		-- 手动校验（按需触发）：页面打开不再自动跑全量 check，点“立即校验”才跑
-		local rc = sys.call(PROG .. " check -c " .. CONFFILE .. " >" .. CHECKOUT .. " 2>&1")
-		write_check_cache(rc == 0)
-		st = get_state()
-		if rc == 0 then st.message = "配置校验通过。"
+	elseif act == "runtime" then
+		-- 运行数据：返回 JSON，页面每 5 秒轮询（总量差值算实时上下行速度）
+		local doc = runtime_stats()
+		http.prepare_content("application/json")
+		http.write_json(doc)
+		return
+	elseif act == "ip" then
+		-- IP 地址：直连 IP 与代理 IP（带 5 分钟缓存），返回 JSON
+		local doc = ip_info()
+		http.prepare_content("application/json")
+		http.write_json(doc)
+		return
+	elseif act == "trace" then
+		-- 规则追踪诊断（功能 2）：DNS + 静态规则 + 真实请求 + 实测路由；
+		-- 用户主动点的诊断动作，同步跑（curl 上限 10 秒 + 慢速取证 1 秒），
+		-- 与 sub_test 同款同步做法（不是每页加载都跑的后台刷新）
+		local input = http.formvalue("host") or ""
+		local resp = { ok = false }
+		local host, curl_url, port = trace_parse_host(input)
+		if not host then
+			resp.error = "请输入域名或 URL（如 www.google.com 或 https://www.youtube.com/）。暂不支持纯 IP。"
 		else
-			local out = read_file(CHECKOUT) or ""
-			if #out > 2000 then out = out:sub(1, 2000) .. "……" end
-			st.errmsg = "配置校验未通过。"
-			st.check_output = out
+			local cfg = read_json(CONFFILE)
+			if not cfg then
+				resp.error = "读取配置失败。"
+			else
+				local ips = trace_dns(host)
+				local ctx = { host = host, ips = ips, port = port or 443 }
+				local st_walk = trace_static_walk(cfg, ctx)
+				local qurl = "'" .. curl_url:gsub("'", "'\\''") .. "'"
+				local w = sys.exec("curl -s -o /dev/null -w '%{http_code} %{time_total} %{remote_ip}' --socks5-hostname 127.0.0.1:1080 --max-time 10 " .. qurl .. " 2>/dev/null") or ""
+				local parts = {}
+				for p in w:gmatch("%S+") do parts[#parts + 1] = p end
+				local ground = nil
+				if #ips > 0 then ground = trace_ground_truth(host, port) end
+				resp.ok = true
+				resp.host = host
+				resp.dns = ips
+				resp.static = {
+					idx = st_walk.idx,
+					outbound = st_walk.outbound,
+					text = st_walk.rule and trace_rule_text(st_walk.rule) or "",
+					before = st_walk.before,
+					final = st_walk.final or false,
+				}
+				-- 注意：经 SOCKS 时 curl 的 %{remote_ip} 是代理本机 127.0.0.1，
+				-- 不是目标 IP，故不返回 ip；目标 IP 见上方的 DNS 解析行
+				resp.real = { code = parts[1] or "000", time = parts[2] or "" }
+				if ground then resp.ground = { rule = ground.rule, chains = ground.chains } end
+			end
 		end
+		http.prepare_content("application/json")
+		http.write_json(resp)
+		return
 	elseif act == "save_config" then
 		local content = http.formvalue("config") or ""
 		if content == "" then
@@ -902,7 +2031,6 @@ function action()
 				local mode = (sys.exec("stat -c %a " .. CONFFILE .. " 2>/dev/null") or ""):gsub("%s+$", "")
 				if mode ~= "" then sys.call("chmod " .. mode .. " " .. TMPFILE .. " 2>/dev/null") end
 				local rc = sys.call(PROG .. " check -c " .. TMPFILE .. " >" .. CHECKOUT .. " 2>&1")
-				write_check_cache(rc == 0)
 				if rc == 0 then
 					sys.call("mv " .. TMPFILE .. " " .. CONFFILE)
 					st = get_state()
@@ -956,6 +2084,12 @@ function action()
 					end
 					if type(backup.nodes) == "table" then
 						write_file(NODESFILE, jsonc.stringify(backup.nodes, true))
+					end
+					-- 恢复手动节点（有才写；不恢复它的话下次订阅刷新会把手动节点清掉）
+					if type(backup.manual_nodes) == "string" then
+						if write_file(MANUAL_NODES_FILE, backup.manual_nodes) then
+							sys.call("chmod 600 " .. MANUAL_NODES_FILE .. " 2>/dev/null")
+						end
 					end
 					-- 恢复 UCI（方案名、自启）
 					if type(backup.uci) == "table" then
@@ -1033,6 +2167,74 @@ function action()
 		else
 			st.errmsg = "写入订阅文件失败。"
 		end
+	elseif act == "node_add" then
+		-- 手动添加节点：粘贴链接（一行一条，只收 vless/trojan/anytls），去重后追加进文件再重建
+		local raw = http.formvalue("links") or ""
+		local existing = get_manual_links()
+		local have = {}
+		for _, l in ipairs(existing) do have[l] = true end
+		local added, bad, dup = 0, 0, 0
+		for line in (raw .. "\n"):gmatch("([^\r\n]*)\n") do
+			line = line:gsub("^%s+", ""):gsub("%s+$", "")
+			if line ~= "" then
+				if not parse_manual_link(line) then
+					bad = bad + 1
+				elseif have[line] then
+					dup = dup + 1
+				else
+					existing[#existing + 1] = line
+					have[line] = true
+					added = added + 1
+				end
+			end
+		end
+		if added == 0 then
+			if bad > 0 and dup == 0 then st.errmsg = "没有可添加的节点（" .. bad .. " 条链接格式不支持，只收 vless://、trojan://、anytls://）。"
+			elseif dup > 0 and bad == 0 then st.errmsg = "没有可添加的节点（" .. dup .. " 条已存在，重复跳过）。"
+			elseif bad > 0 and dup > 0 then st.errmsg = "没有可添加的节点（" .. bad .. " 条格式不支持，" .. dup .. " 条重复）。"
+			else st.errmsg = "没有输入节点链接，未添加。" end
+		elseif write_file(MANUAL_NODES_FILE, table.concat(existing, "\n") .. "\n") then
+			sys.call("chmod 600 " .. MANUAL_NODES_FILE .. " 2>/dev/null")
+			local ok, err = rebuild_with_manual()
+			if not ok then
+				st.errmsg = "节点已写入文件，但重建配置失败（" .. (err or "未知错误") .. "），配置未改动。"
+			else
+				local msg = "已添加 " .. added .. " 条手动节点，配置已校验通过并保存；服务正在运行时请点“重启”生效。"
+				if bad > 0 then msg = msg .. "（" .. bad .. " 条格式不支持已跳过）" end
+				if dup > 0 then msg = msg .. "（" .. dup .. " 条重复已跳过）" end
+				st.message = msg
+			end
+		else
+			st.errmsg = "写入手动节点文件失败。"
+		end
+	elseif act == "node_del" then
+		-- 手动删除节点：按 tag 删一条（tag 后缀 -N 是重建去重加的，匹配时先剥掉）
+		local tag = http.formvalue("tag") or ""
+		local base = tag:gsub("%-%d+$", "")
+		local links = get_manual_links()
+		local kept = {}
+		local removed = 0
+		for _, link in ipairs(links) do
+			local ob = parse_manual_link(link)
+			if removed == 0 and ob and (ob.tag == tag or ob.tag == base) then
+				removed = removed + 1
+			else
+				kept[#kept + 1] = link
+			end
+		end
+		if removed == 0 then
+			st.errmsg = "未找到手动节点“" .. tag .. "”。"
+		elseif write_file(MANUAL_NODES_FILE, table.concat(kept, "\n") .. (#kept > 0 and "\n" or "")) then
+			sys.call("chmod 600 " .. MANUAL_NODES_FILE .. " 2>/dev/null")
+			local ok, err = rebuild_with_manual()
+			if not ok then
+				st.errmsg = "节点已从文件删除，但重建配置失败（" .. (err or "未知错误") .. "），配置未改动。"
+			else
+				st.message = "手动节点“" .. tag .. "”已删除，配置已校验通过并保存；服务正在运行时请点“重启”生效。"
+			end
+		else
+			st.errmsg = "写入手动节点文件失败。"
+		end
 	elseif act == "sub_refresh" then
 		local ok, err, stats, failed, zero, preserved = refresh_all_subscriptions()
 		if not ok then
@@ -1043,7 +2245,7 @@ function action()
 		else
 			local msg = "刷新完成：共 " .. tostring(stats.total) .. " 个节点（"
 			local parts = {}
-			for _, g in ipairs({"us", "hk", "jp", "tw", "sg", "other"}) do
+			for _, g in ipairs({"us", "hk", "jp", "tw", "sg", "other", "apro"}) do
 				if stats[g] and stats[g] > 0 then parts[#parts + 1] = GROUP_LABEL[g] .. " " .. stats[g] end
 			end
 			msg = msg .. table.concat(parts, "、") .. "）。"
@@ -1070,7 +2272,7 @@ function action()
 			local codefile = "/tmp/sb-sub-test.code"
 			local qurl = "'" .. url:gsub("'", "'\\''") .. "'"
 			local t0 = os.time()
-			local rc = sys.call("curl -s --max-time 15 -o " .. tmp .. " -w '%{http_code}' " .. qurl .. " 2>/dev/null > " .. codefile)
+			local rc = sys.call("curl -s --max-time 15 -A '" .. SUB_UA .. "' -o " .. tmp .. " -w '%{http_code}' " .. qurl .. " 2>/dev/null > " .. codefile)
 			local code = (read_file(codefile) or ""):gsub("%s+$", "")
 			local text = read_file(tmp) or ""
 			local dt = os.time() - t0
@@ -1104,42 +2306,65 @@ function action()
 			st.errmsg = "写入 crontab 失败，开关未改动。"
 		end
 	elseif act == "scheme" then
-		-- 分流方案切换：只改国外流量规则（geolocation-!cn）的出口
-		-- A = warp-masque，B = other（订阅节点，warp-masque 兜底）
+		-- 分流方案切换（AJAX，不重启）：只调 clash_api 切 scheme 选择器；
+		-- 同时把 scheme 选择器的 default 同步到新方案并保存配置（不重启，
+		-- 只影响下次启动时的初始选中），使将来重启后仍回到本次切换的方案。
+		-- A = warp-masque，B = other（订阅节点，warp-masque 兜底）。
+		-- 锁定时拒绝切换（避免只改国外一条导致半解锁的不一致态）。
 		local want = http.formvalue("name") or ""
-		local cfg = read_json(CONFFILE)
-		if not cfg then
-			st.errmsg = "读取配置失败。"
+		local resp = { ok = false }
+		if want ~= "a" and want ~= "b" then
+			resp.error = "方案参数错误。"
+		elseif not st.running then
+			resp.error = "服务未运行，请先启动 sing-box。"
 		else
-			local idx = foreign_rule_index(cfg)
-			if not idx then
-				st.errmsg = "未找到国外流量规则（geolocation-!cn），无法切换。"
-			elseif want ~= "b" and not has_outbound(cfg, "warp-masque") then
-				st.errmsg = "本机未配置 warp-masque（固件 starter 不含密钥），无法切换到方案 A；请先添加订阅并用方案 B。"
+			local cfg = read_json(CONFFILE)
+			if not cfg then
+				resp.error = "读取配置失败。"
+			elseif manual_is_locked(cfg) then
+				resp.error = "已锁定手动节点，请先恢复自动选择再切换方案。"
 			else
 				local target = (want == "b") and "other" or "warp-masque"
-				cfg.route.rules[idx].outbound = target
+				-- 旧配置（国外规则未迁到 scheme 选择器）一并迁移：只迁两个已知方案值
+				local idx = foreign_rule_index(cfg)
+				if idx then
+					local o = cfg.route.rules[idx].outbound or ""
+					if o == "warp-masque" or o == "other" then cfg.route.rules[idx].outbound = SCHEME_TAG end
+				end
+				if cfg.route then
+					local f = cfg.route.final or ""
+					if f == "warp-masque" or f == "other" then cfg.route.final = SCHEME_TAG end
+				end
+				-- 先把 default 同步进配置文件（只影响下次启动），再切运行态；
+				-- 配置保存失败则不切换，避免运行态与配置文件脱节
+				scheme_ensure_selector(cfg, target)
 				ensure_other_backup(cfg)
 				local ok, err = save_config_checked(cfg)
 				if not ok then
-					st.errmsg = "切换失败：" .. (err or "")
+					resp.error = "保存配置失败，未切换：" .. (err or "")
 				else
-					-- 切换方案只改规则出口，不改开机自启设置（用保留自启的重启）
-					local rc = restart_preserve_autostart()
-					sys.call("sleep 3")
-					st = get_state()
-					if st.running then
-						local an, bn = scheme_names()
-						-- 切换只改配置并重启；重启后各组需重新测速才能选出最快节点，
-						-- 所以 UI 显示已切换时实际路由可能还要 1–3 分钟才完全生效
-						if want == "b" then st.message = "已切换到“" .. bn .. "”：国外流量走订阅节点（other 组），warp-masque 兜底。正在测速，约 1–3 分钟后完全生效。"
-						else st.message = "已切换到“" .. an .. "”：国外流量走 warp-masque。正在测速，约 1–3 分钟后完全生效。" end
+					local ok2, err2 = clash_set_scheme(target)
+					if not ok2 then
+						resp.error = err2 or "切换失败。"
 					else
-						st.errmsg = "配置已保存但重启失败（init 脚本返回码 " .. tostring(rc) .. "），请用 SSH 检查。"
+						local an, bn = scheme_names()
+						resp.ok = true
+						resp.now = want
+						resp.scheme_now = target
+						if want == "b" then
+							resp.name = bn
+							resp.message = "已切换到“" .. bn .. "”：国外流量走订阅节点（other 组），warp-masque 兜底（不重启，即时生效）。"
+						else
+							resp.name = an
+							resp.message = "已切换到“" .. an .. "”：国外流量走 warp-masque（不重启，即时生效）。"
+						end
 					end
 				end
 			end
 		end
+		http.prepare_content("application/json")
+		http.write_json(resp)
+		return
 	elseif act == "scheme_rename" then
 		-- 分流方案改名：只改显示名，不动规则与出口
 		local a = (http.formvalue("scheme_a_name") or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -1159,15 +2384,13 @@ function action()
 	elseif act == "rule_add" then
 		local kind = http.formvalue("kind") or "domain_suffix"
 		local value = (http.formvalue("value") or ""):gsub("^%s+", ""):gsub("%s+$", "")
-		local outbound = http.formvalue("outbound") or "direct"
+		local outbound = http.formvalue("outbound") or "warp-masque"
 		if value == "" then
 			st.errmsg = "匹配值不能为空，未添加。"
 		else
 			local cfg = read_json(CONFFILE)
 			if not cfg then
 				st.errmsg = "读取配置失败。"
-			elseif outbound ~= "direct" and outbound ~= "block" and not has_outbound(cfg, outbound) then
-				st.errmsg = "出口“" .. outbound .. "”不存在（请先添加对应节点/出口，或选 direct）。"
 			else
 				local rule = {outbound = outbound}
 				if kind == "domain_suffix" then
@@ -1251,6 +2474,99 @@ function action()
 				else st.errmsg = "调整顺序失败：" .. (err or "") end
 			end
 		end
+	elseif act == "set_manual" then
+		-- 手动切节点：只调 clash_api，不重启；未锁定时先上锁（改配置 + 重启一次）
+		local node = http.formvalue("node") or ""
+		local resp = { ok = false }
+		if node == "" then
+			resp.error = "未指定节点。"
+		elseif not st.running then
+			resp.error = "服务未运行，请先启动 sing-box。"
+		else
+			local cfg = read_json(CONFFILE)
+			if not cfg then
+				resp.error = "读取配置失败。"
+			else
+				local need_restart = false
+				if not manual_is_locked(cfg) then
+					local ok, err = manual_apply_lock(cfg, node)
+					if not ok then
+						resp.error = "上锁失败：" .. (err or "")
+					else
+						need_restart = true
+					end
+				end
+				if not resp.error and need_restart then
+					local rc = restart_preserve_autostart()
+					sys.call("sleep 3")
+					st = get_state()
+					if not st.running then
+						resp.error = "重启失败（init 脚本返回码 " .. tostring(rc) .. "），请用 SSH 检查。"
+					end
+				end
+				if not resp.error then
+					local cfg2 = read_json(CONFFILE)
+					local in_sel = false
+					if cfg2 then
+						for _, ob in ipairs(cfg2.outbounds or {}) do
+							if ob.tag == MANUAL_TAG and ob.type == "selector" then
+								for _, m in ipairs(ob.outbounds or {}) do
+									if m == node then in_sel = true end
+								end
+							end
+						end
+					end
+					if not in_sel then
+						resp.error = "节点不在 manual 选择器里（可能是订阅刷新后改名），请恢复自动选择后重试。"
+					else
+						local ok, err = clash_set_manual(node)
+						if ok then
+							resp.ok = true
+							resp.now = node
+							resp.message = "已锁定到节点（不重启，即时生效）。"
+						else
+							resp.error = err or "切换失败。"
+						end
+					end
+				end
+			end
+		end
+		http.prepare_content("application/json")
+		http.write_json(resp)
+		return
+	elseif act == "restore_auto" then
+		-- 恢复自动选择：按备份把出口指回原值，重启一次
+		local cfg = read_json(CONFFILE)
+		if not cfg then
+			st.errmsg = "读取配置失败。"
+		elseif not manual_is_locked(cfg) then
+			st.message = "当前已是自动选择（urltest），无需恢复。"
+		else
+			local ok, err = manual_restore(cfg)
+			if not ok then
+				st.errmsg = "恢复失败：" .. (err or "")
+			else
+				-- 解锁后回到上锁前所在的方案：scheme default 在上锁时已记下，
+				-- 重启后 scheme 从 default 恢复；提示里写明回到哪个方案
+				local d = scheme_default(cfg)
+				local an, bn = scheme_names()
+				local back_name = nil
+				if d == "warp-masque" then back_name = an
+				elseif d == "other" then back_name = bn end
+				local rc = restart_preserve_autostart()
+				sys.call("sleep 3")
+				st = get_state()
+				if st.running then
+					if back_name then
+						st.message = "已恢复自动选择，回到锁定前的方案“" .. back_name .. "”（urltest 各组自动选最快）。重启后各组需重新测速（约 1–3 分钟）。"
+					else
+						st.message = "已恢复自动选择（urltest 各组自动选最快）。重启后各组需重新测速（约 1–3 分钟）。"
+					end
+				else
+					st.errmsg = "配置已恢复但重启失败（init 脚本返回码 " .. tostring(rc) .. "），请用 SSH 检查。"
+				end
+			end
+		end
 	else
 		st.errmsg = "未知操作。"
 	end
@@ -1260,6 +2576,14 @@ function action()
 	local cfg = read_json(CONFFILE)
 	st.rules = (cfg and cfg.route and cfg.route.rules) or {}
 	st.clash_lat = nil
-	if st.running then st.clash_lat = clash_latency() end
+	st.manual_now = nil
+	st.manual_sub = ""
+	st.manual_delay = nil
+	if st.running then
+		st.clash_lat = clash_latency()
+		local mi = clash_manual_info()
+		if mi then st.manual_now = mi.now st.manual_sub = mi.sub st.manual_delay = mi.delay end
+		latency_history_snapshot(clash_proxies_doc())
+	end
 	luci.template.render("sing-box/sing-box", st)
 end
