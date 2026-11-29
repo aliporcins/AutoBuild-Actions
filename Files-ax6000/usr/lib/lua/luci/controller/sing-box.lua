@@ -505,8 +505,10 @@ end
 -- 状态页摘要（合并后）：方案出口实际节点 + AI（us 组）当前节点。
 -- 与节点页“当前选中节点”表同源（都取 clash_groups() 的 now），两处说法一致。
 -- groups 为 clash_groups() 的返回值；scheme_now 为 clash_scheme_now() 的返回值。
--- 返回 { scheme_kind="group"|"warp", scheme_label, scheme_node, scheme_delay,
---         ai_label="美国组", ai_node, ai_delay }；缺关键数据时返回 nil。
+-- 返回 { scheme_kind="group"|"warp", scheme_label, scheme_node, scheme_sub, scheme_delay,
+--         ai_label="美国组", ai_node, ai_sub, ai_delay }；缺关键数据时返回 nil。
+-- scheme_sub/ai_sub 取自对应组的 sub（nodes.json 的 tag->订阅映射，与节点页表同源）；
+-- scheme=warp-masque 时 scheme_sub 为 ""（warp 不是订阅节点，不画徽章）。
 local function clash_summary(groups, scheme_now)
 	if type(groups) ~= "table" or scheme_now == nil or scheme_now == "" then return nil end
 	local by_name = {}
@@ -516,6 +518,7 @@ local function clash_summary(groups, scheme_now)
 		s.scheme_kind = "warp"
 		s.scheme_label = "warp-masque"
 		s.scheme_node = "warp-masque"
+		s.scheme_sub = ""
 		s.scheme_delay = nil
 	else
 		local g = by_name[scheme_now]
@@ -524,12 +527,14 @@ local function clash_summary(groups, scheme_now)
 		s.scheme_kind = "group"
 		s.scheme_label = label .. "组"
 		s.scheme_node = (g.now ~= nil and g.now ~= "") and g.now or "—"
+		s.scheme_sub = g.sub or ""
 		s.scheme_delay = g.delay
 	end
 	local us = by_name["us"]
 	if not us then return nil end
 	s.ai_label = "美国组"
 	s.ai_node = (us.now ~= nil and us.now ~= "") and us.now or "—"
+	s.ai_sub = us.sub or ""
 	s.ai_delay = us.delay
 	return s
 end

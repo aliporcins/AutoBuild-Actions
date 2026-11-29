@@ -38,6 +38,7 @@
 /* 订阅徽章 */
 .sb-sub-fy { color: #64b5f6; font-weight: bold; background: rgba(100,181,246,.15); padding: 1px 6px; border-radius: 3px; }
 .sb-sub-lj { color: #ba68c8; font-weight: bold; background: rgba(186,104,200,.15); padding: 1px 6px; border-radius: 3px; }
+.sb-sub-apro { color: #ef5350; font-weight: bold; background: rgba(239,83,80,.15); padding: 1px 6px; border-radius: 3px; }
 .sb-sub-manual { color: #ffb74d; font-weight: bold; background: rgba(255,183,77,.15); padding: 1px 6px; border-radius: 3px; }
 /* 订阅流量进度条（与 Clash 面板同款：按剩余%画条） */
 .sb-ui-bar { height: 8px; background: #2f2f2f; border-radius: 4px; overflow: hidden; margin: 2px 0 4px; }
@@ -155,7 +156,7 @@ function sbTab(id) {
 </div></div>
 <div class="cbi-value"><label class="cbi-value-title">当前模式</label><div class="cbi-value-field"><span id="sb-mode-now"><% if scheme == "b" then %><b><%=scheme_b_name%></b><% elseif scheme == "a" then %><b><%=scheme_a_name%></b><% elseif scheme == "manual" then %><b>已锁定代理出口<% if manual_now and manual_now ~= "" then %>：<%=pcdata(manual_now)%><% end %></b><% if manual_now and manual_now ~= "" then %><% if manual_sub and manual_sub ~= "" then %> · <span id="sb-mode-sub" class="<% if manual_sub == "fy" then %>sb-sub-fy<% elseif manual_sub == "lj" then %>sb-sub-lj<% end %>"><%=pcdata(manual_sub)%></span><% end %> · <span id="sb-mode-delay" class="<% if manual_delay and manual_delay < 150 then %>sb-lat-ok<% elseif manual_delay and manual_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><% if manual_delay then %><%=manual_delay%>ms<% else %>—<% end %></span><% end %><% else %>未知<% end %></span></div></div>
 <% if scheme == "a" or scheme == "b" then %>
-<div class="cbi-value" id="sb-group-now-row"><label class="cbi-value-title">当前出口</label><div class="cbi-value-field"><div id="sb-group-now" class="sb-group-now"><% if summary then %><div class="sb-gn-row"><span class="sb-gn-name">方案出口</span><%=pcdata(summary.scheme_label)%><% if summary.scheme_kind == "group" then %> → <%=pcdata(summary.scheme_node or "—")%><% if summary.scheme_delay then %> · <span class="<% if summary.scheme_delay < 150 then %>sb-lat-ok<% elseif summary.scheme_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><%=summary.scheme_delay%>ms</span><% else %> · <span>测速中…</span><% end %><% end %></div><div class="sb-gn-row"><span class="sb-gn-name">AI</span><%=pcdata(summary.ai_label)%> → <%=pcdata(summary.ai_node or "—")%><% if summary.ai_delay then %> · <span class="<% if summary.ai_delay < 150 then %>sb-lat-ok<% elseif summary.ai_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><%=summary.ai_delay%>ms</span><% else %> · <span>测速中…</span><% end %></div><div class="sb-gn-row"><span class="sb-note">各组详情见 <a href="#" onclick="sbTab('nodes'); return false;">节点页</a></span></div><% else %><span class="sb-note">暂无数据</span><% end %></div></div></div>
+<div class="cbi-value" id="sb-group-now-row"><label class="cbi-value-title">当前出口</label><div class="cbi-value-field"><div id="sb-group-now" class="sb-group-now"><% if summary then %><div class="sb-gn-row"><span class="sb-gn-name">方案出口</span><%=pcdata(summary.scheme_label)%><% if summary.scheme_kind == "group" then %> → <%=pcdata(summary.scheme_node or "—")%><% if summary.scheme_sub and summary.scheme_sub ~= "" then %> · <span class="<% if summary.scheme_sub == "fy" then %>sb-sub-fy<% elseif summary.scheme_sub == "lj" then %>sb-sub-lj<% elseif summary.scheme_sub == "apro" then %>sb-sub-apro<% elseif summary.scheme_sub == "手动" then %>sb-sub-manual<% end %>"><%=pcdata(summary.scheme_sub)%></span><% end %><% if summary.scheme_delay then %> · <span class="<% if summary.scheme_delay < 150 then %>sb-lat-ok<% elseif summary.scheme_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><%=summary.scheme_delay%>ms</span><% else %> · <span>测速中…</span><% end %><% end %></div><div class="sb-gn-row"><span class="sb-gn-name">AI</span><%=pcdata(summary.ai_label)%> → <%=pcdata(summary.ai_node or "—")%><% if summary.ai_sub and summary.ai_sub ~= "" then %> · <span class="<% if summary.ai_sub == "fy" then %>sb-sub-fy<% elseif summary.ai_sub == "lj" then %>sb-sub-lj<% elseif summary.ai_sub == "apro" then %>sb-sub-apro<% elseif summary.ai_sub == "手动" then %>sb-sub-manual<% end %>"><%=pcdata(summary.ai_sub)%></span><% end %><% if summary.ai_delay then %> · <span class="<% if summary.ai_delay < 150 then %>sb-lat-ok<% elseif summary.ai_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><%=summary.ai_delay%>ms</span><% else %> · <span>测速中…</span><% end %></div><div class="sb-gn-row"><span class="sb-note">各组详情见 <a href="#" onclick="sbTab('nodes'); return false;">节点页</a></span></div><% else %><span class="sb-note">暂无数据</span><% end %></div></div></div>
 <% end %>
 <div class="cbi-value"><label class="cbi-value-title">TUN</label><div class="cbi-value-field"><% if tun0 then %>tun0 已建立<% else %>未建立<% end %></div></div>
 <div class="cbi-value"><label class="cbi-value-title">Google 延迟</label><div class="cbi-value-field" id="lat-google"><% if lat_google ~= "" then %><%=lat_google%> 秒<% else %>—（测速中…）<% end %></div></div>
@@ -868,6 +869,12 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 		}
 		gEl.innerHTML = gh + '</table>';
 	}
+	// 订阅徽章（与节点页表同口径：fy 蓝 / lj 紫 / apro 红 / 手动 橙；未知订阅只写文字，空不画）
+	function sbSubBadge(sub) {
+		if (!sub) return '';
+		var cls = sub === 'fy' ? 'sb-sub-fy' : (sub === 'lj' ? 'sb-sub-lj' : (sub === 'apro' ? 'sb-sub-apro' : (sub === '手动' ? 'sb-sub-manual' : '')));
+		return cls ? ' · <span class="' + cls + '">' + esc(sub) + '</span>' : ' · ' + esc(sub);
+	}
 	// 状态页摘要（合并后）：方案出口实际节点 + AI（us 组）；traffic 轮询带回 summary 时刷新；
 	// 锁定模式下服务端不渲染该块（getElementById 为空，直接返回）
 	function sbRenderGroupNow(d) {
@@ -878,6 +885,7 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 		h += '<div class="sb-gn-row"><span class="sb-gn-name">方案出口</span>' + esc(s.scheme_label || '—');
 		if (s.scheme_kind === 'group') {
 			h += ' → ' + esc(s.scheme_node || '—');
+			h += sbSubBadge(s.scheme_sub);
 			h += (s.scheme_delay != null)
 				? ' · <span class="' + latClass(s.scheme_delay) + '">' + esc(s.scheme_delay) + 'ms</span>'
 				: ' · <span>测速中…</span>';
@@ -885,6 +893,7 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 		h += '</div>';
 		h += '<div class="sb-gn-row"><span class="sb-gn-name">AI</span>' + esc(s.ai_label || '美国组')
 			+ ' → ' + esc(s.ai_node || '—')
+			+ sbSubBadge(s.ai_sub)
 			+ ((s.ai_delay != null)
 				? ' · <span class="' + latClass(s.ai_delay) + '">' + esc(s.ai_delay) + 'ms</span>'
 				: ' · <span>测速中…</span>')
