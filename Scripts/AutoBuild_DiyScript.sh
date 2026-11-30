@@ -528,6 +528,36 @@ PYEOF
 	fi # end AX6000-only ath11k calibration
 	fi # end AX6000-only sysupgrade backup+cleanup
 
+	# libwebsockets pin to 4.3.3 (2026-12-01) -- AX6000 (qualcommax)
+	# ONLY: ttyd 1.7.7 + libwebsockets 5.1.0 exits ~20ms after
+	# "Listening on port: 7681" (clean exit 0, zero errors; reproduced
+	# 6x on the live AP 2026-12-01 07:38-07:43, independent of startup
+	# method / -i / -W / log level). Upstream evidence: libwebsockets
+	# 5.0.0 is documented to break ttyd (ALT Linux errata ALT-PU-2026-17585:
+	# "broke ttyd package, possibly others"), and the official ttyd 1.7.7
+	# release binary shipped against libwebsockets 4.3.3 (ttyd#1456).
+	# Pin the feed Makefile back to 4.3.3 (hash verified three ways:
+	# two codeload URL forms + the feed's own 4.3.3-era Makefile at
+	# openwrt/packages commit feb64a05; SOVERSION 19 confirmed in the
+	# 4.3.3 CMakeLists). Only ttyd consumes libwebsockets in this
+	# image (apk db: libwebsockets-full23 + ttyd + luci-app-ttyd),
+	# so the downgrade affects nothing else. The 5.1.0 Makefile is
+	# kept as the base (GCC 15 workaround + DISABLE_WERROR stay);
+	# the two 5.x-only CMake options (LWS_ROLE_QUIC, LWS_WITH_HTTP3)
+	# do not exist in 4.3.3 and CMake ignores unknown -D vars.
+	# Reverting is deleting this block.
+	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
+	LWS_MK="feeds/packages/libs/libwebsockets/Makefile"
+	[ -f "$LWS_MK" ] || { echo "ERROR: libwebsockets feed Makefile missing: $LWS_MK"; exit 1; }
+	sed -i 's/^PKG_VERSION:=.*/PKG_VERSION:=4.3.3/' "$LWS_MK"
+	sed -i 's/^PKG_HASH:=.*/PKG_HASH:=6fd33527b410a37ebc91bb64ca51bdabab12b076bc99d153d7c5dd405e4bdf90/' "$LWS_MK"
+	sed -i 's/^[[:space:]]*ABI_VERSION:=.*/  ABI_VERSION:=19/' "$LWS_MK"
+	grep -q "^PKG_VERSION:=4.3.3$" "$LWS_MK" || { echo "ERROR: libwebsockets pin failed (PKG_VERSION)"; exit 1; }
+	grep -q "^PKG_HASH:=6fd33527b410a37ebc91bb64ca51bdabab12b076bc99d153d7c5dd405e4bdf90$" "$LWS_MK" || { echo "ERROR: libwebsockets pin failed (PKG_HASH)"; exit 1; }
+	grep -q "ABI_VERSION:=19" "$LWS_MK" || { echo "ERROR: libwebsockets pin failed (ABI_VERSION)"; exit 1; }
+	echo "libwebsockets pin OK: 4.3.3 (ABI 19) for ttyd 1.7.7"
+	fi # end AX6000-only libwebsockets 4.3.3 pin
+
 	# sing-box-lx (2026-11-22) -- AX6000 (qualcommax) ONLY: bake the
 	# sing-box-lx 1.14.4-lx.39 arm64 binary (Leadaxe/sing-box-lx fork;
 	# Updated 2026-11-30 from lx.36 to lx.39: tarball 28,395,886 B SHA
