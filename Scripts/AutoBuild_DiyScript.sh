@@ -529,7 +529,12 @@ PYEOF
 	fi # end AX6000-only sysupgrade backup+cleanup
 
 	# sing-box-lx (2026-11-22) -- AX6000 (qualcommax) ONLY: bake the
-	# sing-box-lx 1.14.4-lx.36 arm64 binary (Leadaxe/sing-box-lx fork;
+	# sing-box-lx 1.14.4-lx.39 arm64 binary (Leadaxe/sing-box-lx fork;
+	# Updated 2026-11-30 from lx.36 to lx.39: tarball 28,395,886 B SHA
+	# 7393c4ce..., binary 77,453,480 B SHA b5cb4697...; lx.39 is pure
+	# additions, and lx.36->lx.39 also picks up the lx.38 #89 urltest
+	# fixes; lx.40 held one round (urltest mode rename + failover
+	# semantics change, released only ~21h ago).
 	# the "type": "masque" outbound for Cloudflare WARP exists only in
 	# this fork -- the feed sing-box-tiny lacks it, so it was removed
 	# from Configs/xiaomi_ax6000_nss) + the LuCI sing-box UI
@@ -559,7 +564,7 @@ PYEOF
 	# certificate -- and is NOT a secret; it is hardcoded in the
 	# injection below. If the secrets are absent (e.g. a fork build),
 	# the injection is skipped and the keyless starter ships as-is.
-	# The binary is NOT vendored in the repo (76,742,856 B is too large
+	# The binary is NOT vendored in the repo (77,453,480 B is too large
 	# for the git-data API push, same as the mihomo core below; it is
 	# fetched here at build time from the pinned sing-box-lx release,
 	# hash-verified twice: the .tar.gz SHA256, then the extracted
@@ -569,13 +574,13 @@ PYEOF
 	# leaked into the starter config.
 	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
 	mkdir -p files/usr/bin files/usr/lib/lua/luci/controller files/usr/lib/lua/luci/view/sing-box files/etc/sing-box files/etc/init.d files/etc/config
-	SINGBOX_URL="https://github.com/Leadaxe/sing-box-lx/releases/download/v1.14.4-lx.36/sing-box-1.14.4-lx.36-linux-arm64.tar.gz"
-	SINGBOX_TGZ_SHA256="9be8f09c5ce654807bf14d0d2b9589aae0a7e89146242ba8826a0f5276361f7a"
-	curl -fsSL -o sing-box-1.14.4-lx.36-linux-arm64.tar.gz "$SINGBOX_URL" || { echo "ERROR: sing-box download failed"; exit 1; }
-	echo "$SINGBOX_TGZ_SHA256  sing-box-1.14.4-lx.36-linux-arm64.tar.gz" | sha256sum -c - || { echo "ERROR: sing-box .tar.gz SHA256 mismatch"; exit 1; }
-	tar xzf sing-box-1.14.4-lx.36-linux-arm64.tar.gz sing-box-1.14.4-lx.36-linux-arm64/sing-box || { echo "ERROR: sing-box tar extract failed"; exit 1; }
-	mv sing-box-1.14.4-lx.36-linux-arm64/sing-box files/usr/bin/sing-box || { echo "ERROR: sing-box move to tree files/ failed"; exit 1; }
-	rm -rf sing-box-1.14.4-lx.36-linux-arm64 sing-box-1.14.4-lx.36-linux-arm64.tar.gz
+	SINGBOX_URL="https://github.com/Leadaxe/sing-box-lx/releases/download/v1.14.4-lx.39/sing-box-1.14.4-lx.39-linux-arm64.tar.gz"
+	SINGBOX_TGZ_SHA256="7393c4cecca79325204dc0fbae573594047703f7c3dd40216b10a5fa4817184c"
+	curl -fsSL -o sing-box-1.14.4-lx.39-linux-arm64.tar.gz "$SINGBOX_URL" || { echo "ERROR: sing-box download failed"; exit 1; }
+	echo "$SINGBOX_TGZ_SHA256  sing-box-1.14.4-lx.39-linux-arm64.tar.gz" | sha256sum -c - || { echo "ERROR: sing-box .tar.gz SHA256 mismatch"; exit 1; }
+	tar xzf sing-box-1.14.4-lx.39-linux-arm64.tar.gz sing-box-1.14.4-lx.39-linux-arm64/sing-box || { echo "ERROR: sing-box tar extract failed"; exit 1; }
+	mv sing-box-1.14.4-lx.39-linux-arm64/sing-box files/usr/bin/sing-box || { echo "ERROR: sing-box move to tree files/ failed"; exit 1; }
+	rm -rf sing-box-1.14.4-lx.39-linux-arm64 sing-box-1.14.4-lx.39-linux-arm64.tar.gz
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/usr/lib/lua/luci/controller/sing-box.lua" files/usr/lib/lua/luci/controller/sing-box.lua
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/usr/lib/lua/luci/view/sing-box/sing-box.htm" files/usr/lib/lua/luci/view/sing-box/sing-box.htm
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/sing-box/sub-refresh-cron.lua" files/etc/sing-box/sub-refresh-cron.lua
@@ -591,10 +596,10 @@ PYEOF
 	done
 	[ -x files/usr/bin/sing-box ] || { echo "ERROR: sing-box binary not executable in tree files/"; exit 1; }
 	[ -x files/etc/init.d/sing-box ] || { echo "ERROR: sing-box init not executable in tree files/"; exit 1; }
-	[ "$(stat -c%s files/usr/bin/sing-box)" -eq 76742856 ] || { echo "ERROR: sing-box binary size changed (expected 76742856)"; exit 1; }
-	[ "$(sha256sum files/usr/bin/sing-box | cut -d' ' -f1)" = "29c6f1c83698132d35f779e13e125dce6d9a3947f052b228a3f310ab9db70ded" ] || { echo "ERROR: sing-box binary SHA256 mismatch"; exit 1; }
-	[ "$(md5sum files/usr/lib/lua/luci/controller/sing-box.lua | cut -d' ' -f1)" = "4da826adc88cd2a01ce073ebae4467c2" ] || { echo "ERROR: sing-box controller MD5 mismatch"; exit 1; }
-	[ "$(md5sum files/usr/lib/lua/luci/view/sing-box/sing-box.htm | cut -d' ' -f1)" = "73f418c65fa2f4d53b25f912afb00d63" ] || { echo "ERROR: sing-box view MD5 mismatch"; exit 1; }
+	[ "$(stat -c%s files/usr/bin/sing-box)" -eq 77453480 ] || { echo "ERROR: sing-box binary size changed (expected 77453480)"; exit 1; }
+	[ "$(sha256sum files/usr/bin/sing-box | cut -d' ' -f1)" = "b5cb4697e7a73f822b0c3a8b1525a8e3101c1d35d8196e80b3714f9f84c4bfde" ] || { echo "ERROR: sing-box binary SHA256 mismatch"; exit 1; }
+	[ "$(md5sum files/usr/lib/lua/luci/controller/sing-box.lua | cut -d' ' -f1)" = "fb330edc624468a4c469fdd3ab2a4a94" ] || { echo "ERROR: sing-box controller MD5 mismatch"; exit 1; }
+	[ "$(md5sum files/usr/lib/lua/luci/view/sing-box/sing-box.htm | cut -d' ' -f1)" = "b51f47348d0cbc64595f7fddd9d0c005" ] || { echo "ERROR: sing-box view MD5 mismatch"; exit 1; }
 	[ "$(md5sum files/etc/sing-box/sub-refresh-cron.lua | cut -d' ' -f1)" = "3c9be3940f2b15c2cfcdb56e7baf797b" ] || { echo "ERROR: sing-box cron MD5 mismatch"; exit 1; }
 	grep -q "option enabled '0'" files/etc/config/sing-box || { echo "ERROR: sing-box UCI config must be enabled=0 for AP mode"; exit 1; }
 	python3 -c "import json; json.load(open('files/etc/sing-box/config.json'))" || { echo "ERROR: sing-box starter config is not valid JSON"; exit 1; }
@@ -708,7 +713,7 @@ PYEOF
 	else
 	echo "WARP secrets absent: shipping keyless sing-box starter (no warp-masque, final=direct)"
 	fi
-	echo "sing-box overlay check OK: 10 files in tree files/, binary 76742856 B SHA256 verified, UI MD5s verified, starter config valid, repo config keyless"
+	echo "sing-box overlay check OK: 10 files in tree files/, binary 77453480 B SHA256 verified, UI MD5s verified, starter config valid, repo config keyless"
 	fi # end AX6000-only sing-box overlay
 
 	# OpenClash Meta core (2026-11-19, user decision) -- AX6000
@@ -718,7 +723,7 @@ PYEOF
 	# (pinned release, hash-verified) into the tree files/ overlay
 	# at the path OpenClash expects (/etc/openclash/core/clash_meta,
 	# per luci-app-openclash openclash_core.sh: meta_core_path).
-	# Source: MetaCubeX/mihomo Prerelease-Alpha 5807ee0 linux-arm64.
+	# Source: MetaCubeX/mihomo Prerelease-Alpha faf5a5e linux-arm64.
 	# (Updated 2026-11-24 from alpha-100ff73: the rolling Prerelease-Alpha
 	# release pruned the 100ff73 asset on 2026-11-24, so the old pin 404s;
 	# c7af25c is the current alpha, verified locally before pinning:
@@ -734,6 +739,10 @@ PYEOF
 	# on 2026-11-29 (run 46224354810, router-mode build); 5807ee0 is the
 	# current alpha, verified locally: .gz 20,698,631 B SHA256
 	# 6dd540c6..., binary 57,409,662 B SHA256 00acb450....)
+	# (Updated 2026-11-30 from alpha-5807ee0: same pruning, 5807ee0 asset
+	# pruned (0 left in Prerelease-Alpha, 2026-11-30 audit); faf5a5e is the
+	# current alpha, verified locally: .gz 20,697,504 B SHA256
+	# 23c0e18e..., binary 57,409,662 B SHA256 b62d7528....)
 	# The binary is
 	# NOT vendored in the repo (57M is too large for the git-data API
 	# push; it is fetched here like the other externals). Fail fast
@@ -749,17 +758,17 @@ PYEOF
 	# first run (as the current production firmware does).
 	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
 	mkdir -p files/etc/openclash/core
-	MIHOMO_URL="https://github.com/MetaCubeX/mihomo/releases/download/Prerelease-Alpha/mihomo-linux-arm64-alpha-5807ee0.gz"
-	MIHOMO_GZ_SHA256="6dd540c69804f84a0c307246f5aeb148b4406ee92feff336b78912fe22cb375f"
-	curl -fsSL -o mihomo-linux-arm64-alpha-5807ee0.gz "$MIHOMO_URL" || { echo "ERROR: mihomo download failed"; exit 1; }
-	echo "$MIHOMO_GZ_SHA256  mihomo-linux-arm64-alpha-5807ee0.gz" | sha256sum -c - || { echo "ERROR: mihomo .gz SHA256 mismatch"; exit 1; }
-	gzip -dc mihomo-linux-arm64-alpha-5807ee0.gz > files/etc/openclash/core/clash_meta || { echo "ERROR: mihomo gunzip failed"; exit 1; }
+	MIHOMO_URL="https://github.com/MetaCubeX/mihomo/releases/download/Prerelease-Alpha/mihomo-linux-arm64-alpha-faf5a5e.gz"
+	MIHOMO_GZ_SHA256="23c0e18e57010c0e47761ee90fb047e2d9ceab4597ce5d889dd7c314beb81b1a"
+	curl -fsSL -o mihomo-linux-arm64-alpha-faf5a5e.gz "$MIHOMO_URL" || { echo "ERROR: mihomo download failed"; exit 1; }
+	echo "$MIHOMO_GZ_SHA256  mihomo-linux-arm64-alpha-faf5a5e.gz" | sha256sum -c - || { echo "ERROR: mihomo .gz SHA256 mismatch"; exit 1; }
+	gzip -dc mihomo-linux-arm64-alpha-faf5a5e.gz > files/etc/openclash/core/clash_meta || { echo "ERROR: mihomo gunzip failed"; exit 1; }
 	chmod 755 files/etc/openclash/core/clash_meta
-	rm -f mihomo-linux-arm64-alpha-5807ee0.gz
+	rm -f mihomo-linux-arm64-alpha-faf5a5e.gz
 	[ -f files/etc/openclash/core/clash_meta ] || { echo "ERROR: clash_meta missing from tree files/"; exit 1; }
 	[ -x files/etc/openclash/core/clash_meta ] || { echo "ERROR: clash_meta not executable in tree files/"; exit 1; }
 	[ "$(wc -c < files/etc/openclash/core/clash_meta)" -eq 57409662 ] || { echo "ERROR: clash_meta size changed (expected 57409662)"; exit 1; }
-	echo "00acb450664fe2c7acba1a2c77ed0b5cd77d47347e3bc4d5cba9275dbcb364a3  files/etc/openclash/core/clash_meta" | sha256sum -c - || { echo "ERROR: clash_meta SHA256 mismatch"; exit 1; }
+	echo "b62d75282a78c2c7cf324c952ac3bc370f39e2be92f7ef1cca650eeca7086957  files/etc/openclash/core/clash_meta" | sha256sum -c - || { echo "ERROR: clash_meta SHA256 mismatch"; exit 1; }
 	file files/etc/openclash/core/clash_meta | grep -q "ARM aarch64" || { echo "ERROR: clash_meta is not ARM aarch64 ELF"; exit 1; }
 	file files/etc/openclash/core/clash_meta | grep -q "ELF 64-bit" || { echo "ERROR: clash_meta is not 64-bit ELF"; exit 1; }
 	echo "Meta core check OK: clash_meta 57409662 B, aarch64 ELF, SHA256 verified"

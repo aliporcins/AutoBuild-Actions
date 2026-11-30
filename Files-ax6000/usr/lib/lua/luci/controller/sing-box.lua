@@ -22,6 +22,14 @@ local MANUAL_STATE = "/etc/sing-box/manual-lock.json"  -- 锁定前原出口备�
 local SCHEME_TAG = "scheme"  -- 方案 A/B selector 的 tag（不重启切换方案用）
 local LAT_CACHE = "/tmp/sing-box-latency.json"  -- 延迟缓存（异步刷新，页面不阻塞）
 local LAT_LOCK = "/tmp/sing-box-latency.lock"  -- 延迟后台刷新锁（防并发，30 秒过期）
+local PING_CACHE = "/tmp/sing-box-ping-cache.json"  -- ping 兜底缓存：节点无代理延迟时显示服务器 ICMP ping（仅供参考，不代表节点可用）
+local PING_LOCK = "/tmp/sing-box-ping.lock"  -- ping 后台刷新锁（防并发，30 秒过期）
+local PING_LIST = "/tmp/sing-box-ping-list"  -- ping 清单（每行一个 server，与临时文件序号对应；注意：不能用 /tmp/sb-ping- 前缀，否则会被触发时的 rm -f /tmp/sb-ping-* 误删，2026-11-30 实测）
+local PING_TMP = "/tmp/sb-ping-"
+local PING_DONE = "/tmp/sb-ping-done"
+local PING_TTL = 300  -- ping 缓存有效期 5 分钟
+local PING_MAX_SERVERS = 30  -- 单轮最多 ping 的服务器数（按 server 去重后）
+local PING_WAN = "pppoe-wan"  -- ping 走直连 WAN 的接口名（主路由 PPPoE WAN；直接 ping 会被 TUN 截答、约 1ms 假值，2026-11-30 实测）
 local IP_CACHE = "/tmp/sing-box-ip.json"  -- IP 归属缓存：成功值 5 分钟，直连/代理分开记新鲜度
 local IP_CACHE_TTL = 300  -- 成功结果缓存（ip-api 免费限流 45 次/分钟，缓存后远低于限流）
 local IP_FAIL_TTL = 30  -- 全部查不到时 30 秒内不再重查（防页面反复加载连续打失败的源）
@@ -30,7 +38,19 @@ local CHECK_CACHE = "/tmp/sing-box-check-cache.json"  -- check／version 缓存�
 local LAT_HIST_FILE = "/tmp/sing-box-latency-history.json"  -- 节点延迟历史（每节点最近 10 次变化点）+ 自动组换节点历史
 local TRAFFIC_ACCUM_FILE = "/tmp/sing-box-traffic-accum.json"  -- 按站点流量累加（过去 1 小时窗口，Top 10 用）
 local USERINFOFILE = "/etc/sing-box/sub-userinfo.json"  -- 订阅流量/到期（Subscription-Userinfo 响应头，刷新时更新）
+local CUSTOM_GROUPS_FILE = "/etc/sing-box/custom-groups.json"  -- 自定义组定义（组名/出口/域名）；面板同步进 config.json 规则（sing-box 规则不接受未知字段，组名不能写进规则，须另存状态文件）
 local SUB_UA = "ClashMeta/1.18.0"  -- 订阅拉取 UA（部分机场只给 Clash 客户端回 userinfo 响应头）
+-- 订阅拉取 UA 参数：默认 SUB_UA；订阅项可带 ua 字段覆盖；ua 为 ""（空串）时不传 -A（用 curl 默认 UA）。
+-- 免流500G 的订阅服务按 UA 分发内容：Clash UA 回 Clash YAML、sing-box UA 回 sing-box JSON，
+-- 只有默认 UA 回 base64 链接；解析器只认链接文本，故该订阅必须用默认 UA 拉取。
+-- 全局函数（不加 local）：action() 的 upvalue 已满 59/60，全局查找不占 upvalue（同 manual_member_tags）。
+function sub_ua_arg(s)
+	if s.ua ~= nil then
+		if s.ua == "" then return "" end
+		return " -A '" .. s.ua:gsub("'", "'\\''") .. "'"
+	end
+	return " -A '" .. SUB_UA .. "'"
+end
 local MANUAL_NODES_FILE = "/etc/sing-box/manual-nodes.txt"  -- 手动添加的节点链接（一行一条原始链接，600 权限）
 local SUB_CRON_SCRIPT = "/etc/sing-box/sub-refresh-cron.lua"  -- 订阅自动更新脚本（cron 调）
 local SUB_CRON_LOG = "/tmp/sing-box-sub-refresh.log"  -- 自动更新日志
@@ -73,7 +93,7 @@ end
 -- ---------- 分流方案 A/B（不重启切换） ----------
 -- 国外流量规则（geosite geolocation-!cn）与 route.final 改指 scheme 选择器，
 -- 切换只调 clash_api 改选择器的当前选中，不改配置、不重启。
--- scheme 选择器：成员 warp-masque（方案 A）与 other（方案 B）；
+-- scheme 选择器：成员 warp-masque（方案 A·H2）、warp-quic（方案 Q·H3）与 other（方案 B）；
 -- 其 default 与当前方案保持同步，重启后从 default 恢复，即回到切换/上锁时的方案。
 -- 旧配置（国外规则直接指 warp-masque/other，未迁移）仍按旧办法识别方案。
 local function foreign_rule_index(cfg)
@@ -91,17 +111,17 @@ local function foreign_rule_index(cfg)
 	return nil
 end
 
--- 确保 scheme 选择器存在（成员固定 warp-masque / other）；给 default 时同步更新
+-- 确保 scheme 选择器存在（成员固定 warp-masque / warp-quic / other）；给 default 时同步更新
 local function scheme_ensure_selector(cfg, default_target)
 	local sel = nil
 	for _, ob in ipairs(cfg.outbounds or {}) do
 		if ob.tag == SCHEME_TAG and ob.type == "selector" then sel = ob break end
 	end
 	if not sel then
-		sel = { type = "selector", tag = SCHEME_TAG, outbounds = { "warp-masque", "other" }, default = default_target or "warp-masque" }
+		sel = { type = "selector", tag = SCHEME_TAG, outbounds = { "warp-masque", "warp-quic", "other" }, default = default_target or "warp-masque" }
 		cfg.outbounds[#cfg.outbounds + 1] = sel
 	else
-		sel.outbounds = { "warp-masque", "other" }
+		sel.outbounds = { "warp-masque", "warp-quic", "other" }
 		if default_target and default_target ~= "" then sel.default = default_target end
 	end
 	return sel
@@ -212,10 +232,11 @@ local function current_scheme()
 	local out = cfg.route.rules[idx].outbound or ""
 	if out == MANUAL_TAG then return "manual" end
 	if out == "warp-masque" then return "a" end  -- 旧配置（未迁移）
+	if out == "warp-quic" then return "q" end  -- 旧配置（未迁移）
 	if out == "other" then return "b" end  -- 旧配置
 	if out == "route-scheme" then
 		-- 已迁移到开关结构：route-scheme 开关的成员只有 {manual, scheme}，
-		-- 选中 scheme 时要再读一层 scheme 选择器（warp-masque/other）才能定 a/b。
+		-- 选中 scheme 时要再读一层 scheme 选择器（warp-masque/warp-quic/other）才能定 a/b/q。
 		local sys = require("luci.sys")
 		if sb_running() then
 			local now = clash_proxy_now("route-scheme")
@@ -223,6 +244,7 @@ local function current_scheme()
 			if now == "scheme" then
 				local snow = clash_proxy_now(SCHEME_TAG)
 				if snow == "warp-masque" then return "a" end
+				if snow == "warp-quic" then return "q" end
 				if snow == "other" then return "b" end
 			end
 		end
@@ -234,6 +256,7 @@ local function current_scheme()
 		if d == "scheme" then
 			local sd = scheme_default(cfg)
 			if sd == "warp-masque" then return "a" end
+			if sd == "warp-quic" then return "q" end
 			if sd == "other" then return "b" end
 		end
 		return nil
@@ -244,23 +267,26 @@ local function current_scheme()
 	if sb_running() then
 		local now = clash_scheme_now()
 		if now == "warp-masque" then return "a" end
+		if now == "warp-quic" then return "q" end
 		if now == "other" then return "b" end
 	end
 	-- clash_api 读不到（如服务未运行）：以后备 default 为准
 	local d = scheme_default(cfg)
 	if d == "warp-masque" then return "a" end
+	if d == "warp-quic" then return "q" end
 	if d == "other" then return "b" end
 	return nil
 end
 
--- 分流方案自定义名称（存 UCI sing-box.main.scheme_a_name / scheme_b_name）
+-- 分流方案自定义名称（存 UCI sing-box.main.scheme_a_name / scheme_b_name；Q 为固定名）
 local function scheme_names()
 	local uci = require("luci.model.uci").cursor()
 	local a = uci:get("sing-box", "main", "scheme_a_name")
 	local b = uci:get("sing-box", "main", "scheme_b_name")
-	if not a or a == "" then a = "方案 A：国外走 warp" end
+	if not a or a == "" then a = "方案 A：国外走 warp H2" end
 	if not b or b == "" then b = "方案 B：国外走订阅节点" end
-	return a, b
+	local q = "方案 Q：国外走 warp H3"
+	return a, b, q
 end
 
 -- 确保 other 组含 warp-masque（方案 B 的兜底）；缺失时补上，返回是否改动
@@ -442,7 +468,7 @@ local function get_state()
 		lat_baidu = lat_doc.baidu or ""
 		lat_github = lat_doc.github or ""
 	end
-	local scheme_a_name, scheme_b_name = scheme_names()
+	local scheme_a_name, scheme_b_name, scheme_q_name = scheme_names()
 	return {
 		running = running, pid = pid, uptime = uptime, sb_version = sb_version,
 		enabled = enabled, user = user, conffile = conffile, md5 = md5,
@@ -452,7 +478,7 @@ local function get_state()
 		scheme = current_scheme(), sub_auto = sub_auto_enabled(),
 		manual_locked = manual_is_locked(cfg),
 		sub_log = sub_refresh_log_tail(),
-		scheme_a_name = scheme_a_name, scheme_b_name = scheme_b_name,
+		scheme_a_name = scheme_a_name, scheme_b_name = scheme_b_name, scheme_q_name = scheme_q_name,
 	}
 end
 
@@ -508,6 +534,95 @@ local function try_finish_latency()
 	return doc
 end
 
+-- ping 兜底（节点无代理延迟时，显示服务器 ICMP ping，供参考；不代表节点可用）
+-- 全局函数（不加 local）：action() 的 upvalue 已满 59/60，全局查找不占 upvalue（同 sub_ua_arg）。
+-- 触发方式：detached shell 并行 ping（-I pppoe-wan 走直连 WAN，绕过 TUN；
+-- 直接 ping 会被 TUN 截答、约 1ms 假值，2026-11-30 实测），结果写临时文件，
+-- 完成后 touch done 标记；请求里由 try_finish_ping 组装写缓存。
+-- 不用 fork（uhttpd 下 fork 会复制 stdout 缓冲，见 trigger_latency_refresh）。
+-- 临时文件：/tmp/sb-ping-<序号>（序号与清单文件行号对应）；清单：/tmp/sb-ping-list（每行一个 server）
+function trigger_ping_refresh(servers)
+	local sys = require("luci.sys")
+	-- 锁文件防并发刷新（30 秒过期）
+	local f = io.open(PING_LOCK, "r")
+	if f then
+		local t = tonumber((f:read("*a") or ""):match("%d+"))
+		f:close()
+		if t and (os.time() - t) < 30 then return false end
+	end
+	if not write_file(PING_LOCK, tostring(os.time())) then return false end
+	-- 清单文件（每行一个 server，供 try_finish_ping 按序号取回）
+	if not write_file(PING_LIST, table.concat(servers, "\n") .. "\n") then return false end
+	local cmds = { "( rm -f " .. PING_TMP .. "* " .. PING_DONE .. ";" }
+	for i, s in ipairs(servers) do
+		-- 单次 ping、超时 3 秒；取 time= 后的毫秒数；失败则文件为空（该 server 无 ping 值）
+		cmds[#cmds + 1] = "ping -I " .. PING_WAN .. " -c 1 -W 3 '" .. s:gsub("'", "'\\''") .. "' 2>/dev/null | awk -F'time=' '/time=/{print $2}' | cut -d' ' -f1 > " .. PING_TMP .. i .. " &"
+	end
+	cmds[#cmds + 1] = "wait; touch " .. PING_DONE .. " ) >/dev/null 2>&1 &"
+	sys.call(table.concat(cmds, " "))
+	return true
+end
+
+-- 后台 ping 完成时（done 标记存在），把临时文件组装成缓存并清理；
+-- 读完临时文件后二次确认 done 标记还在（防并发覆盖，见 try_finish_latency）。
+-- 返回 {server=ms}（ms 取整；失败/无响应的 server 不在表里）。未完成返回 nil。
+function try_finish_ping()
+	local f = io.open(PING_DONE, "r")
+	if not f then return nil end
+	f:close()
+	local list = read_file(PING_LIST) or ""
+	local ping = {}
+	local n = 0
+	for s in list:gmatch("[^\n]+") do
+		n = n + 1
+		local raw = read_file(PING_TMP .. n) or ""
+		local ms = tonumber((raw:gsub("%s+$", "")))
+		if s ~= "" and ms then ping[s] = math.floor(ms + 0.5) end
+	end
+	f = io.open(PING_DONE, "r")
+	if not f then return nil end
+	f:close()
+	os.remove(PING_DONE)
+	os.remove(PING_LIST)
+	for i = 1, n do os.remove(PING_TMP .. i) end
+	os.remove(PING_LOCK)
+	write_file(PING_CACHE, jsonc.stringify({ ts = os.time(), ping = ping }))
+	return ping
+end
+
+-- 需 ping 的服务器：有 clash_lat（urltest 已跑过）但该节点无代理延迟的节点，按 server 去重，封顶 PING_MAX_SERVERS。
+-- latmap 为空（urltest 未跑）时返回空表，不触发 ping（避免对全部节点 ping）。
+function ping_servers(nodes_doc, latmap)
+	if not nodes_doc or not nodes_doc.nodes then return {} end
+	if not latmap or not next(latmap) then return {} end
+	local seen, list = {}, {}
+	for _, n in ipairs(nodes_doc.nodes) do
+		if n.server and n.server ~= "" and not latmap[n.tag] then
+			if not seen[n.server] then
+				seen[n.server] = true
+				list[#list + 1] = n.server
+				if #list >= PING_MAX_SERVERS then break end
+			end
+		end
+	end
+	return list
+end
+
+-- ping 兜底：返回 {server=ms}；必要时触发后台刷新（异步，页面不阻塞）。
+-- servers：ping_servers() 的结果；latmap：当前代理延迟表。
+function ping_lat_for_page(servers, latmap)
+	local ping = try_finish_ping()  -- 后台已完成的组装进缓存并返回新表；未完成返回 nil
+	if ping then return ping end
+	local doc = read_json(PING_CACHE)
+	local now = os.time()
+	local fresh = doc and doc.ts and (now - doc.ts) < PING_TTL
+	if not fresh and servers and #servers > 0 then
+		trigger_ping_refresh(servers)
+	end
+	if doc and doc.ping then return doc.ping end
+	return {}
+end
+
 -- ---------- 节点 ----------
 local function get_nodes()
 	local doc = read_json(NODESFILE)
@@ -541,6 +656,24 @@ local function clash_latency()
 	return lat
 end
 
+-- 地区组 now 解析（GFW P0/P1，2026-11-30）：地区组是 urltest over 协议子组，
+-- 其 now 可能指向子组 tag（如 hk-vless），此时沿子组再取一层 now 得到真实节点。
+-- 判定用“目标自身有 now 字段”而不是 type 字符串（节点条目无 now 字段）。
+-- 返回 (真实节点 now, 延迟历史)：延迟优先取子组 history，子组无 history 时回落父组。
+local function resolve_group_now(doc, name)
+	local p = doc and doc.proxies and doc.proxies[name]
+	if not p then return nil, nil end
+	local now = p.now
+	if type(now) == "string" and now ~= "" then
+		local sub = doc.proxies[now]
+		if sub and sub.now and sub.now ~= "" then
+			local hist = (sub.history and #sub.history > 0) and sub.history or p.history
+			return sub.now, hist
+		end
+	end
+	return now, p.history
+end
+
 -- 各 urltest 组当前选中的节点（Clash API /proxies 的 now 字段）
 local function clash_groups()
 	local doc = clash_proxies_doc()
@@ -551,13 +684,14 @@ local function clash_groups()
 	for _, name in ipairs(names) do
 		local p = doc.proxies[name]
 		if p then
+			local now, hist = resolve_group_now(doc, name)
 			local delay = nil
-			if p.history and p.history[1] then
-				delay = p.history[1].delay
+			if hist and hist[1] then
+				delay = hist[1].delay
 			end
 			-- now 一律返回（节点页表与状态页摘要都显示 now；history 为空时 delay 为 nil，
 			-- 两处都显示“测速中…”，不再一处藏节点、一处显示）
-			groups[#groups + 1] = { name = name, now = p.now or "", delay = delay, sub = submap[p.now or ""] or "" }
+			groups[#groups + 1] = { name = name, now = now or "", delay = delay, sub = submap[now or ""] or "" }
 		end
 	end
 	return groups
@@ -571,14 +705,32 @@ end
 -- 无推荐的组不在表里。
 local RECOMM_MIN_OK = 3
 local RECOMM_MIN_RATE = 0.7
+-- 展平组成员（GFW P0/P1，2026-11-30）：地区组 all 里可能含协议子组 tag，
+-- 沿子组展平成节点 tag 列表（子组在 doc.proxies 里有自己的 all）；seen 防循环嵌套。
+local function flatten_group_members(doc, name, seen)
+	seen = seen or {}
+	if seen[name] then return {} end
+	seen[name] = true
+	local out = {}
+	local p = doc and doc.proxies and doc.proxies[name]
+	if not p or type(p.all) ~= "table" then return out end
+	for _, m in ipairs(p.all) do
+		local sub = doc.proxies[m]
+		if sub and type(sub.all) == "table" then
+			for _, x in ipairs(flatten_group_members(doc, m, seen)) do out[#out + 1] = x end
+		else
+			out[#out + 1] = m
+		end
+	end
+	return out
+end
 local function group_recommendations(doc, tags, submap)
 	local recs = {}
 	if type(doc) ~= "table" or type(doc.proxies) ~= "table" then return recs end
 	if type(tags) ~= "table" then tags = {} end
 	if type(submap) ~= "table" then submap = {} end
 	for _, g in ipairs({ "us", "hk", "jp", "tw", "sg", "other", "apro" }) do
-		local p = doc.proxies[g]
-		local members = (p and p.all) or {}
+		local members = flatten_group_members(doc, g)
 		local best = nil
 		for _, m in ipairs(members) do
 			if submap[m] then
@@ -628,16 +780,30 @@ end
 -- 返回 { scheme_kind="group"|"warp", scheme_label, scheme_node, scheme_sub, scheme_delay,
 --         ai_label="美国组", ai_node, ai_sub, ai_delay }；缺关键数据时返回 nil。
 -- scheme_sub/ai_sub 取自对应组的 sub（nodes.json 的 tag->订阅映射，与节点页表同源）；
--- scheme=warp-masque 时 scheme_sub 为 ""（warp 不是订阅节点，不画徽章）。
+-- scheme=warp-masque/warp-quic 时 scheme_sub 为 ""（warp 不是订阅节点，不画徽章）。
+-- AI 组域名列表（从 config.json 的 AI 规则读，含 openai.com 的那条就是 AI 规则；改配置后下次 traffic 轮询自动带回新列表）
+local function ai_domains_from_cfg()
+	local cfg = read_json(CONFFILE)
+	if not cfg or not cfg.route or not cfg.route.rules then return {} end
+	for _, r in ipairs(cfg.route.rules) do
+		if r.domain_suffix and r.outbound == "route-us" then
+			for _, d in ipairs(r.domain_suffix) do
+				if d == "openai.com" then return r.domain_suffix end
+			end
+		end
+	end
+	return {}
+end
+
 local function clash_summary(groups, scheme_now)
 	if type(groups) ~= "table" or scheme_now == nil or scheme_now == "" then return nil end
 	local by_name = {}
 	for _, g in ipairs(groups) do by_name[g.name] = g end
 	local s = {}
-	if scheme_now == "warp-masque" then
+	if scheme_now == "warp-masque" or scheme_now == "warp-quic" then
 		s.scheme_kind = "warp"
-		s.scheme_label = "warp-masque"
-		s.scheme_node = "warp-masque"
+		s.scheme_label = scheme_now
+		s.scheme_node = scheme_now
 		s.scheme_sub = ""
 		s.scheme_delay = nil
 	else
@@ -656,6 +822,7 @@ local function clash_summary(groups, scheme_now)
 	s.ai_node = (us.now ~= nil and us.now ~= "") and us.now or "—"
 	s.ai_sub = us.sub or ""
 	s.ai_delay = us.delay
+	s.ai_domains = ai_domains_from_cfg()
 	return s
 end
 
@@ -687,9 +854,9 @@ local function clash_connections()
 			up = c.upload or 0,
 		}
 	end
-	-- 按下载量倒序，最多 30 条
+	-- 按下载量倒序，后端最多返回 200 条（前端默认只显示前 30 条，搜索时在全部 200 条里过滤）
 	table.sort(list, function(a, b) return (a.down + a.up) > (b.down + b.up) end)
-	while #list > 30 do table.remove(list) end
+	while #list > 200 do table.remove(list) end
 	return list
 end
 
@@ -1112,6 +1279,167 @@ function manual_remove_state()
 	os.remove(MANUAL_STATE)
 end
 
+-- 清理 dnsmasq 缓存：SIGHUP 让 dnsmasq 清缓存并重读配置，不中断服务、不重启。
+-- 注意：清的是路由器本地 DNS（dnsmasq）缓存；sing-box 内部 DNS 缓存无 API 可清，要清只能重启 sing-box。
+-- 全局函数：不占 action() 的 upvalue。返回 true 表示 dnsmasq 清后仍在运行。
+function clear_dnsmasq_cache()
+	local sys = require("luci.sys")
+	sys.call("killall -HUP dnsmasq 2>/dev/null")
+	sys.call("sleep 1")
+	return sys.call("pgrep -f 'usr/sbin/dnsmasq' >/dev/null 2>&1") == 0
+end
+
+-- ---------- 自定义组（分流规则页） ----------
+-- 组定义存状态文件，规则同步进 config.json（sing-box 规则不接受未知字段，组名不能写进规则）。
+-- 全局函数：不占 action() 的 upvalue（action() 已 59/60）。
+
+-- 读自定义组定义；文件不存在或损坏时返回空组
+function read_custom_groups()
+	local doc = read_json(CUSTOM_GROUPS_FILE)
+	if not doc or type(doc.groups) ~= "table" then return { groups = {} } end
+	return doc
+end
+
+function write_custom_groups(doc)
+	return write_file(CUSTOM_GROUPS_FILE, jsonc.stringify(doc, true))
+end
+
+-- 域名格式校验（ai_domain 与自定义组共用）
+function valid_domain(d)
+	return d:match("^[a-z0-9][a-z0-9%.%-]*[a-z0-9]$") and d:find(".", 1, true) and true or false
+end
+
+-- 两组域名是否同一集合（顺序无关）
+function same_domain_set(a, b)
+	if #a ~= #b then return false end
+	local set = {}
+	for _, d in ipairs(a) do set[d] = true end
+	for _, d in ipairs(b) do if not set[d] then return false end end
+	return true
+end
+
+-- 某条规则是否某自定义组的规则（域名集合＋出口都对上）
+function custom_group_rule_matches(rule, group)
+	return rule.domain_suffix and rule.outbound == group.outbound and same_domain_set(rule.domain_suffix, group.domains)
+end
+
+-- 从规则表里去掉所有自定义组规则（视图用：组规则只在自定义组卡片里管，不在表里重复显示）
+function filter_custom_group_rules(rules, groups)
+	if not groups or #groups == 0 then return rules end
+	local out = {}
+	for _, r in ipairs(rules) do
+		local is_cg = false
+		for _, g in ipairs(groups) do
+			if custom_group_rule_matches(r, g) then is_cg = true break end
+		end
+		if not is_cg then out[#out + 1] = r end
+	end
+	return out
+end
+
+-- 深拷贝组列表（同步前留旧快照用，防原地修改互相污染）
+function copy_groups(groups)
+	local out = {}
+	for _, g in ipairs(groups or {}) do
+		local domains = {}
+		for _, d in ipairs(g.domains or {}) do domains[#domains + 1] = d end
+		out[#out + 1] = { name = g.name, outbound = g.outbound, domains = domains }
+	end
+	return out
+end
+
+-- 找 AI 规则下标（domain_suffix 含 openai.com）
+function find_ai_rule_index(cfg)
+	if not cfg or not cfg.route or not cfg.route.rules then return nil end
+	for i, r in ipairs(cfg.route.rules) do
+		if r.domain_suffix then
+			for _, d in ipairs(r.domain_suffix) do
+				if d == "openai.com" then return i end
+			end
+		end
+	end
+	return nil
+end
+
+-- 自定义组规则插入位置：AI 规则之后；无 AI 规则时插到保护规则之后；都没有时插到最前
+function find_custom_group_insert_pos(cfg)
+	local ai = find_ai_rule_index(cfg)
+	if ai then return ai end
+	local rules = (cfg and cfg.route and cfg.route.rules) or {}
+	local last_protect = 0
+	for i, r in ipairs(rules) do
+		if r.source_ip_cidr then
+			for _, c in ipairs(r.source_ip_cidr) do
+				if c == "192.168.2.4/32" or c == "192.168.2.100/32" then last_protect = i end
+			end
+		end
+		if r.domain_suffix and #r.domain_suffix == 1 and r.domain_suffix[1] == "tailscale.com" then
+			last_protect = i
+		end
+	end
+	return last_protect
+end
+
+-- 同步自定义组进配置：先删旧组规则，再把新组规则插到 AI 规则之后（空域名组不插规则）
+function sync_custom_groups(cfg, old_groups, new_groups)
+	if not cfg.route then cfg.route = {} end
+	if not cfg.route.rules then cfg.route.rules = {} end
+	local rules = cfg.route.rules
+	for i = #rules, 1, -1 do
+		for _, g in ipairs(old_groups or {}) do
+			if custom_group_rule_matches(rules[i], g) then
+				table.remove(rules, i)
+				break
+			end
+		end
+	end
+	local pos = find_custom_group_insert_pos(cfg)
+	local n = 0
+	for _, g in ipairs(new_groups or {}) do
+		if g.domains and #g.domains > 0 then
+			n = n + 1
+			local rule = { domain_suffix = g.domains, outbound = g.outbound }
+			table.insert(rules, pos + n, rule)
+		end
+	end
+	return true
+end
+
+-- 某域名已在哪个组里（自定义组返回组名，AI 组返回 "AI"，都不在返回 nil）
+function domain_owner(domain, groups, cfg)
+	for _, g in ipairs(groups or {}) do
+		for _, d in ipairs(g.domains or {}) do
+			if d == domain then return g.name end
+		end
+	end
+	if cfg and cfg.route and cfg.route.rules then
+		for _, r in ipairs(cfg.route.rules) do
+			if r.domain_suffix then
+				local is_ai = false
+				for _, d in ipairs(r.domain_suffix) do
+					if d == "openai.com" then is_ai = true break end
+				end
+				if is_ai then
+					for _, dd in ipairs(r.domain_suffix) do
+						if dd == domain then return "AI" end
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
+-- 自定义组改动落盘：同步规则＋校验保存＋写状态文件＋重启。返回 ok, errmsg
+function custom_groups_apply(cfg, old_groups, doc)
+	sync_custom_groups(cfg, old_groups, doc.groups)
+	local ok, err = save_config_checked(cfg)
+	if not ok then return false, err end
+	write_custom_groups(doc)
+	restart_preserve_autostart()
+	return true, nil
+end
+
 -- 锁定态判定（兼容新旧两种结构；定义见文件前部的 local manual_is_locked 前向声明）：
 -- 已迁移到开关结构：锁定 = 三个开关的 default 均为 manual（重启后仍有效）；
 -- 未迁移（旧结构）：外国规则指 manual。
@@ -1145,12 +1473,12 @@ local function manual_proxy_rules(cfg)
 	return found
 end
 
--- manual 选择器的应有成员：配置里全部 vless/trojan/anytls 出站 tag（排序）＋ "warp-masque"。
+-- manual 选择器的应有成员：配置里全部 vless/trojan/anytls/hysteria2 出站 tag（排序）＋ "warp-masque"。
 -- 全局函数（不加 local）：action() 的 upvalue 已满 60，全局查找不占 upvalue（同 merge_recommendations）。
 function manual_member_tags(cfg)
 	local tags = {}
 	for _, ob in ipairs(cfg.outbounds or {}) do
-		if ob.type == "vless" or ob.type == "trojan" or ob.type == "anytls" then
+		if ob.type == "vless" or ob.type == "trojan" or ob.type == "anytls" or ob.type == "hysteria2" then
 			tags[#tags + 1] = ob.tag
 		end
 	end
@@ -1526,18 +1854,20 @@ local function latency_history_snapshot(doc)
 		end
 	end
 	for _, g in ipairs({ "us", "hk", "jp", "tw", "sg", "other", "apro" }) do
-		local p = doc.proxies[g]
-		if p and p.now and p.now ~= "" then
+		-- 协议子组：地区组 now 可能指向子组 tag，用 resolve_group_now 解析为真实节点
+		-- 再记切换，否则历史里记的是子组切换。
+		local now = resolve_group_now(doc, g)
+		if now and now ~= "" then
 			local prev = hist.last_now[g]
-			if prev and prev ~= p.now then
+			if prev and prev ~= now then
 				local sw = hist.switches[g]
 				if type(sw) ~= "table" then sw = {} hist.switches[g] = sw end
-				sw[#sw + 1] = { t = os.time(), from = prev, to = p.now }
+				sw[#sw + 1] = { t = os.time(), from = prev, to = now }
 				while #sw > LAT_HIST_MAX do table.remove(sw, 1) end
 				changed = true
 			end
-			hist.last_now[g] = p.now
-			if prev ~= p.now then changed = true end  -- 基线首次写入也落盘
+			hist.last_now[g] = now
+			if prev ~= now then changed = true end  -- 基线首次写入也落盘
 		end
 	end
 	if not changed then return false end
@@ -1566,12 +1896,16 @@ function page()
 	st.manual_nodes = get_manual_nodes_list()
 	local cfg = read_json(CONFFILE)
 	st.rules = (cfg and cfg.route and cfg.route.rules) or {}
+	st.custom_groups = (read_custom_groups() or {}).groups or {}
+	st.rules = filter_custom_group_rules(st.rules, st.custom_groups)
 	st.clash_lat = nil
+	st.ping_lat = {}
 	st.manual_now = nil
 	st.manual_sub = ""
 	st.manual_delay = nil
 	if st.running then
 		st.clash_lat = clash_latency()
+		st.ping_lat = ping_lat_for_page(ping_servers(st.nodes, st.clash_lat), st.clash_lat)
 		local mi = clash_manual_info()
 		if mi then st.manual_now = mi.now st.manual_sub = mi.sub st.manual_delay = mi.delay end
 		-- 状态页摘要（合并后；只在运行态传；锁定模式视图不渲染）
@@ -1607,7 +1941,7 @@ end
 
 -- 解析一条 vless:// 链接；失败返回 nil
 local function parse_vless(link)
-	local uuid, server, port, query, name = link:match("^vless://([^@]+)@([^:]+):(%d+)%?([^#]*)#?(.*)$")
+	local uuid, server, port, query, name = link:match("^vless://([^@]+)@([^:]+):(%d+)%??([^#]*)#?(.*)$")
 	if not uuid or not server or not port then return nil end
 	name = urldecode(name or "")
 	if name == "" then name = server .. ":" .. port end
@@ -1654,7 +1988,7 @@ end
 
 -- 解析一条 trojan:// 链接；失败返回 nil
 local function parse_trojan(link)
-	local password, server, port, query, name = link:match("^trojan://([^@]+)@([^:]+):(%d+)%?([^#]*)#?(.*)$")
+	local password, server, port, query, name = link:match("^trojan://([^@]+)@([^:]+):(%d+)%??([^#]*)#?(.*)$")
 	if not password or not server or not port then return nil end
 	name = urldecode(name or "")
 	if name == "" then name = server .. ":" .. port end
@@ -1689,7 +2023,7 @@ end
 
 -- 解析一条 anytls:// 链接；失败返回 nil（anytls 协议本身走 TLS，无 transport）
 local function parse_anytls(link)
-	local password, server, port, query, name = link:match("^anytls://([^@]+)@([^:]+):(%d+)%?([^#]*)#?(.*)$")
+	local password, server, port, query, name = link:match("^anytls://([^@]+)@([^:]+):(%d+)%??([^#]*)#?(.*)$")
 	if not password or not server or not port then return nil end
 	name = urldecode(name or "")
 	if name == "" then name = server .. ":" .. port end
@@ -1709,12 +2043,41 @@ local function parse_anytls(link)
 	return ob
 end
 
+-- 解析一条 hysteria2:// 链接；失败返回 nil
+-- （hysteria2 走 TLS，无 transport；sing-box 1.14 的 hysteria2 出站无 version 字段，
+--  也无 pinSHA256 字段——链接里 insecure=1 时跳过证书校验，pin 校验本就多余，故不带入配置；
+--  fastopen 参数无对应字段，忽略。上下行限速取 downmbps/upmbps。）
+local function parse_hysteria2(link)
+	local password, server, port, query, name = link:match("^hysteria2://([^@]+)@([^:]+):(%d+)%??([^#]*)#?(.*)$")
+	if not password or not server or not port then return nil end
+	name = urldecode(name or "")
+	if name == "" then name = server .. ":" .. port end
+	local params = {}
+	for kv in (query or ""):gmatch("([^&]+)") do
+		local k, v = kv:match("^([^=]+)=(.*)$")
+		if k then params[k] = urldecode(v or "") end
+	end
+	local ob = {
+		type = "hysteria2", tag = name, server = server,
+		server_port = tonumber(port), password = urldecode(password),
+	}
+	local down = tonumber(params.downmbps or "")
+	local up = tonumber(params.upmbps or "")
+	if down and down > 0 then ob.down_mbps = down end
+	if up and up > 0 then ob.up_mbps = up end
+	local sni = params.sni or params.peer or ""
+	local tls = {enabled = true, server_name = sni}
+	if params.insecure == "1" or params.insecure == "true" then tls.insecure = true end
+	ob.tls = tls
+	return ob
+end
+
 -- 从订阅文本（base64 或明文）解析出 outbound 列表
 local function parse_subscription_text(text)
 	local nodes = {}
 	-- 若整段是 base64，先解码
 	local decoded = text
-	if not (text:find("vless://", 1, true) or text:find("trojan://", 1, true) or text:find("anytls://", 1, true)) then
+	if not (text:find("vless://", 1, true) or text:find("trojan://", 1, true) or text:find("anytls://", 1, true) or text:find("hysteria2://", 1, true)) then
 		local sys = require("luci.sys")
 		local tmp = "/tmp/sb-sub-decode.txt"
 		-- 订阅 base64 常为几万字节的单行：本机 openssl base64 -d 的行缓冲装不下长单行，
@@ -1743,6 +2106,8 @@ local function parse_subscription_text(text)
 			ob = parse_trojan(line)
 		elseif line:sub(1, 9) == "anytls://" then
 			ob = parse_anytls(line)
+		elseif line:sub(1, 12) == "hysteria2://" then
+			ob = parse_hysteria2(line)
 		end
 		if ob then nodes[#nodes + 1] = ob end
 	end
@@ -1751,11 +2116,12 @@ end
 
 -- ---------- 手动添加节点 ----------
 -- 手动节点存独立文件（一行一条原始链接），订阅刷新时合并进来，不会被清掉。
--- 解析一条手动链接（只收 vless/trojan/anytls），失败返回 nil
+-- 解析一条手动链接（只收 vless/trojan/anytls/hysteria2），失败返回 nil
 local function parse_manual_link(link)
 	if link:sub(1, 8) == "vless://" then return parse_vless(link)
 	elseif link:sub(1, 9) == "trojan://" then return parse_trojan(link)
 	elseif link:sub(1, 9) == "anytls://" then return parse_anytls(link)
+	elseif link:sub(1, 12) == "hysteria2://" then return parse_hysteria2(link)
 	end
 	return nil
 end
@@ -1781,11 +2147,12 @@ local function get_manual_nodes_parsed()
 	return out
 end
 
--- 供订阅页展示：{tag, server, port}（按文件顺序）
+-- 供订阅页展示：{tag, server, port, link}（按文件顺序；link 为原始链接，供编辑表单回填）
 function get_manual_nodes_list()
 	local list = {}
-	for _, ob in ipairs(get_manual_nodes_parsed()) do
-		list[#list + 1] = {tag = ob.tag, server = ob.server, port = ob.server_port}
+	for _, link in ipairs(get_manual_links()) do
+		local ob = parse_manual_link(link)
+		if ob then list[#list + 1] = {tag = ob.tag, server = ob.server, port = ob.server_port, link = link} end
 	end
 	return list
 end
@@ -1801,7 +2168,7 @@ local function rebuild_with_manual()
 	local all_nodes = {}
 	if cfg and cfg.outbounds then
 		for _, ob in ipairs(cfg.outbounds) do
-			if (ob.type == "vless" or ob.type == "trojan" or ob.type == "anytls") and ob.tag then
+			if (ob.type == "vless" or ob.type == "trojan" or ob.type == "anytls" or ob.type == "hysteria2") and ob.tag then
 				local stag = submap[ob.tag]
 				if not stag then
 					for _, s in ipairs(get_subs()) do
@@ -1862,7 +2229,7 @@ function manual_fallback_node(cfg, removed)
 end
 
 
--- 用新节点集重建 outbounds（vless/trojan/anytls + 7 个 urltest 组）并写回 config；
+-- 用新节点集重建 outbounds（vless/trojan/anytls/hysteria2 + 7 个 urltest 组）并写回 config；
 -- apro 订阅的节点只进 apro 组，不进地区组（现有地区组与流量走向保持原样）；
 -- 保留 warp-masque / direct / block 与 route.rules / dns / inbounds 原样。
 -- 返回 true/false, errmsg, 统计, 回落信息
@@ -1906,13 +2273,42 @@ function rebuild_outbounds(all_nodes)
 		end
 		new_out[#new_out + 1] = clean
 	end
+	-- 协议子组（GFW P0/P1，2026-11-30）：每个地区组按节点协议拆成子 urltest 组
+	-- （如 hk-vless），地区组本身改为 urltest over [子组 tags… + warp-masque]；
+	-- 只当某协议在该地区 >=1 节点时建子组（免流500G 订阅丢失后 hysteria2 组为空，不建）。
+	-- 嵌套 urltest 由 sing-box 支持（urltest 成员可为 urltest）；save_config_checked
+	-- 会跑 sing-box check，不合法时拒绝保存、保旧配置。
+	-- 未知类型节点（tag_type 查不到时，不应发生）直接挂地区组，不静默丢弃。
+	local tag_type = {}
+	for _, ob in ipairs(kept) do tag_type[ob.tag] = ob.type end
+	local PROTO_ORDER = { "vless", "trojan", "anytls", "hysteria2" }
 	for _, g in ipairs({"us", "hk", "jp", "tw", "sg", "other", "apro"}) do
 		-- 6 个地区组永远建组（0 节点时只剩 warp-masque 兜底）：删掉唯一提供某地区
 		-- 节点的订阅也不会让该组被 dropped，sing-box check 不会拦下；
 		-- apro 组无规则指它，空了仍 dropped（不建组）。
 		if #groups[g] > 0 or g ~= "apro" then
 			local members = {}
-			for _, t in ipairs(groups[g]) do members[#members + 1] = t end
+			local direct = {}
+			for _, proto in ipairs(PROTO_ORDER) do
+				local sub_members = {}
+				for _, t in ipairs(groups[g]) do
+					if tag_type[t] == proto then sub_members[#sub_members + 1] = t end
+				end
+				if #sub_members > 0 then
+					local subtag = g .. "-" .. proto
+					new_out[#new_out + 1] = {
+						type = "urltest", tag = subtag,
+						outbounds = sub_members,
+						url = "http://cp.cloudflare.com/generate_204",
+						interval = "3m", tolerance = 50,
+					}
+					members[#members + 1] = subtag
+				end
+			end
+			for _, t in ipairs(groups[g]) do
+				if not tag_type[t] then direct[#direct + 1] = t end
+			end
+			for _, t in ipairs(direct) do members[#members + 1] = t end
 			if g ~= "apro" then members[#members + 1] = "warp-masque" end
 			new_out[#new_out + 1] = {
 				type = "urltest", tag = g,
@@ -1923,10 +2319,10 @@ function rebuild_outbounds(all_nodes)
 		end
 	end
 	-- 保留非节点 / 非 urltest 的原有出站（warp-masque / direct / block）；
-	-- 节点出站（vless/trojan/anytls）一律由订阅重建，不保留旧的（否则新旧同名节点会重复）
+	-- 节点出站（vless/trojan/anytls/hysteria2）一律由订阅重建，不保留旧的（否则新旧同名节点会重复）
 	local old = cfg.outbounds or {}
 	for _, ob in ipairs(old) do
-		if ob.type ~= "vless" and ob.type ~= "trojan" and ob.type ~= "anytls" and ob.type ~= "urltest" then
+		if ob.type ~= "vless" and ob.type ~= "trojan" and ob.type ~= "anytls" and ob.type ~= "hysteria2" and ob.type ~= "urltest" then
 			new_out[#new_out + 1] = ob
 		end
 	end
@@ -2000,7 +2396,7 @@ function refresh_all_subscriptions()
 	local old_cfg = read_json(CONFFILE)
 	if old_cfg and old_cfg.outbounds then
 		for _, ob in ipairs(old_cfg.outbounds) do
-			if (ob.type == "vless" or ob.type == "trojan" or ob.type == "anytls") and ob.tag then
+			if (ob.type == "vless" or ob.type == "trojan" or ob.type == "anytls" or ob.type == "hysteria2") and ob.tag then
 				local stag = submap[ob.tag]
 				if not stag then
 					for _, s in ipairs(subs) do
@@ -2033,7 +2429,7 @@ function refresh_all_subscriptions()
 		-- URL 用单引号包裹（内含单引号时转义），防 shell 元字符；
 		-- 带 Clash UA（部分机场只给 Clash 客户端回 userinfo 响应头），-D 抓响应头取流量/到期
 		local qurl = "'" .. s.url:gsub("'", "'\\''") .. "'"
-		local rc = sys.call("curl -s --max-time 30 -A '" .. SUB_UA .. "' -D " .. hdr .. " -o " .. tmp .. " " .. qurl .. " 2>/dev/null")
+		local rc = sys.call("curl -s --max-time 30" .. sub_ua_arg(s) .. " -D " .. hdr .. " -o " .. tmp .. " " .. qurl .. " 2>/dev/null")
 		local text = read_file(tmp) or ""
 		local hdr_text = read_file(hdr) or ""
 		os.remove(tmp)
@@ -2379,6 +2775,140 @@ local function trace_ground_truth(host, port)
 	return { rule = best.rule or "", chains = best.chains or {} }
 end
 
+-- ---------- 订阅编辑与手动节点编辑 ----------
+-- 订阅编辑（全局函数：action() upvalue 已满 58/60，全局查找不占 upvalue）。
+-- old_tag: 原订阅名；new_tag/new_url: 新值（已去空白）；new_ua: 新 UA（nil=默认 Clash UA，""=不传 -A，其余为自定义）。
+-- 改名级联三处（订阅文件 tag、nodes.json 的 sub＋汇总 tag、userinfo 的 key），只改名不刷新、不重启；
+-- URL/UA 变了则走现有刷新路径重拉全部订阅，服务在运行时重启生效（与 04:00 cron 同款顺序）。
+-- 返回 ok, message：成功时 message 为成功文案；失败时 message 为报错文案（文件未改动，或仅订阅文件已保存但刷新失败，文案如实说明）。
+function sub_edit_apply(old_tag, new_tag, new_url, new_ua)
+	local sys = require("luci.sys")
+	new_tag = (new_tag or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	new_url = (new_url or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	local subs = get_subs()
+	local sub = nil
+	for _, s in ipairs(subs) do if s.tag == old_tag then sub = s end end
+	if not sub then return false, "未找到订阅“" .. old_tag .. "”。" end
+	if new_tag == "" then return false, "订阅名不能为空。" end
+	if new_url == "" then return false, "订阅 URL 不能为空。" end
+	if not new_url:match("^https?://") then return false, "订阅 URL 须以 http:// 或 https:// 开头。" end
+	local tag_changed = (new_tag ~= old_tag)
+	if tag_changed then
+		for _, s in ipairs(subs) do
+			if s.tag == new_tag then return false, "已存在同名订阅“" .. new_tag .. "”，未修改。" end
+		end
+	end
+	local url_changed = (new_url ~= sub.url)
+	local ua_changed = (new_ua ~= sub.ua)
+	if not tag_changed and not url_changed and not ua_changed then
+		return false, "没有改动。"
+	end
+	-- 1. 先更新 subscriptions.json（刷新与级联都以它为准）
+	sub.tag = new_tag
+	sub.url = new_url
+	if ua_changed then sub.ua = new_ua end
+	if not write_file(SUBSFILE, jsonc.stringify({subscriptions = subs}, true)) then
+		return false, "写入订阅文件失败，未修改。"
+	end
+	sys.call("chmod 600 " .. SUBSFILE .. " 2>/dev/null")
+	-- 2. 改名级联：nodes.json 的 sub 字段＋订阅汇总 tag；userinfo 的 key（节点名/tag 不动，是提供方原名）
+	if tag_changed then
+		local ndoc = read_json(NODESFILE)
+		if ndoc then
+			if ndoc.nodes then
+				for _, n in ipairs(ndoc.nodes) do
+					if n.sub == old_tag then n.sub = new_tag end
+				end
+			end
+			if ndoc.subscriptions then
+				for _, sc in ipairs(ndoc.subscriptions) do
+					if sc.tag == old_tag then sc.tag = new_tag end
+				end
+			end
+			write_file(NODESFILE, jsonc.stringify(ndoc, true))
+		end
+		local ui = get_userinfo()
+		if ui[old_tag] ~= nil then
+			ui[new_tag] = ui[old_tag]
+			ui[old_tag] = nil
+			write_file(USERINFOFILE, jsonc.stringify(ui, true))
+		end
+	end
+	-- 3. 只改名：不刷新、不重启，到此为止
+	if not url_changed and not ua_changed then
+		return true, "订阅已改名为“" .. new_tag .. "”（原“" .. old_tag .. "”），节点归属与流量显示已同步更新，未重启服务。"
+	end
+	-- 4. URL/UA 变了：走现有刷新路径重拉，服务在运行时重启生效
+	local was_running = sb_running()
+	local pid_before = sb_run_pid()
+	local ok, err, stats, failed, zero, preserved, fb_info = refresh_all_subscriptions()
+	if not ok then
+		return false, "订阅已保存（新 URL/UA 已写入），但刷新失败（" .. (err or "未知错误") .. "），节点未更新；请检查 URL 后再点“刷新全部订阅”。"
+	end
+	local msg = "订阅“" .. new_tag .. "”已更新，刷新完成：共 " .. tostring(stats.total) .. " 个节点。"
+	if failed and #failed > 0 then msg = msg .. "失败订阅：" .. table.concat(failed, "、") .. "（其节点未更新）。" end
+	if zero and #zero > 0 then msg = msg .. "0 节点订阅：" .. table.concat(zero, "、") .. "（拉取成功但无节点）。" end
+	if preserved then
+		local pp = {}
+		for tag, n in pairs(preserved) do pp[#pp + 1] = tag .. " " .. n .. " 个旧节点" end
+		if #pp > 0 then msg = msg .. "已保留：" .. table.concat(pp, "、") .. "。" end
+	end
+	if fb_info and fb_info.removed then
+		msg = msg .. "锁定的节点“" .. fb_info.removed .. "”已被订阅移除，已切到“" .. fb_info.fallback .. "”。"
+	end
+	if was_running then
+		local rc = restart_preserve_autostart()
+		local pid_after = sb_run_pid()
+		if rc == 0 and pid_after then
+			msg = msg .. "服务已重启生效（进程号 " .. tostring(pid_before) .. " → " .. tostring(pid_after) .. "）。"
+		else
+			msg = msg .. "服务重启失败，请手动点“启动”检查。"
+		end
+	else
+		msg = msg .. "服务未运行，下次启动时生效。"
+	end
+	return true, msg
+end
+
+-- 手动节点编辑（全局函数：同上，不占 action() upvalue）。
+-- old_link: 原始链接（表单隐藏字段，精确定位行）；new_link: 新链接（已去空白）。
+-- 校验与 node_add 同款（只收 vless/trojan/anytls/hysteria2）；保存后走 rebuild_with_manual 重建。
+-- 返回 ok, message。
+function manual_node_edit_apply(old_link, new_link)
+	local sys = require("luci.sys")
+	local links = get_manual_links()
+	local idx = nil
+	for i, link in ipairs(links) do
+		if link == old_link then idx = i break end
+	end
+	if not idx then return false, "未找到该手动节点（原始链接已不在文件里）。" end
+	if new_link == "" then return false, "节点链接不能为空。" end
+	local ob = parse_manual_link(new_link)
+	if not ob then
+		return false, "新链接格式不支持，只收 vless://、trojan://、anytls://、hysteria2://。"
+	end
+	if new_link == old_link then return false, "没有改动。" end
+	for i, link in ipairs(links) do
+		if i ~= idx and link == new_link then
+			return false, "新链接已存在，重复跳过。"
+		end
+	end
+	links[idx] = new_link
+	if not write_file(MANUAL_NODES_FILE, table.concat(links, "\n") .. (#links > 0 and "\n" or "")) then
+		return false, "写入手动节点文件失败。"
+	end
+	sys.call("chmod 600 " .. MANUAL_NODES_FILE .. " 2>/dev/null")
+	local ok, err, _, fb_info = rebuild_with_manual()
+	if not ok then
+		return false, "节点链接已写入文件，但重建配置失败（" .. (err or "未知错误") .. "），配置未改动。"
+	end
+	local msg = "手动节点已更新为“" .. ob.tag .. "”，配置已校验通过并保存；服务正在运行时请点“重启”生效。"
+	if fb_info and fb_info.removed then
+		msg = msg .. "锁定的节点“" .. fb_info.removed .. "”已被订阅移除，已切到“" .. fb_info.fallback .. "”。"
+	end
+	return true, msg, ob.tag
+end
+
 function action()
 	clash_cache_reset()  -- 本请求内 /proxies 与 /connections 只抓一次
 	local http = require("luci.http")
@@ -2420,6 +2950,293 @@ function action()
 		st = get_state()
 		if st.running then st.message = "sing-box 已重启。"
 		else st.errmsg = "重启失败（init 脚本返回码 " .. tostring(rc) .. "），请看下方状态，或用 SSH 看日志。" end
+	elseif act == "clear_dns" then
+		-- 清理 dnsmasq 缓存（AJAX，不整页刷新；sing-box 内部缓存无 API 可清，不在此处理）
+		local ok = clear_dnsmasq_cache()
+		http.prepare_content("application/json")
+		http.write_json({ ok = ok, msg = ok and "DNS 缓存已清理。" or "清理失败，dnsmasq 未在运行。" })
+		return
+	elseif act == "ai_domain" then
+		-- AI 组域名增删（AJAX）：改 AI 规则的 domain_suffix，保存并重启 sing-box 生效
+		local op = http.formvalue("op") or ""
+		local domain = (http.formvalue("domain") or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+		local res = { ok = false, msg = "" }
+		if domain == "" then
+			res.msg = "域名不能为空。"
+		elseif not domain:match("^[a-z0-9][a-z0-9%.%-]*[a-z0-9]$") or not domain:find(".", 1, true) then
+			res.msg = "域名格式不正确（如 example.com）。"
+		else
+			local cfg = read_json(CONFFILE)
+			if not cfg or not cfg.route or not cfg.route.rules then
+				res.msg = "读取配置失败。"
+			else
+				local ai_rule = nil
+				for _, r in ipairs(cfg.route.rules) do
+					if r.domain_suffix and r.outbound == "route-us" then
+						for _, d in ipairs(r.domain_suffix) do
+							if d == "openai.com" then ai_rule = r break end
+						end
+						if ai_rule then break end
+					end
+				end
+				if not ai_rule then
+					res.msg = "未找到 AI 规则。"
+				else
+					local list = ai_rule.domain_suffix
+					if op == "add" then
+						local exists = false
+						for _, d in ipairs(list) do if d == domain then exists = true break end end
+						if exists then
+							res.msg = domain .. " 已在 AI 组里。"
+						else
+							list[#list + 1] = domain
+							local ok, err = save_config_checked(cfg)
+							if ok then
+								restart_preserve_autostart()
+								res.ok = true
+								res.msg = "已添加 " .. domain .. " 并重启，AI 组已生效。"
+							else
+								res.msg = "保存失败：" .. (err or "")
+							end
+						end
+					elseif op == "del" then
+						local found = false
+						for i = #list, 1, -1 do
+							if list[i] == domain then table.remove(list, i) found = true end
+						end
+						if not found then
+							res.msg = domain .. " 不在 AI 组里。"
+						else
+							local ok, err = save_config_checked(cfg)
+							if ok then
+								restart_preserve_autostart()
+								res.ok = true
+								res.msg = "已删除 " .. domain .. " 并重启。"
+							else
+								res.msg = "保存失败：" .. (err or "")
+							end
+						end
+					else
+						res.msg = "未知操作。"
+					end
+				end
+			end
+		end
+		http.prepare_content("application/json")
+		http.write_json(res)
+		return
+	elseif act == "custom_group_create" then
+		-- 新建自定义组（AJAX）：组名＋出口＋域名（逗号分隔），同步规则＋保存＋重启
+		local name = (http.formvalue("name") or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		local outbound = http.formvalue("outbound") or ""
+		local domains_raw = (http.formvalue("domains") or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		local res = { ok = false, msg = "" }
+		if name == "" then
+			res.msg = "组名不能为空。"
+		elseif name:match("[\"'\\]") or #name > 20 then
+			res.msg = "组名不能含引号或反斜杠，且不超过 20 字。"
+		elseif outbound == "" then
+			res.msg = "请选择出口。"
+		else
+			local doc = read_custom_groups()
+			for _, g in ipairs(doc.groups) do
+				if g.name == name then res.msg = "组名已存在。" break end
+			end
+			if res.msg == "" then
+				local domains = {}
+				for d in domains_raw:gmatch("[^,%s]+") do
+					d = d:lower()
+					if not valid_domain(d) then res.msg = "域名格式不正确：" .. d break end
+					domains[#domains + 1] = d
+				end
+				if res.msg == "" and #domains == 0 then res.msg = "至少填一个域名。" end
+				if res.msg == "" then
+					local seen = {}
+					local uniq = {}
+					for _, d in ipairs(domains) do
+						if not seen[d] then seen[d] = true uniq[#uniq + 1] = d end
+					end
+					domains = uniq
+					local cfg = read_json(CONFFILE)
+					if not cfg then
+						res.msg = "读取配置失败。"
+					else
+						for _, d in ipairs(domains) do
+							local owner = domain_owner(d, doc.groups, cfg)
+							if owner then res.msg = d .. " 已在 " .. owner .. " 组里。" break end
+						end
+						if res.msg == "" then
+							local old_groups = copy_groups(doc.groups)
+							doc.groups[#doc.groups + 1] = { name = name, outbound = outbound, domains = domains }
+							local ok, err = custom_groups_apply(cfg, old_groups, doc)
+							if ok then
+								res.ok = true
+								res.msg = "已创建自定义组 " .. name .. " 并重启。"
+							else
+								res.msg = "保存失败：" .. (err or "")
+							end
+						end
+					end
+				end
+			end
+		end
+		http.prepare_content("application/json")
+		http.write_json(res)
+		return
+	elseif act == "custom_group_del" then
+		-- 删除自定义组（AJAX）：删组定义＋同步删规则＋保存＋重启
+		local name = (http.formvalue("name") or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		local res = { ok = false, msg = "" }
+		if name == "" then
+			res.msg = "组名不能为空。"
+		else
+			local doc = read_custom_groups()
+			local idx = nil
+			for i, g in ipairs(doc.groups) do
+				if g.name == name then idx = i break end
+			end
+			if not idx then
+				res.msg = "组不存在。"
+			else
+				local cfg = read_json(CONFFILE)
+				if not cfg then
+					res.msg = "读取配置失败。"
+				else
+					local old_groups = copy_groups(doc.groups)
+					table.remove(doc.groups, idx)
+					local ok, err = custom_groups_apply(cfg, old_groups, doc)
+					if ok then
+						res.ok = true
+						res.msg = "已删除自定义组 " .. name .. " 并重启。"
+					else
+						res.msg = "保存失败：" .. (err or "")
+					end
+				end
+			end
+		end
+		http.prepare_content("application/json")
+		http.write_json(res)
+		return
+	elseif act == "custom_group_outbound" then
+		-- 改自定义组出口（AJAX）：改组定义＋同步规则＋保存＋重启
+		local name = (http.formvalue("name") or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		local outbound = http.formvalue("outbound") or ""
+		local res = { ok = false, msg = "" }
+		if name == "" or outbound == "" then
+			res.msg = "组名与出口不能为空。"
+		else
+			local doc = read_custom_groups()
+			local grp = nil
+			for _, g in ipairs(doc.groups) do
+				if g.name == name then grp = g break end
+			end
+			if not grp then
+				res.msg = "组不存在。"
+			elseif grp.outbound == outbound then
+				res.msg = "出口未变。"
+			else
+				local cfg = read_json(CONFFILE)
+				if not cfg then
+					res.msg = "读取配置失败。"
+				else
+					-- 校验出口是配置里真实存在的 outbound
+					local valid = false
+					if cfg.outbounds then
+						for _, o in ipairs(cfg.outbounds) do
+							if o.tag == outbound then valid = true break end
+						end
+					end
+					if not valid then
+						res.msg = "出口不存在：" .. outbound
+					else
+						local old_groups = copy_groups(doc.groups)
+						grp.outbound = outbound
+						local ok, err = custom_groups_apply(cfg, old_groups, doc)
+						if ok then
+							res.ok = true
+							res.msg = "组 " .. name .. " 出口已改为 " .. outbound .. " 并重启。"
+						else
+							res.msg = "保存失败：" .. (err or "")
+						end
+					end
+				end
+			end
+		end
+		http.prepare_content("application/json")
+		http.write_json(res)
+		return
+	elseif act == "custom_group_domain" then
+		-- 自定义组域名增删（AJAX）：改组定义＋同步规则＋保存＋重启；跨组/AI 组查重
+		local name = (http.formvalue("name") or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		local op = http.formvalue("op") or ""
+		local domain = (http.formvalue("domain") or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+		local res = { ok = false, msg = "" }
+		if name == "" then
+			res.msg = "组名不能为空。"
+		elseif domain == "" then
+			res.msg = "域名不能为空。"
+		elseif not valid_domain(domain) then
+			res.msg = "域名格式不正确（如 example.com）。"
+		else
+			local doc = read_custom_groups()
+			local grp = nil
+			for _, g in ipairs(doc.groups) do
+				if g.name == name then grp = g break end
+			end
+			if not grp then
+				res.msg = "组不存在。"
+			else
+				local cfg = read_json(CONFFILE)
+				if not cfg then
+					res.msg = "读取配置失败。"
+				else
+					if op == "add" then
+						local exists = false
+						for _, d in ipairs(grp.domains) do if d == domain then exists = true break end end
+						if exists then
+							res.msg = domain .. " 已在 " .. name .. " 组里。"
+						else
+							local owner = domain_owner(domain, doc.groups, cfg)
+							if owner then
+								res.msg = domain .. " 已在 " .. owner .. " 组里。"
+							else
+								local old_groups = copy_groups(doc.groups)
+								grp.domains[#grp.domains + 1] = domain
+								local ok, err = custom_groups_apply(cfg, old_groups, doc)
+								if ok then
+									res.ok = true
+									res.msg = "已添加 " .. domain .. " 到 " .. name .. " 组并重启。"
+								else
+									res.msg = "保存失败：" .. (err or "")
+								end
+							end
+						end
+					elseif op == "del" then
+						local found = false
+						for i = #grp.domains, 1, -1 do
+							if grp.domains[i] == domain then table.remove(grp.domains, i) found = true end
+						end
+						if not found then
+							res.msg = domain .. " 不在 " .. name .. " 组里。"
+						else
+							local old_groups = copy_groups(doc.groups)
+							local ok, err = custom_groups_apply(cfg, old_groups, doc)
+							if ok then
+								res.ok = true
+								res.msg = "已从 " .. name .. " 组删除 " .. domain .. " 并重启。"
+							else
+								res.msg = "保存失败：" .. (err or "")
+							end
+						end
+					else
+						res.msg = "未知操作。"
+					end
+				end
+			end
+		end
+		http.prepare_content("application/json")
+		http.write_json(res)
+		return
 	elseif act == "autostart" then
 		local want = http.formvalue("enabled") == "1"
 		if want then
@@ -2674,8 +3491,28 @@ function action()
 		else
 			st.errmsg = "写入订阅文件失败。"
 		end
+	elseif act == "sub_edit" then
+		-- 订阅编辑：改名（级联三处）与改 URL/UA（刷新+重启）
+		local old_tag = http.formvalue("old_tag") or ""
+		local new_tag = (http.formvalue("new_tag") or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		local new_url = (http.formvalue("new_url") or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		local ua_mode = http.formvalue("ua_mode") or ""
+		local new_ua_text = (http.formvalue("new_ua") or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		local new_ua, ua_err = nil, nil
+		if ua_mode == "default" then new_ua = nil
+		elseif ua_mode == "none" then new_ua = ""
+		elseif ua_mode == "custom" then
+			if new_ua_text == "" then ua_err = "自定义 UA 不能为空（要恢复默认请选“默认”，要不传 -A 请选“不传 -A”）。"
+			else new_ua = new_ua_text end
+		else ua_err = "UA 选项无效，未修改。" end
+		if ua_err then
+			st.errmsg = ua_err
+		else
+			local ok, msg = sub_edit_apply(old_tag, new_tag, new_url, new_ua)
+			if ok then st.message = msg else st.errmsg = msg end
+		end
 	elseif act == "node_add" then
-		-- 手动添加节点：粘贴链接（一行一条，只收 vless/trojan/anytls），去重后追加进文件再重建
+		-- 手动添加节点：粘贴链接（一行一条，只收 vless/trojan/anytls/hysteria2），去重后追加进文件再重建
 		local raw = http.formvalue("links") or ""
 		local existing = get_manual_links()
 		local have = {}
@@ -2696,7 +3533,7 @@ function action()
 			end
 		end
 		if added == 0 then
-			if bad > 0 and dup == 0 then st.errmsg = "没有可添加的节点（" .. bad .. " 条链接格式不支持，只收 vless://、trojan://、anytls://）。"
+			if bad > 0 and dup == 0 then st.errmsg = "没有可添加的节点（" .. bad .. " 条链接格式不支持，只收 vless://、trojan://、anytls://、hysteria2://）。"
 			elseif dup > 0 and bad == 0 then st.errmsg = "没有可添加的节点（" .. dup .. " 条已存在，重复跳过）。"
 			elseif bad > 0 and dup > 0 then st.errmsg = "没有可添加的节点（" .. bad .. " 条格式不支持，" .. dup .. " 条重复）。"
 			else st.errmsg = "没有输入节点链接，未添加。" end
@@ -2749,6 +3586,12 @@ function action()
 		else
 			st.errmsg = "写入手动节点文件失败。"
 		end
+	elseif act == "node_edit" then
+		-- 手动节点编辑：替换原始链接后重建（与 node_add/node_del 同款）
+		local old_link = http.formvalue("old_link") or ""
+		local new_link = (http.formvalue("new_link") or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		local ok, msg = manual_node_edit_apply(old_link, new_link)
+		if ok then st.message = msg else st.errmsg = msg end
 	elseif act == "sub_refresh" then
 		local ok, err, stats, failed, zero, preserved, fb_info = refresh_all_subscriptions()
 		if not ok then
@@ -2781,16 +3624,17 @@ function action()
 		-- 测通单个订阅：拉取一次并数节点，只测不保存
 		local tag = http.formvalue("tag") or ""
 		local subs = get_subs()
-		local url = nil
-		for _, s in ipairs(subs) do if s.tag == tag then url = s.url end end
-		if not url then
+		local sub = nil
+		for _, s in ipairs(subs) do if s.tag == tag then sub = s end end
+		if not sub then
 			st.errmsg = "未找到订阅“" .. tag .. "”。"
 		else
+			local url = sub.url
 			local tmp = "/tmp/sb-sub-test.txt"
 			local codefile = "/tmp/sb-sub-test.code"
 			local qurl = "'" .. url:gsub("'", "'\\''") .. "'"
 			local t0 = os.time()
-			local rc = sys.call("curl -s --max-time 15 -A '" .. SUB_UA .. "' -o " .. tmp .. " -w '%{http_code}' " .. qurl .. " 2>/dev/null > " .. codefile)
+			local rc = sys.call("curl -s --max-time 15" .. sub_ua_arg(sub) .. " -o " .. tmp .. " -w '%{http_code}' " .. qurl .. " 2>/dev/null > " .. codefile)
 			local code = (read_file(codefile) or ""):gsub("%s+$", "")
 			local text = read_file(tmp) or ""
 			local dt = os.time() - t0
@@ -2827,14 +3671,14 @@ function action()
 		-- 分流方案切换（AJAX，不重启）：只调 clash_api 切 scheme 选择器；
 		-- 同时把 scheme 选择器的 default 同步到新方案并保存配置（不重启，
 		-- 只影响下次启动时的初始选中），使将来重启后仍回到本次切换的方案。
-		-- A = warp-masque，B = other（订阅节点，warp-masque 兜底）。
+		-- A = warp-masque，B = other（订阅节点，warp-masque 兜底），Q = warp-quic（H3）。
 		-- 锁定时拒绝切换（避免只改国外一条导致半解锁的不一致态）。
+		-- 服务未运行时：先把新方案写进配置 default，再启动服务（启动后即走新方案），
+		-- 点切换按钮一步到位，不用先点启动再点切换。
 		local want = http.formvalue("name") or ""
 		local resp = { ok = false }
-		if want ~= "a" and want ~= "b" then
+		if want ~= "a" and want ~= "b" and want ~= "q" then
 			resp.error = "方案参数错误。"
-		elseif not st.running then
-			resp.error = "服务未运行，请先启动 sing-box。"
 		else
 			local cfg = read_json(CONFFILE)
 			if not cfg then
@@ -2842,16 +3686,16 @@ function action()
 			elseif manual_is_locked(cfg) then
 				resp.error = "已锁定手动节点，请先恢复自动选择再切换方案。"
 			else
-				local target = (want == "b") and "other" or "warp-masque"
-				-- 旧配置（国外规则未迁到 scheme 选择器）一并迁移：只迁两个已知方案值
+				local target = (want == "b") and "other" or (want == "q") and "warp-quic" or "warp-masque"
+				-- 旧配置（国外规则未迁到 scheme 选择器）一并迁移：只迁三个已知方案值
 				local idx = foreign_rule_index(cfg)
 				if idx then
 					local o = cfg.route.rules[idx].outbound or ""
-					if o == "warp-masque" or o == "other" then cfg.route.rules[idx].outbound = SCHEME_TAG end
+					if o == "warp-masque" or o == "warp-quic" or o == "other" then cfg.route.rules[idx].outbound = SCHEME_TAG end
 				end
 				if cfg.route then
 					local f = cfg.route.final or ""
-					if f == "warp-masque" or f == "other" then cfg.route.final = SCHEME_TAG end
+					if f == "warp-masque" or f == "warp-quic" or f == "other" then cfg.route.final = SCHEME_TAG end
 				end
 				-- 先把 default 同步进配置文件（只影响下次启动），再切运行态；
 				-- 配置保存失败则不切换，避免运行态与配置文件脱节
@@ -2861,20 +3705,66 @@ function action()
 				if not ok then
 					resp.error = "保存配置失败，未切换：" .. (err or "")
 				else
-					local ok2, err2 = clash_set_scheme(target)
-					if not ok2 then
-						resp.error = err2 or "切换失败。"
+					local started = false
+					if not st.running then
+						-- 未运行：启动服务（新方案已写进 default，启动后即走新方案）
+						sys.call("uci set sing-box.main.enabled='1' && uci commit sing-box && " .. INIT .. " enable && " .. INIT .. " start")
+						-- 等 Clash API 就绪并确认 scheme 已是目标（最多约 15 秒）
+						local now = nil
+						for _ = 1, 15 do
+							sys.call("sleep 1")
+							if sb_running() then
+								now = clash_scheme_now()
+								if now == target then break end
+							end
+						end
+						if not sb_running() then
+							resp.error = "启动失败，请看下方状态，或用 SSH 看日志。"
+						elseif now ~= target then
+							-- 启动了但选择器未落在目标上：再显式切一次
+							local ok2, err2 = clash_set_scheme(target)
+							if not ok2 then
+								resp.error = "已启动，但切换未生效：" .. (err2 or "")
+							else
+								started = true
+							end
+						else
+							started = true
+						end
 					else
-						local an, bn = scheme_names()
+						local ok2, err2 = clash_set_scheme(target)
+						if not ok2 then
+							resp.error = err2 or "切换失败。"
+						else
+							started = true
+						end
+					end
+					if started then
+						local an, bn, qn = scheme_names()
 						resp.ok = true
 						resp.now = want
 						resp.scheme_now = target
 						if want == "b" then
 							resp.name = bn
-							resp.message = "已切换到“" .. bn .. "”：国外流量走订阅节点（other 组），warp-masque 兜底（不重启，即时生效）。"
+							if st.running then
+								resp.message = "已切换到“" .. bn .. "”：国外流量走订阅节点（other 组），warp-masque 兜底（不重启，即时生效）。"
+							else
+								resp.message = "已启动并切换到“" .. bn .. "”：国外流量走订阅节点（other 组），warp-masque 兜底。"
+							end
+						elseif want == "q" then
+							resp.name = qn
+							if st.running then
+								resp.message = "已切换到“" .. qn .. "”：国外流量走 warp-quic（H3）（不重启，即时生效）。"
+							else
+								resp.message = "已启动并切换到“" .. qn .. "”：国外流量走 warp-quic（H3）。"
+							end
 						else
 							resp.name = an
-							resp.message = "已切换到“" .. an .. "”：国外流量走 warp-masque（不重启，即时生效）。"
+							if st.running then
+								resp.message = "已切换到“" .. an .. "”：国外流量走 warp-masque（H2）（不重启，即时生效）。"
+							else
+								resp.message = "已启动并切换到“" .. an .. "”：国外流量走 warp-masque（H2）。"
+							end
 						end
 					end
 				end
@@ -3098,9 +3988,10 @@ function action()
 					-- 解锁后回到上锁前所在的方案：scheme default 在上锁时已记下，
 					-- 不重启时 scheme 的 urltest 历史仍在，无需重新测速
 					local d = scheme_default(cfg)
-					local an, bn = scheme_names()
+					local an, bn, qn = scheme_names()
 					local back_name = nil
 					if d == "warp-masque" then back_name = an
+					elseif d == "warp-quic" then back_name = qn
 					elseif d == "other" then back_name = bn end
 					if back_name then
 						st.message = "已恢复自动选择，回到锁定前的方案“" .. back_name .. "”（urltest 各组自动选最快，不重启，即时生效）。"
@@ -3117,9 +4008,10 @@ function action()
 				-- 解锁后回到上锁前所在的方案：scheme default 在上锁时已记下，
 				-- 重启后 scheme 从 default 恢复；提示里写明回到哪个方案
 				local d = scheme_default(cfg)
-				local an, bn = scheme_names()
+				local an, bn, qn = scheme_names()
 				local back_name = nil
 				if d == "warp-masque" then back_name = an
+				elseif d == "warp-quic" then back_name = qn
 				elseif d == "other" then back_name = bn end
 				local rc = restart_preserve_autostart()
 				sys.call("sleep 3")
@@ -3143,12 +4035,16 @@ function action()
 	st.subs = get_subs()
 	local cfg = read_json(CONFFILE)
 	st.rules = (cfg and cfg.route and cfg.route.rules) or {}
+	st.custom_groups = (read_custom_groups() or {}).groups or {}
+	st.rules = filter_custom_group_rules(st.rules, st.custom_groups)
 	st.clash_lat = nil
+	st.ping_lat = {}
 	st.manual_now = nil
 	st.manual_sub = ""
 	st.manual_delay = nil
 	if st.running then
 		st.clash_lat = clash_latency()
+		st.ping_lat = ping_lat_for_page(ping_servers(st.nodes, st.clash_lat), st.clash_lat)
 		local mi = clash_manual_info()
 		if mi then st.manual_now = mi.now st.manual_sub = mi.sub st.manual_delay = mi.delay end
 		-- 状态页摘要（合并后；POST 后重渲染路径，与 page() 同口径）
