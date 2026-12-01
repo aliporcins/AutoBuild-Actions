@@ -224,6 +224,14 @@ jobs:
       run: |
         cd openwrt
         ./scripts/feeds install -a
+        # Target-metadata cache: the DiyScript edits
+        # target/linux/mediatek/image/filogic.mk AFTER feeds install
+        # generated tmp/.targetinfo, but scan.mk only invalidates that
+        # cache when the Makefile LIST changes, so the new device never
+        # reaches tmp/.config-target.in and defconfig silently drops
+        # CONFIG_TARGET_DEVICE_..._112m-nmbm (run 46662411447). Force a
+        # fresh targetinfo scan + Kconfig regeneration before defconfig.
+        rm -f tmp/.targetinfo tmp/.config-target.in
         make defconfig
         echo "=== DIAG: targetinfo / config-target (run 3 debug) ==="
         ls logs/target/linux/mediatek/ 2>/dev/null || echo "DIAG: no logs/target/linux/mediatek/ dir (dump did not fail loudly)"
