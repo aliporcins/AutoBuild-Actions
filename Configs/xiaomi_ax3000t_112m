@@ -11,7 +11,7 @@
 # official feeds either; the DiyScript clones them at pinned commits.
 CONFIG_TARGET_mediatek=y
 CONFIG_TARGET_mediatek_filogic=y
-CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-112m-nmbm=y
+CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-112m-nmbm=y
 CONFIG_TARGET_ROOTFS_SQUASHFS=y
 # luci-i18n-*-zh-cn packs are only generated when the language itself is
 # enabled (luci.mk builds translations only for LUCI_LANG_<lang> set);
