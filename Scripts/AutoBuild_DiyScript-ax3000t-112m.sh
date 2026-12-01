@@ -194,8 +194,11 @@ echo "filogic.mk OK: device xiaomi_mi-router-ax3000t-112m-nmbm defined, IMAGE_SI
 # branch (CI_KERN_UBIPART=ubi_kernel). With neither match it falls through
 # to the default `*) nand_do_upgrade` case: kernel -> kernel UBI volume,
 # rootfs -> rootfs UBI volume. That is the whole point of the 112m layout.
-PLATFORM_SH=$(find target/linux/mediatek -path '*lib/upgrade/platform.sh' -type f | head -n1)
-[ -n "$PLATFORM_SH" ] || { echo "ERROR: platform.sh not found under target/linux/mediatek"; exit 1; }
+PLATFORM_SH="target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh"
+if [ ! -f "$PLATFORM_SH" ]; then
+	PLATFORM_SH=$(find target/linux/mediatek/filogic -path '*lib/upgrade/platform.sh' -type f | head -n1)
+fi
+[ -n "$PLATFORM_SH" ] && [ -f "$PLATFORM_SH" ] || { echo "ERROR: filogic platform.sh not found under target/linux/mediatek/filogic"; exit 1; }
 echo "platform.sh located: $PLATFORM_SH"
 grep -q 'fit_do_upgrade' "$PLATFORM_SH" || { echo "ERROR: platform.sh has no fit_do_upgrade (wrong file?)"; exit 1; }
 if grep -q 'xiaomi,mi-router-ax3000t-112m-nmbm' "$PLATFORM_SH"; then
