@@ -545,6 +545,16 @@ PYEOF
 	# kept as the base (GCC 15 workaround + DISABLE_WERROR stay);
 	# the two 5.x-only CMake options (LWS_ROLE_QUIC, LWS_WITH_HTTP3)
 	# do not exist in 4.3.3 and CMake ignores unknown -D vars.
+	# CMake 4 compat (2026-12-01, run 46554275522): 4.3.3's
+	# CMakeLists.txt:25 is cmake_minimum_required(VERSION 2.8.12)
+	# and OpenWrt master now builds with host CMake 4.x, which
+	# removed < 3.5 compat ("Configuring incomplete" at the
+	# .configured step). Fix is the flag CMake itself prescribes:
+	# -DCMAKE_POLICY_VERSION_MINIMUM=3.5 via CMAKE_OPTIONS (it
+	# reaches the configure command line like the other -D vars;
+	# verified locally with real CMake 4.4.5 + real 4.3.3 source:
+	# configure fails without it, completes and builds
+	# libwebsockets.so with it).
 	# Reverting is deleting this block.
 	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
 	LWS_MK="feeds/packages/libs/libwebsockets/Makefile"
@@ -552,9 +562,11 @@ PYEOF
 	sed -i 's/^PKG_VERSION:=.*/PKG_VERSION:=4.3.3/' "$LWS_MK"
 	sed -i 's/^PKG_HASH:=.*/PKG_HASH:=6fd33527b410a37ebc91bb64ca51bdabab12b076bc99d153d7c5dd405e4bdf90/' "$LWS_MK"
 	sed -i 's/^[[:space:]]*ABI_VERSION:=.*/  ABI_VERSION:=19/' "$LWS_MK"
+	sed -i '/^CMAKE_OPTIONS += -DDISABLE_WERROR=ON$/a CMAKE_OPTIONS += -DCMAKE_POLICY_VERSION_MINIMUM=3.5' "$LWS_MK"
 	grep -q "^PKG_VERSION:=4.3.3$" "$LWS_MK" || { echo "ERROR: libwebsockets pin failed (PKG_VERSION)"; exit 1; }
 	grep -q "^PKG_HASH:=6fd33527b410a37ebc91bb64ca51bdabab12b076bc99d153d7c5dd405e4bdf90$" "$LWS_MK" || { echo "ERROR: libwebsockets pin failed (PKG_HASH)"; exit 1; }
 	grep -q "ABI_VERSION:=19" "$LWS_MK" || { echo "ERROR: libwebsockets pin failed (ABI_VERSION)"; exit 1; }
+	grep -q "CMAKE_POLICY_VERSION_MINIMUM=3.5" "$LWS_MK" || { echo "ERROR: libwebsockets CMake 4 compat flag missing"; exit 1; }
 	echo "libwebsockets pin OK: 4.3.3 (ABI 19) for ttyd 1.7.7"
 	fi # end AX6000-only libwebsockets 4.3.3 pin
 
