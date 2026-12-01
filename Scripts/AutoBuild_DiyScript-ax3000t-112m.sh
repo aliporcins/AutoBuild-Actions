@@ -161,7 +161,8 @@ assert 'xiaomi_mi-router-ax3000t-112m-nmbm' not in src, 'new device already pres
 block = '''
 define Device/xiaomi_mi-router-ax3000t-112m-nmbm
   DEVICE_VENDOR := Xiaomi
-  DEVICE_MODEL := Mi Router AX3000T (112M UBI with NMBM-Enabled layout)
+  DEVICE_MODEL := Mi Router AX3000T
+  DEVICE_VARIANT := (112M UBI with NMBM-Enabled layout)
   DEVICE_DTS := mt7981b-xiaomi-mi-router-ax3000t-112m-nmbm
   DEVICE_DTS_DIR := ../dts
   UBINIZE_OPTS := -E 5
