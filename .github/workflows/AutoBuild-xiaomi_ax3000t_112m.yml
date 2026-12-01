@@ -225,6 +225,19 @@ jobs:
         cd openwrt
         ./scripts/feeds install -a
         make defconfig
+        echo "=== DIAG: targetinfo / config-target (run 3 debug) ==="
+        ls logs/target/linux/mediatek/ 2>/dev/null || echo "DIAG: no logs/target/linux/mediatek/ dir (dump did not fail loudly)"
+        cat logs/target/linux/mediatek/dump.txt 2>/dev/null | head -n 50 || true
+        echo "--- Target-Profile lines in tmp/.targetinfo:"
+        grep -c "^Target-Profile:" tmp/.targetinfo 2>/dev/null || echo "DIAG: tmp/.targetinfo missing or no Target-Profile lines"
+        grep "112m" tmp/.targetinfo 2>/dev/null || echo "DIAG: 112m absent from tmp/.targetinfo"
+        echo "--- 112m in tmp/.config-target.in:"
+        grep "ax3000t-112m" tmp/.config-target.in 2>/dev/null || echo "DIAG: 112m absent from tmp/.config-target.in"
+        echo "--- ax3000t devices in tmp/.config-target.in:"
+        grep "TARGET_DEVICE.*ax3000t" tmp/.config-target.in 2>/dev/null | head -n 10 || echo "DIAG: no ax3000t device in tmp/.config-target.in"
+        echo "--- CONFIG_TARGET lines in .config:"
+        grep "^CONFIG_TARGET" .config 2>/dev/null || echo "DIAG: no CONFIG_TARGET lines in .config"
+        echo "=== DIAG end ==="
         echo "=== defconfig outcome: target device ==="
         grep "^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-112m-nmbm=y" .config || { echo "ERROR: new target device dropped by defconfig"; exit 1; }
         grep -q "^CONFIG_LUCI_LANG_zh_Hans=y" .config || { echo "ERROR: CONFIG_LUCI_LANG_zh_Hans dropped by defconfig"; exit 1; }
