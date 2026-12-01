@@ -1,0 +1,3 @@
+0 22 * * * /root/led-night.sh
+0 7 * * * /root/led-day.sh
+0 4 * * * lua /etc/sing-box/sub-refresh-cron.lua
