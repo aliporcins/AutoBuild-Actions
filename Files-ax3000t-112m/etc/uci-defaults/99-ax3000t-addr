@@ -1,0 +1,105 @@
+#!/bin/sh
+# AX3000T first-boot defaults (oc48018, 2026-11-23).
+# True defaults (LAN 192.168.2.6, timezone CST-8, hostname ax3000t) are
+# now set by /etc/board.d/03_ax3000t_defaults via board.json ->
+# config_generate, so a factory reset comes up as .5 / CST-8 / ax3000t
+# without any one-time script. This uci-defaults script only fills the
+# gaps config_generate cannot set (zonename, per-band WiFi) and is
+# idempotent: every item is only touched while it is still at its
+# factory default, so a sysupgrade that preserves settings is never
+# overwritten. (Before oc48018 this script set the address
+# unconditionally, then guarded on LAN .1; the guard is now per-item
+# because the LAN default is already .5 on a fresh flash, so a single
+# top-level guard would skip the WiFi/zonename setup too.)
+# sysupgrade.tgz cleanup (2026-11-21, root-cause fix): sysupgrade leaves its
+# config-backup tarball at /overlay/sysupgrade.tgz and never deletes it; on a small overlay partition that
+# fills it to 100%, the next boot cannot mount the overlay and falls back
+# to a RAM overlay (= factory state). Delete it on first boot, before
+# anything else -- the config restore (if any) already happened in
+# preinit, so this file is pure leftover.
+rm -f /overlay/sysupgrade.tgz
+
+# LAN: only touch while still the OpenWrt factory default (.1). On a
+# fresh flash the board.d default is already .5, so this is normally a
+# no-op; it only matters if board.d did not run (should not happen).
+LAN_IP=$(uci get network.lan.ipaddr 2>/dev/null)
+[ "$LAN_IP" = "192.168.1.1" ] && uci set network.lan.ipaddr='192.168.2.6'
+
+# Hostname: only while still the config_generate default.
+HOSTNAME=$(uci get system.@system[0].hostname 2>/dev/null)
+[ "$HOSTNAME" = "ImmortalWrt" ] && uci set system.@system[0].hostname='ax3000t'
+
+# Timezone: only while still UTC. (board.d already sets CST-8 on a
+# fresh flash; this is a fallback.) zonename is not set by
+# config_generate, so set it whenever timezone is being set or it is
+# missing while timezone is already CST-8.
+TZ=$(uci get system.@system[0].timezone 2>/dev/null)
+ZONENAME=$(uci get system.@system[0].zonename 2>/dev/null)
+if [ "$TZ" = "UTC" ]; then
+	uci set system.@system[0].timezone='CST-8'
+	uci set system.@system[0].zonename='Asia/Shanghai'
+elif [ "$TZ" = "CST-8" ] && [ -z "$ZONENAME" ]; then
+	uci set system.@system[0].zonename='Asia/Shanghai'
+fi
+uci commit system
+uci commit network
+
+# WiFi: enable all radios, per-band SSID + channel, WPA2 (psk2).
+# Only while the WiFi is still factory-open (no encryption set). If the
+# user already set a password (psk2), leave the whole wireless config
+# alone -- a preserved sysupgrade must never be overwritten.
+# Same SSID scheme as the AX6000 (user asked for one set for both
+# houses); the password is NOT baked in -- set it in LuCI after
+# flashing.
+#   2.4G radio (band 2g): SSID '2.4G', channel 1
+#   5G radio   (band 5g): SSID '5G',   channel 36
+# AX3000T (MT7981) has 2 radios, not 3; radio names are discovered
+# dynamically and the band is read from each wifi-device section.
+# First-boot quirk (same as AX6000): the wireless config may not
+# exist yet when this script runs, so generate it first with
+# 'wifi config' if no wifi-device section is present; otherwise
+# this whole block would be silently skipped.
+if ! uci show wireless 2>/dev/null | grep -q "=wifi-device"; then
+	wifi config 2>/dev/null
+fi
+WIFI_FACTORY=0
+for iface in $(uci show wireless 2>/dev/null | sed -n "s/^wireless\.\\([^.]*\\)=wifi-iface/\\1/p"); do
+	enc=$(uci get wireless."$iface".encryption 2>/dev/null)
+	if [ -z "$enc" ] || [ "$enc" = "none" ]; then
+		WIFI_FACTORY=1
+		break
+	fi
+done
+if [ "$WIFI_FACTORY" = "1" ] && uci show wireless 2>/dev/null | grep -q "=wifi-device"; then
+	for dev in $(uci show wireless 2>/dev/null | sed -n "s/^wireless\.\\([^.]*\\)=wifi-device/\\1/p"); do
+		uci set wireless."$dev".disabled='0'
+		band=$(uci get wireless."$dev".band 2>/dev/null)
+		case "$band" in
+			2g) uci set wireless."$dev".channel='1' ;;
+			5g) uci set wireless."$dev".channel='36' ;;
+		esac
+	done
+	for iface in $(uci show wireless 2>/dev/null | sed -n "s/^wireless\.\\([^.]*\\)=wifi-iface/\\1/p"); do
+		dev=$(uci get wireless."$iface".device 2>/dev/null)
+		band=$(uci get wireless."$dev".band 2>/dev/null)
+		case "$band" in
+			2g) ssid='2.4G' ;;
+			5g) ssid='5G' ;;
+			*)  ssid='AX3000T' ;;
+		esac
+		uci set wireless."$iface".ssid="$ssid"
+		uci set wireless."$iface".encryption='psk2'
+		# No 'key' option on purpose: the user sets the WiFi
+		# password in LuCI after flashing; it must never be
+		# baked into the firmware image.
+		uci set wireless."$iface".mode='ap'
+		uci set wireless."$iface".network='lan'
+	done
+	uci commit wireless
+fi
+
+# Apply now (uci-defaults runs before network is fully up on first
+# boot; a reboot also applies it, but reload makes it immediate).
+/etc/init.d/network reload 2>/dev/null
+wifi reload 2>/dev/null
+exit 0
