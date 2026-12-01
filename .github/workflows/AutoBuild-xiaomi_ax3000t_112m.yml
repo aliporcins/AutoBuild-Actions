@@ -239,7 +239,7 @@ jobs:
         grep "^CONFIG_TARGET" .config 2>/dev/null || echo "DIAG: no CONFIG_TARGET lines in .config"
         echo "=== DIAG end ==="
         echo "=== defconfig outcome: target device ==="
-        grep "^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-112m-nmbm=y" .config || { echo "ERROR: new target device dropped by defconfig"; exit 1; }
+        grep "^CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-112m-nmbm=y" .config || { echo "ERROR: new target device dropped by defconfig"; exit 1; }
         grep -q "^CONFIG_LUCI_LANG_zh_Hans=y" .config || { echo "ERROR: CONFIG_LUCI_LANG_zh_Hans dropped by defconfig"; exit 1; }
         # Fail fast on silent defconfig drops of the promised feature
         # packages. A missing symbol must abort the build, not ship an
