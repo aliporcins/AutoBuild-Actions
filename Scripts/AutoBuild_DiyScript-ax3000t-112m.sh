@@ -1,0 +1,276 @@
+#!/bin/bash
+# AutoBuild DiyScript -- Xiaomi Mi Router AX3000T (112M UBI, NMBM layout)
+# Target: immortalwrt/immortalwrt:openwrt-24.10, mediatek/filogic.
+# Self-contained: does NOT source AutoBuild_DiyScript.sh / AutoBuild_Function.sh
+# (those are the AX6000 NSS tree's scripts; this device is a different tree).
+#
+# Runs from inside the cloned source tree (openwrt/), AFTER `feeds update`
+# and `feeds install -a`, BEFORE the final `make defconfig`. $GITHUB_WORKSPACE
+# is the AutoBuild-Actions checkout; .config is already copied in by the
+# workflow (config-gated blocks below grep it).
+#
+# Order:
+#   1. Clone the three packages that are NOT in any official feed, at pinned
+#      commits (same pins as the verified AX6000 DiyScript):
+#      luci-app-openclash (vernesong/OpenClash e553e82), luci-app-autoreboot
+#      (f8q8 d211e56), luci-app-ramfree (sbwml 54dc42d).
+#   2. Write the new 112m DTS + insert the filogic.mk device definition,
+#      with grep verification at every step.
+#   3. Verify platform.sh sends the new compatible down the DEFAULT NAND
+#      upgrade path (kernel -> kernel volume, rootfs -> rootfs volume),
+#      NOT the FIT (fit_do_upgrade) branch.
+#   4. Copy the Files-ax3000t-112m/ overlay into the tree files/ and
+#      fail-fast on every key file.
+#   5. Download the two large binaries at build time (never vendored in
+#      git) and verify tarball/.gz SHA256 + extracted size + SHA256 +
+#      aarch64 ELF: sing-box-lx 1.14.6-lx.41, mihomo alpha-faf5a5e.
+set -eu
+set -o pipefail
+
+[ -n "${GITHUB_WORKSPACE:-}" ] || { echo "ERROR: GITHUB_WORKSPACE unset"; exit 1; }
+[ -f Makefile ] && [ -d target/linux/mediatek ] || { echo "ERROR: not run from the openwrt tree root (no Makefile / target/linux/mediatek)"; exit 1; }
+[ -f .config ] || { echo "ERROR: .config missing (workflow must cp Configs/xiaomi_ax3000t_112m .config first)"; exit 1; }
+[ -d "$GITHUB_WORKSPACE/Files-ax3000t-112m" ] || { echo "ERROR: Files-ax3000t-112m/ missing from the repo checkout"; exit 1; }
+
+echo "=== AX3000T-112m DiyScript start ==="
+
+# ---------------------------------------------------------------- 1. packages
+# OpenClash UI (NOT in any official feed). Pinned commit e553e82, same as the
+# verified AX6000 DiyScript. Only the pinned tree is used, so fetch just that
+# commit (depth 1 by SHA) with a codeload-tarball fallback.
+rm -rf /tmp/openclash-src /tmp/openclash.tar.gz
+git init -q /tmp/openclash-src
+git -C /tmp/openclash-src remote add origin https://github.com/vernesong/OpenClash
+if git -C /tmp/openclash-src fetch -q --depth 1 origin e553e82e01c697aefbe1555261a503f425e00ccd; then
+	git -C /tmp/openclash-src checkout -q FETCH_HEAD
+else
+	echo "SHA fetch failed, falling back to codeload tarball"
+	rm -rf /tmp/openclash-src
+	mkdir -p /tmp/openclash-src
+	curl -fsSL -o /tmp/openclash.tar.gz https://codeload.github.com/vernesong/OpenClash/tar.gz/e553e82e01c697aefbe1555261a503f425e00ccd
+	tar -xzf /tmp/openclash.tar.gz -C /tmp/openclash-src --strip-components=1
+fi
+cp -a /tmp/openclash-src/luci-app-openclash package/luci-app-openclash
+[ -d package/luci-app-openclash ] || { echo "ERROR: luci-app-openclash missing from tree"; exit 1; }
+grep -q 'PKG_NAME:=luci-app-openclash' package/luci-app-openclash/Makefile || { echo "ERROR: luci-app-openclash Makefile does not look like OpenClash"; exit 1; }
+echo "openclash OK: vernesong/OpenClash e553e82 in package/"
+
+# RAM-free (sbwml, NOT in any official feed) -- only when selected.
+if grep -q "^CONFIG_PACKAGE_luci-app-ramfree=y" .config; then
+	git clone https://github.com/sbwml/luci-app-ramfree /tmp/ramfree-src
+	git -C /tmp/ramfree-src checkout 54dc42ded2e19f2f191b3ee54ac952f9d4acc8f4
+	cp -a /tmp/ramfree-src package/luci-app-ramfree
+	[ -d package/luci-app-ramfree ] || { echo "ERROR: luci-app-ramfree missing from tree"; exit 1; }
+	echo "ramfree OK: sbwml/luci-app-ramfree 54dc42d in package/"
+fi
+
+# Scheduled reboot (f8q8, NOT in any official feed) -- only when selected.
+# f8q8's Makefile is package.mk-based with an explicit install section; it
+# installs ./files/root/ directly, so unlike Wenjw28's luci.mk version there
+# is NO files/-ignored-by-luci.mk trap and NO restructure is needed.
+# Upstream ships enable='1' (05:00 daily reboot); the 2026-11-23 incident was
+# a 05:00 reboot on a device whose config had just been lost, so the packaged
+# default is sedded to enable='0' -- the package stays, the schedule stays
+# off until the user turns it on in LuCI.
+if grep -q "^CONFIG_PACKAGE_luci-app-autoreboot=y" .config; then
+	git clone https://github.com/f8q8/luci-app-autoreboot /tmp/autoreboot-src
+	git -C /tmp/autoreboot-src checkout d211e5681093967015bf87167fd54a09f0727f3e
+	cp -a /tmp/autoreboot-src package/luci-app-autoreboot
+	[ "$(find package/luci-app-autoreboot/files -type f | wc -l)" -eq 4 ] || { echo "ERROR: autoreboot files/ layout changed (expected exactly 4 files)"; exit 1; }
+	for f in root/etc/config/autoreboot root/etc/init.d/autoreboot root/usr/lib/lua/luci/controller/autoreboot.lua root/usr/lib/lua/luci/model/cbi/autoreboot.lua; do
+		[ -f "package/luci-app-autoreboot/files/$f" ] || { echo "ERROR: autoreboot file missing: files/$f"; exit 1; }
+	done
+	chmod 755 package/luci-app-autoreboot/files/root/etc/init.d/autoreboot
+	sed -i "s/option enable '1'/option enable '0'/" package/luci-app-autoreboot/files/root/etc/config/autoreboot
+	grep -q "option enable '0'" package/luci-app-autoreboot/files/root/etc/config/autoreboot || { echo "ERROR: autoreboot default enable=0 did not apply"; exit 1; }
+	if grep -q "option enable '1'" package/luci-app-autoreboot/files/root/etc/config/autoreboot; then echo "ERROR: autoreboot config still contains enable '1'"; exit 1; fi
+	# Deps the Lua UI needs on ucode LuCI (f8q8 names NO deps at all).
+	sed -i 's|^\tPKGARCH:=all$|\tDEPENDS:=+luci-base +luci-compat\n\tPKGARCH:=all|' package/luci-app-autoreboot/Makefile
+	grep -q "DEPENDS:=+luci-base +luci-compat" package/luci-app-autoreboot/Makefile || { echo "ERROR: autoreboot DEPENDS fix did not apply"; exit 1; }
+	if grep -q "DEPENDS:=.*+cron" package/luci-app-autoreboot/Makefile; then echo "ERROR: autoreboot Makefile references +cron"; exit 1; fi
+	grep -q 'call BuildPackage' package/luci-app-autoreboot/Makefile || { echo "ERROR: autoreboot BuildPackage line missing"; exit 1; }
+	sed -i 's/_("Scheduled Reboot")/_("定时重启")/' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/controller/autoreboot.lua
+	grep -q '_("定时重启")' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/controller/autoreboot.lua || { echo "ERROR: autoreboot menu name fix did not apply"; exit 1; }
+	if grep -q 'Scheduled Reboot' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/controller/autoreboot.lua; then echo "ERROR: autoreboot controller still contains Scheduled Reboot"; exit 1; fi
+	sed -i 's|配置定时重启。|定时重启插件|' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua
+	grep -q '定时重启插件' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua || { echo "ERROR: autoreboot description fix did not apply"; exit 1; }
+	echo "autoreboot OK: f8q8/luci-app-autoreboot d211e56 in package/, default enable=0"
+fi
+
+# ---------------------------------------------------------------- 2. DTS + filogic.mk
+# The stock DTS chain is: mt7981b-xiaomi-mi-router-ax3000t.dts includes
+# mt7981b-xiaomi-mi-router-ax3000t.dtsi includes
+# mt7981b-xiaomi-mi-router-common.dtsi. The .dtsi files define NO ubi
+# partition at all (only BL2/Nvram/Bdata/Factory/FIP/crash/crash_log/KF);
+# the stock ubi_kernel/ubi split lives in the stock .dts only. The new DTS
+# therefore includes the .dtsi (NOT the stock .dts) and adds the single ubi
+# partition -- no /delete-node needed, no conflict possible. Verify that
+# premise in the runner before writing anything.
+DTSI="target/linux/mediatek/dts/mt7981b-xiaomi-mi-router-ax3000t.dtsi"
+[ -f "$DTSI" ] || { echo "ERROR: expected .dtsi missing: $DTSI (ImmortalWrt tree changed?)"; exit 1; }
+grep -q 'mt7981b-xiaomi-mi-router-common.dtsi' "$DTSI" || { echo "ERROR: $DTSI does not include the common .dtsi as expected"; exit 1; }
+if grep -q "partition@600000" "$DTSI" target/linux/mediatek/dts/mt7981b-xiaomi-mi-router-common.dtsi; then
+	echo "ERROR: a partition@600000 already exists in the .dtsi chain -- the single-ubi override would conflict"
+	exit 1
+fi
+echo ".dtsi check OK: $DTSI present, no partition@600000 in the .dtsi chain"
+
+DTS="target/linux/mediatek/dts/mt7981b-xiaomi-mi-router-ax3000t-112m-nmbm.dts"
+cat > "$DTS" <<'DTSEOF'
+// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+/dts-v1/;
+#include "mt7981b-xiaomi-mi-router-ax3000t.dtsi"
+/ {
+	model = "Xiaomi Mi Router AX3000T (112M UBI with NMBM-Enabled layout)";
+	compatible = "xiaomi,mi-router-ax3000t-112m-nmbm", "mediatek,mt7981";
+};
+&spi_nand {
+	mediatek,nmbm;
+	mediatek,bmt-max-ratio = <1>;
+	mediatek,bmt-max-reserved-blocks = <64>;
+};
+&partitions {
+	partition@600000 {
+		label = "ubi";
+		reg = <0x600000 0x7000000>;
+	};
+};
+DTSEOF
+[ -f "$DTS" ] || { echo "ERROR: new DTS not written: $DTS"; exit 1; }
+diff -u "$GITHUB_WORKSPACE/ax3000t-112m/mt7981b-xiaomi-mi-router-ax3000t-112m-nmbm.dts" "$DTS" || { echo "ERROR: written DTS differs from the repo reference copy"; exit 1; }
+grep -q 'reg = <0x600000 0x7000000>' "$DTS" || { echo "ERROR: DTS missing single-ubi reg"; exit 1; }
+grep -q 'compatible = "xiaomi,mi-router-ax3000t-112m-nmbm"' "$DTS" || { echo "ERROR: DTS missing new compatible"; exit 1; }
+echo "DTS OK: $DTS written, matches repo reference, single ubi 0x600000/0x7000000"
+
+# filogic.mk: insert the new device definition right after the stock
+# xiaomi_mi-router-ax3000t definition (anchor = its TARGET_DEVICES line,
+# which must occur exactly once). Python, not line numbers: the file moves.
+# NOTE on `$$$$`: this file's own factory.bin lines all spell it
+# `check-size $$$$(IMAGE_SIZE)` (5 occurrences: acelink_ew-7886cax,
+# cmcc_a10-stock, ...). The define block is evaluated twice, so four
+# dollars in the file become one at build time. The research report's
+# `$$` spelling comes from hanwckf's 21.02-era mt7981.mk, which is
+# evaluated once -- copying `$$` here would expand IMAGE_SIZE too early
+# (empty) and silently drop the 112MB size check. Match the file.
+python3 - <<'PYEOF' || { echo "ERROR: filogic.mk device insert failed"; exit 1; }
+path = 'target/linux/mediatek/image/filogic.mk'
+src = open(path).read()
+anchor = 'TARGET_DEVICES += xiaomi_mi-router-ax3000t\n'
+assert src.count(anchor) == 1, 'stock TARGET_DEVICES anchor count != 1: %d' % src.count(anchor)
+assert 'xiaomi_mi-router-ax3000t-112m-nmbm' not in src, 'new device already present in filogic.mk'
+block = '''
+define Device/xiaomi_mi-router-ax3000t-112m-nmbm
+  DEVICE_VENDOR := Xiaomi
+  DEVICE_MODEL := Mi Router AX3000T (112M UBI with NMBM-Enabled layout)
+  DEVICE_DTS := mt7981b-xiaomi-mi-router-ax3000t-112m-nmbm
+  DEVICE_DTS_DIR := ../dts
+  UBINIZE_OPTS := -E 5
+  BLOCKSIZE := 128k
+  PAGESIZE := 2048
+  DEVICE_PACKAGES := kmod-mt7981-firmware mt7981-wo-firmware
+  IMAGE_SIZE := 114688k
+  KERNEL_IN_UBI := 1
+  IMAGES += factory.bin
+  IMAGE/factory.bin := append-ubi | check-size $$$$(IMAGE_SIZE)
+  IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
+endef
+TARGET_DEVICES += xiaomi_mi-router-ax3000t-112m-nmbm
+'''
+src = src.replace(anchor, anchor + block, 1)
+open(path, 'w').write(src)
+print('filogic.mk insert OK')
+PYEOF
+grep -q '^define Device/xiaomi_mi-router-ax3000t-112m-nmbm$' target/linux/mediatek/image/filogic.mk || { echo "ERROR: new device define missing from filogic.mk"; exit 1; }
+grep -q '^TARGET_DEVICES += xiaomi_mi-router-ax3000t-112m-nmbm$' target/linux/mediatek/image/filogic.mk || { echo "ERROR: new TARGET_DEVICES line missing from filogic.mk"; exit 1; }
+grep -q 'DEVICE_DTS := mt7981b-xiaomi-mi-router-ax3000t-112m-nmbm' target/linux/mediatek/image/filogic.mk || { echo "ERROR: new DEVICE_DTS missing from filogic.mk"; exit 1; }
+grep -q 'IMAGE_SIZE := 114688k' target/linux/mediatek/image/filogic.mk || { echo "ERROR: IMAGE_SIZE 114688k missing from filogic.mk"; exit 1; }
+grep -q 'IMAGE/factory.bin := append-ubi | check-size \$\$\$\$(IMAGE_SIZE)' target/linux/mediatek/image/filogic.mk || { echo "ERROR: factory.bin check-size line missing/wrong escaping in filogic.mk"; exit 1; }
+grep -q 'IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata' target/linux/mediatek/image/filogic.mk || { echo "ERROR: sysupgrade.bin recipe missing from filogic.mk"; exit 1; }
+echo "filogic.mk OK: device xiaomi_mi-router-ax3000t-112m-nmbm defined, IMAGE_SIZE 114688k, factory.bin + sysupgrade.bin"
+
+# ---------------------------------------------------------------- 3. platform.sh
+# The new compatible must NOT be routed to the FIT branch (fit_do_upgrade,
+# used by xiaomi,mi-router-ax3000t-ubootmod) nor to the stock split-UBI
+# branch (CI_KERN_UBIPART=ubi_kernel). With neither match it falls through
+# to the default `*) nand_do_upgrade` case: kernel -> kernel UBI volume,
+# rootfs -> rootfs UBI volume. That is the whole point of the 112m layout.
+PLATFORM_SH=$(find target/linux/mediatek -path '*lib/upgrade/platform.sh' -type f | head -n1)
+[ -n "$PLATFORM_SH" ] || { echo "ERROR: platform.sh not found under target/linux/mediatek"; exit 1; }
+echo "platform.sh located: $PLATFORM_SH"
+grep -q 'fit_do_upgrade' "$PLATFORM_SH" || { echo "ERROR: platform.sh has no fit_do_upgrade (wrong file?)"; exit 1; }
+if grep -q 'xiaomi,mi-router-ax3000t-112m-nmbm' "$PLATFORM_SH"; then
+	echo "ERROR: new compatible already appears in platform.sh -- would need a routing decision, not a silent default"
+	exit 1
+fi
+grep -q 'xiaomi,mi-router-ax3000t-ubootmod' "$PLATFORM_SH" || { echo "ERROR: platform.sh missing the known ubootmod entry (wrong file?)"; exit 1; }
+grep -q 'nand_do_upgrade' "$PLATFORM_SH" || { echo "ERROR: platform.sh has no nand_do_upgrade default"; exit 1; }
+echo "platform.sh OK: new compatible matches no special branch, falls to default nand_do_upgrade (kernel/rootfs volumes)"
+
+# ---------------------------------------------------------------- 4. files overlay
+# The git Contents API cannot carry symlinks or exec bits, so the overlay is
+# copied plain and modes + the rc.d symlink are (re-)applied here, exactly
+# like the AX6000 DiyScript does for its own overlay.
+mkdir -p files/etc/openclash/config files/etc/openclash/core files/etc/rc.d
+cp -a "$GITHUB_WORKSPACE/Files-ax3000t-112m/." files/
+ln -sf ../init.d/sing-box files/etc/rc.d/S99sing-box
+chmod 755 files/etc/init.d/sing-box files/etc/uci-defaults/99-ax3000t-addr files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-warp-handshake-route files/etc/uci-defaults/zz-fix-openclash-keepd files/root/led-day.sh files/root/led-night.sh files/usr/bin/proxy-switch
+[ -L files/etc/rc.d/S99sing-box ] || { echo "ERROR: S99sing-box is not a symlink in tree files/"; exit 1; }
+[ "$(readlink files/etc/rc.d/S99sing-box)" = "../init.d/sing-box" ] || { echo "ERROR: S99sing-box symlink target wrong"; exit 1; }
+[ -x files/etc/init.d/sing-box ] || { echo "ERROR: sing-box init not executable in tree files/"; exit 1; }
+for f in usr/lib/lua/luci/controller/sing-box.lua usr/lib/lua/luci/view/sing-box/sing-box.htm etc/sing-box/config.json etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/sing-box/sub-refresh-cron.lua etc/config/sing-box etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-warp-handshake-route etc/uci-defaults/zz-fix-openclash-keepd lib/upgrade/keep.d/luci-app-openclash lib/upgrade/keep.d/sing-box usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch etc/openclash/GeoSite.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
+	[ -f "files/$f" ] || { echo "ERROR: overlay missing from tree files/: $f"; exit 1; }
+done
+for f in etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/openclash/GeoSite.dat etc/openclash/Country.mmdb; do
+	[ -s "files/$f" ] || { echo "ERROR: overlay file empty: $f"; exit 1; }
+done
+grep -q "192.168.2.6" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing LAN 192.168.2.6"; exit 1; }
+grep -q "192.168.2.6" files/etc/board.d/03_ax3000t_defaults || { echo "ERROR: board.d defaults missing LAN 192.168.2.6"; exit 1; }
+grep -Fq "0 4 * * * lua /etc/sing-box/sub-refresh-cron.lua" files/etc/crontabs/root || { echo "ERROR: crontab missing 04:00 sub-refresh line"; exit 1; }
+python3 -c "import json; json.load(open('files/etc/sing-box/config.json'))" || { echo "ERROR: sing-box starter config is not valid JSON"; exit 1; }
+# Repo config must stay keyless: no subscriptions / credentials in git.
+! grep -qi "subscription\|vless\|vmess\|trojan\|uuid\|password\|token\|private_key" files/etc/sing-box/config.json || { echo "ERROR: sing-box starter config in git contains credentials (must never enter the repo)"; exit 1; }
+echo "overlay OK: Files-ax3000t-112m/ in tree files/, key files present, LAN 192.168.2.6, starter config valid + keyless"
+
+# ---------------------------------------------------------------- 5. big binaries
+# sing-box-lx 1.14.6-lx.41 arm64 (Leadaxe/sing-box-lx fork; the MASQUE
+# outbound exists only in this fork). NOT vendored in git: fetched here at
+# build time, hash-verified twice (tarball SHA256, then binary size + SHA256).
+mkdir -p files/usr/bin
+SINGBOX_URL="https://github.com/Leadaxe/sing-box-lx/releases/download/v1.14.6-lx.41/sing-box-1.14.6-lx.41-linux-arm64.tar.gz"
+SINGBOX_TGZ_SHA256="ad15e7eb731e6a391ac62ae5df6db2f63944aa77cc3057a162a7e731f2b6e3e5"
+curl -fsSL -o sing-box-1.14.6-lx.41-linux-arm64.tar.gz "$SINGBOX_URL" || { echo "ERROR: sing-box download failed"; exit 1; }
+echo "$SINGBOX_TGZ_SHA256  sing-box-1.14.6-lx.41-linux-arm64.tar.gz" | sha256sum -c - || { echo "ERROR: sing-box .tar.gz SHA256 mismatch"; exit 1; }
+tar xzf sing-box-1.14.6-lx.41-linux-arm64.tar.gz sing-box-1.14.6-lx.41-linux-arm64/sing-box || { echo "ERROR: sing-box tar extract failed"; exit 1; }
+mv sing-box-1.14.6-lx.41-linux-arm64/sing-box files/usr/bin/sing-box || { echo "ERROR: sing-box move to tree files/ failed"; exit 1; }
+rm -rf sing-box-1.14.6-lx.41-linux-arm64 sing-box-1.14.6-lx.41-linux-arm64.tar.gz
+chmod 755 files/usr/bin/sing-box
+[ -x files/usr/bin/sing-box ] || { echo "ERROR: sing-box binary not executable in tree files/"; exit 1; }
+[ "$(stat -c%s files/usr/bin/sing-box)" -eq 77556296 ] || { echo "ERROR: sing-box binary size changed (expected 77556296)"; exit 1; }
+echo "bd5d5c72feaabcc0db71a51b9509ceea97590d87296c4a7ea3b9d0ceca330c7e  files/usr/bin/sing-box" | sha256sum -c - || { echo "ERROR: sing-box binary SHA256 mismatch"; exit 1; }
+if command -v file >/dev/null 2>&1; then
+	file files/usr/bin/sing-box | grep -q "ARM aarch64" || { echo "ERROR: sing-box is not ARM aarch64 ELF"; exit 1; }
+fi
+echo "sing-box OK: lx.41 binary 77556296 B, aarch64, SHA256 verified"
+
+# OpenClash Meta core (mihomo Prerelease-Alpha faf5a5e arm64). Same pattern:
+# fetched here, .gz SHA256 verified, then binary size + SHA256 + ELF arch.
+# The Prerelease-Alpha release prunes old assets, so this pin 404s once a
+# newer alpha lands -- if so, re-pin to the current alpha (verified locally
+# first) instead of chasing it daily.
+mkdir -p files/etc/openclash/core
+MIHOMO_URL="https://github.com/MetaCubeX/mihomo/releases/download/Prerelease-Alpha/mihomo-linux-arm64-alpha-faf5a5e.gz"
+MIHOMO_GZ_SHA256="23c0e18e57010c0e47761ee90fb047e2d9ceab4597ce5d889dd7c314beb81b1a"
+curl -fsSL -o mihomo-linux-arm64-alpha-faf5a5e.gz "$MIHOMO_URL" || { echo "ERROR: mihomo download failed"; exit 1; }
+echo "$MIHOMO_GZ_SHA256  mihomo-linux-arm64-alpha-faf5a5e.gz" | sha256sum -c - || { echo "ERROR: mihomo .gz SHA256 mismatch"; exit 1; }
+gzip -dc mihomo-linux-arm64-alpha-faf5a5e.gz > files/etc/openclash/core/clash_meta || { echo "ERROR: mihomo gunzip failed"; exit 1; }
+chmod 755 files/etc/openclash/core/clash_meta
+rm -f mihomo-linux-arm64-alpha-faf5a5e.gz
+[ -f files/etc/openclash/core/clash_meta ] || { echo "ERROR: clash_meta missing from tree files/"; exit 1; }
+[ -x files/etc/openclash/core/clash_meta ] || { echo "ERROR: clash_meta not executable in tree files/"; exit 1; }
+[ "$(wc -c < files/etc/openclash/core/clash_meta)" -eq 57409662 ] || { echo "ERROR: clash_meta size changed (expected 57409662)"; exit 1; }
+echo "b62d75282a78c2c7cf324c952ac3bc370f39e2be92f7ef1cca650eeca7086957  files/etc/openclash/core/clash_meta" | sha256sum -c - || { echo "ERROR: clash_meta SHA256 mismatch"; exit 1; }
+file files/etc/openclash/core/clash_meta | grep -q "ARM aarch64" || { echo "ERROR: clash_meta is not ARM aarch64 ELF"; exit 1; }
+file files/etc/openclash/core/clash_meta | grep -q "ELF 64-bit" || { echo "ERROR: clash_meta is not 64-bit ELF"; exit 1; }
+echo "clash_meta OK: 57409662 B, aarch64 ELF, SHA256 verified"
+
+echo "=== AX3000T-112m DiyScript done: DTS + filogic.mk + platform.sh + overlay + 2 binaries all verified ==="
