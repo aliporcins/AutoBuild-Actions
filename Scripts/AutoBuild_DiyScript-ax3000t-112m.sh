@@ -217,11 +217,11 @@ echo "platform.sh OK: new compatible matches no special branch, falls to default
 mkdir -p files/etc/openclash/config files/etc/openclash/core files/etc/rc.d
 cp -a "$GITHUB_WORKSPACE/Files-ax3000t-112m/." files/
 ln -sf ../init.d/sing-box files/etc/rc.d/S99sing-box
-chmod 755 files/etc/init.d/sing-box files/etc/uci-defaults/99-ax3000t-addr files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-warp-handshake-route files/etc/uci-defaults/zz-fix-openclash-keepd files/etc/uci-defaults/99-roaming files/root/led-day.sh files/root/led-night.sh files/usr/bin/proxy-switch
+chmod 755 files/etc/init.d/sing-box files/etc/uci-defaults/99-ax3000t-addr files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-warp-handshake-route files/etc/uci-defaults/zz-fix-openclash-keepd files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/root/led-day.sh files/root/led-night.sh files/usr/bin/proxy-switch
 [ -L files/etc/rc.d/S99sing-box ] || { echo "ERROR: S99sing-box is not a symlink in tree files/"; exit 1; }
 [ "$(readlink files/etc/rc.d/S99sing-box)" = "../init.d/sing-box" ] || { echo "ERROR: S99sing-box symlink target wrong"; exit 1; }
 [ -x files/etc/init.d/sing-box ] || { echo "ERROR: sing-box init not executable in tree files/"; exit 1; }
-for f in usr/lib/lua/luci/controller/sing-box.lua usr/lib/lua/luci/view/sing-box/sing-box.htm etc/sing-box/config.json etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/sing-box/sub-refresh-cron.lua etc/config/sing-box etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-warp-handshake-route etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/99-roaming etc/config/usteer lib/upgrade/keep.d/luci-app-openclash lib/upgrade/keep.d/sing-box usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch etc/openclash/GeoSite.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
+for f in usr/lib/lua/luci/controller/sing-box.lua usr/lib/lua/luci/view/sing-box/sing-box.htm etc/sing-box/config.json etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/sing-box/sub-refresh-cron.lua etc/config/sing-box etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-warp-handshake-route etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/config/usteer lib/upgrade/keep.d/luci-app-openclash lib/upgrade/keep.d/sing-box usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch etc/openclash/GeoSite.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay missing from tree files/: $f"; exit 1; }
 done
 for f in etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/openclash/GeoSite.dat etc/openclash/Country.mmdb; do
@@ -236,6 +236,17 @@ python3 -c "import json; json.load(open('files/etc/sing-box/config.json'))" || {
 # bands (802.11r + usteer require the same SSID on every radio).
 grep -q "ieee80211r" files/etc/uci-defaults/99-roaming || { echo "ERROR: 99-roaming missing ieee80211r"; exit 1; }
 sh -n files/etc/uci-defaults/99-roaming || { echo "ERROR: 99-roaming fails shell syntax check"; exit 1; }
+# No-kick (2026-12-02): 10-year max_inactivity + disassoc_low_ack=0.
+# NEVER max_inactivity=0 (0-second timeout = instant kick, 2026-12-02 AX6000 outage).
+grep -q "max_inactivity=315360000" files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick missing max_inactivity=315360000"; exit 1; }
+grep -q "disassoc_low_ack=0" files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick missing disassoc_low_ack=0"; exit 1; }
+! grep -q "max_inactivity=0" files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick must never set max_inactivity=0 (instant kick)"; exit 1; }
+sh -n files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick fails shell syntax check"; exit 1; }
+# AI button + apro green badge (2026-12-02): live controller/view sync.
+grep -q "route-ai" files/usr/lib/lua/luci/controller/sing-box.lua || { echo "ERROR: sing-box controller missing route-ai (AI button sync)"; exit 1; }
+grep -q "ai_ensure_selector" files/usr/lib/lua/luci/controller/sing-box.lua || { echo "ERROR: sing-box controller missing ai_ensure_selector"; exit 1; }
+grep -q "sbSetAI" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing sbSetAI (AI button)"; exit 1; }
+grep -q "66bb6a" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing apro green badge 66bb6a"; exit 1; }
 grep -Fq "list ssid_list 'AX3000T'" files/etc/config/usteer || { echo "ERROR: usteer config missing ssid_list AX3000T"; exit 1; }
 grep -q "option enabled '1'" files/etc/config/usteer || { echo "ERROR: usteer config missing enabled=1"; exit 1; }
 grep -q "ssid='AX3000T'" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing shared SSID AX3000T"; exit 1; }
