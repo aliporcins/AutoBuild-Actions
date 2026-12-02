@@ -217,11 +217,11 @@ echo "platform.sh OK: new compatible matches no special branch, falls to default
 mkdir -p files/etc/openclash/config files/etc/openclash/core files/etc/rc.d
 cp -a "$GITHUB_WORKSPACE/Files-ax3000t-112m/." files/
 ln -sf ../init.d/sing-box files/etc/rc.d/S99sing-box
-chmod 755 files/etc/init.d/sing-box files/etc/uci-defaults/99-ax3000t-addr files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-warp-handshake-route files/etc/uci-defaults/zz-fix-openclash-keepd files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/root/led-day.sh files/root/led-night.sh files/usr/bin/proxy-switch
+chmod 755 files/etc/init.d/sing-box files/etc/uci-defaults/99-ax3000t-addr files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-warp-handshake-route files/etc/uci-defaults/zz-fix-openclash-keepd files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/etc/uci-defaults/99-defaults-off files/root/led-day.sh files/root/led-night.sh files/usr/bin/proxy-switch
 [ -L files/etc/rc.d/S99sing-box ] || { echo "ERROR: S99sing-box is not a symlink in tree files/"; exit 1; }
 [ "$(readlink files/etc/rc.d/S99sing-box)" = "../init.d/sing-box" ] || { echo "ERROR: S99sing-box symlink target wrong"; exit 1; }
 [ -x files/etc/init.d/sing-box ] || { echo "ERROR: sing-box init not executable in tree files/"; exit 1; }
-for f in usr/lib/lua/luci/controller/sing-box.lua usr/lib/lua/luci/view/sing-box/sing-box.htm etc/sing-box/config.json etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/sing-box/sub-refresh-cron.lua etc/config/sing-box etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-warp-handshake-route etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/config/usteer lib/upgrade/keep.d/luci-app-openclash lib/upgrade/keep.d/sing-box usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch etc/openclash/GeoSite.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
+for f in usr/lib/lua/luci/controller/sing-box.lua usr/lib/lua/luci/view/sing-box/sing-box.htm etc/sing-box/config.json etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/sing-box/sub-refresh-cron.lua etc/config/sing-box etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-warp-handshake-route etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/config/usteer lib/upgrade/keep.d/luci-app-openclash lib/upgrade/keep.d/sing-box usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch etc/openclash/GeoSite.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay missing from tree files/: $f"; exit 1; }
 done
 for f in etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/openclash/GeoSite.dat etc/openclash/Country.mmdb; do
@@ -229,7 +229,9 @@ for f in etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geos
 done
 grep -q "192.168.2.6" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing LAN 192.168.2.6"; exit 1; }
 grep -q "192.168.2.6" files/etc/board.d/03_ax3000t_defaults || { echo "ERROR: board.d defaults missing LAN 192.168.2.6"; exit 1; }
-grep -Fq "0 4 * * * lua /etc/sing-box/sub-refresh-cron.lua" files/etc/crontabs/root || { echo "ERROR: crontab missing 04:00 sub-refresh line"; exit 1; }
+# 04:00 sub-refresh cron removed by default (2026-12-02: no subscriptions on
+# this box to refresh). The .lua helper stays in the image for manual refresh.
+! grep -Fq "0 4 * * * lua /etc/sing-box/sub-refresh-cron.lua" files/etc/crontabs/root || { echo "ERROR: crontab must not contain 04:00 sub-refresh line (removed 2026-12-02)"; exit 1; }
 python3 -c "import json; json.load(open('files/etc/sing-box/config.json'))" || { echo "ERROR: sing-box starter config is not valid JSON"; exit 1; }
 # Roaming (2026-12-02): 802.11r/k/v script + usteer config must be in the
 # image, and the factory WiFi must use one shared SSID 'AX3000T' on both
@@ -247,6 +249,14 @@ grep -q "route-ai" files/usr/lib/lua/luci/controller/sing-box.lua || { echo "ERR
 grep -q "ai_ensure_selector" files/usr/lib/lua/luci/controller/sing-box.lua || { echo "ERROR: sing-box controller missing ai_ensure_selector"; exit 1; }
 grep -q "sbSetAI" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing sbSetAI (AI button)"; exit 1; }
 grep -q "66bb6a" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing apro green badge 66bb6a"; exit 1; }
+# Defaults-off (2026-12-02): openclash/miniupnpd/etherwake autostart OFF.
+grep -q "openclash" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing openclash"; exit 1; }
+grep -q "miniupnpd" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing miniupnpd"; exit 1; }
+grep -q "etherwake" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing etherwake"; exit 1; }
+sh -n files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off fails shell syntax check"; exit 1; }
+# sing-box enabled gate (2026-12-02 R1 rework): the init must keep it,
+# otherwise enabled=0 no longer blocks autostart (AX6000 verify FAIL section 0).
+grep -q 'config_get_bool enabled "main" "enabled" "0"' files/etc/init.d/sing-box || { echo "ERROR: sing-box init missing enabled gate"; exit 1; }
 grep -Fq "list ssid_list 'AX3000T'" files/etc/config/usteer || { echo "ERROR: usteer config missing ssid_list AX3000T"; exit 1; }
 grep -q "option enabled '1'" files/etc/config/usteer || { echo "ERROR: usteer config missing enabled=1"; exit 1; }
 grep -q "ssid='AX3000T'" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing shared SSID AX3000T"; exit 1; }
