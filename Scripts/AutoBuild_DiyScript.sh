@@ -366,6 +366,10 @@ PYEOF
 	# NEVER max_inactivity=0 (0-second timeout = instant kick, 2026-12-02
 	# AX6000 outage); the script carries a fail-closed grep for it below.
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/99-wifi-no-kick" files/etc/uci-defaults/99-wifi-no-kick
+	# Defaults-off (2026-12-02): openclash/miniupnpd/etherwake autostart OFF
+	# at first boot (services the user closed on 2026-12-02); sing-box is
+	# NOT in that script, it keeps its S99 link + enabled gate instead.
+	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/99-defaults-off" files/etc/uci-defaults/99-defaults-off
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/config/usteer" files/etc/config/usteer
 	# LuCI status patch (2026-12-02): System table Temperature + CPU
 	# frequency rows (upstream Master has neither; the 24.10 rows came
@@ -379,8 +383,8 @@ PYEOF
 	# pbr split-tunnel config + China-list user file were removed with
 	# WireGuard/pbr -- AX6000 is a pure AP now.)
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/config/wireless" files/etc/config/wireless
-	chmod 755 files/root/led-night.sh files/root/led-day.sh files/etc/uci-defaults/99-set-timezone files/etc/uci-defaults/99-firstboot-init files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick
-	for f in root/led-night.sh root/led-day.sh etc/crontabs/root etc/uci-defaults/99-set-timezone etc/uci-defaults/99-firstboot-init etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/config/usteer etc/config/wireless www/luci-static/resources/view/status/include/10_system.js usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json; do
+	chmod 755 files/root/led-night.sh files/root/led-day.sh files/etc/uci-defaults/99-set-timezone files/etc/uci-defaults/99-firstboot-init files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/etc/uci-defaults/99-defaults-off
+	for f in root/led-night.sh root/led-day.sh etc/crontabs/root etc/uci-defaults/99-set-timezone etc/uci-defaults/99-firstboot-init etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/config/usteer etc/config/wireless www/luci-static/resources/view/status/include/10_system.js usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json; do
 		[ -f "files/$f" ] || { echo "ERROR: LED/timezone overlay missing from tree files/: $f"; exit 1; }
 	done
 	[ -x files/root/led-night.sh ] || { echo "ERROR: led-night.sh not executable in tree files/"; exit 1; }
@@ -390,10 +394,10 @@ PYEOF
 	[ -x files/etc/uci-defaults/99-dns-fallback ] || { echo "ERROR: 99-dns-fallback not executable in tree files/"; exit 1; }
 	[ "$(wc -l < files/root/led-night.sh)" -eq 7 ] || { echo "ERROR: led-night.sh line count changed (expected 7)"; exit 1; }
 	[ "$(wc -l < files/root/led-day.sh)" -eq 2 ] || { echo "ERROR: led-day.sh line count changed (expected 2)"; exit 1; }
-	[ "$(wc -l < files/etc/crontabs/root)" -eq 3 ] || { echo "ERROR: crontab line count changed (expected 3)"; exit 1; }
+	[ "$(wc -l < files/etc/crontabs/root)" -eq 2 ] || { echo "ERROR: crontab line count changed (expected 2: LED night/day only, 04:00 sub-refresh removed 2026-12-02)"; exit 1; }
 	grep -Fq "0 22 * * * /root/led-night.sh" files/etc/crontabs/root || { echo "ERROR: crontab missing 22:00 night line"; exit 1; }
 	grep -Fq "0 7 * * * /root/led-day.sh" files/etc/crontabs/root || { echo "ERROR: crontab missing 07:00 day line"; exit 1; }
-	grep -Fq "0 4 * * * lua /etc/sing-box/sub-refresh-cron.lua" files/etc/crontabs/root || { echo "ERROR: crontab missing 04:00 sub-refresh line"; exit 1; }
+	! grep -Fq "0 4 * * * lua /etc/sing-box/sub-refresh-cron.lua" files/etc/crontabs/root || { echo "ERROR: crontab must not contain 04:00 sub-refresh line (removed 2026-12-02)"; exit 1; }
 	grep -q "blue:power" files/root/led-night.sh || { echo "ERROR: led-night.sh missing blue:power"; exit 1; }
 	grep -q "blue:power" files/root/led-day.sh || { echo "ERROR: led-day.sh missing blue:power"; exit 1; }
 	grep -q "timezone='CST-8'" files/etc/uci-defaults/99-set-timezone || { echo "ERROR: timezone script missing CST-8"; exit 1; }
@@ -428,6 +432,14 @@ PYEOF
 	grep -q "ai_ensure_selector" files/usr/lib/lua/luci/controller/sing-box.lua || { echo "ERROR: sing-box controller missing ai_ensure_selector"; exit 1; }
 	grep -q "sbSetAI" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing sbSetAI (AI button)"; exit 1; }
 	grep -q "66bb6a" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing apro green badge 66bb6a"; exit 1; }
+	# Defaults-off (2026-12-02): openclash/miniupnpd/etherwake autostart OFF.
+	grep -q "openclash" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing openclash"; exit 1; }
+	grep -q "miniupnpd" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing miniupnpd"; exit 1; }
+	grep -q "etherwake" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing etherwake"; exit 1; }
+	sh -n files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off fails shell syntax check"; exit 1; }
+	# sing-box enabled gate (2026-12-02 R1 rework): the init must keep it,
+	# otherwise enabled=0 no longer blocks autostart (verify FAIL section 0).
+	grep -q 'config_get_bool enabled "main" "enabled" "0"' files/etc/init.d/sing-box || { echo "ERROR: sing-box init missing enabled gate"; exit 1; }
 	grep -Fq "list ssid_list 'AX6000'" files/etc/config/usteer || { echo "ERROR: usteer config missing ssid_list AX6000"; exit 1; }
 	grep -q "option enabled '1'" files/etc/config/usteer || { echo "ERROR: usteer config missing enabled=1"; exit 1; }
 	# LuCI status patch (2026-12-02): Temperature + CPU frequency rows.

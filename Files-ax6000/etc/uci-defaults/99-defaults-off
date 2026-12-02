@@ -1,0 +1,38 @@
+#!/bin/sh
+# 99-defaults-off - default OFF for services the user closed on 2026-12-02.
+# Idempotent. Runs at first boot (START=10), before rc.d services start.
+#
+# Placement (Files overlay): files/etc/uci-defaults/99-defaults-off
+# Mode: 0644 is enough - /etc/init.d/boot SOURCES uci-defaults scripts
+#   (( . "./$file" ) && rm -f "$file"), exec bit is NOT required.
+#   0755 also works. The file is deleted after a successful (exit 0) run.
+#
+# Services disabled here (their /etc/rc.d autostart links are removed, so a
+# fresh flash has them OFF by default; the user can re-enable any of them
+# in LuCI, which re-creates the link):
+#   openclash  - S99 link was in the image although its config enable='0'
+#                already gated the start; the init still ran once per boot.
+#   miniupnpd  - autostart was on in the image.
+#   etherwake  - S60 link was in the image (dead config: only a fake example
+#                target, no real target); autostart was on.
+#
+# sing-box is deliberately NOT handled here: it keeps its S99 link and is
+# gated by the `enabled` option in /etc/config/sing-box (the enabled gate
+# in /etc/init.d/sing-box start_service, restored 2026-12-02 R1). Disabling
+# its init would remove the link, so a later panel enable (enabled=1)
+# would start it on demand but NOT at the next boot. The gate preserves
+# the panel's enable semantics.
+#
+# The 04:00 subscription-refresh cron is dropped as well (the baked
+# crontab no longer contains it). The sed line below is only a safety net
+# for a sysupgrade-preserved crontab that still has the line; it is a
+# no-op when the line is already absent. The .lua helper file itself
+# stays in the image (manual refresh in the panel still uses it).
+
+for svc in openclash miniupnpd etherwake; do
+	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable
+done
+
+[ -f /etc/crontabs/root ] && sed -i '/sub-refresh-cron\.lua/d' /etc/crontabs/root
+
+exit 0
