@@ -217,11 +217,11 @@ echo "platform.sh OK: new compatible matches no special branch, falls to default
 mkdir -p files/etc/openclash/config files/etc/openclash/core files/etc/rc.d
 cp -a "$GITHUB_WORKSPACE/Files-ax3000t-112m/." files/
 ln -sf ../init.d/sing-box files/etc/rc.d/S99sing-box
-chmod 755 files/etc/init.d/sing-box files/etc/uci-defaults/99-ax3000t-addr files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-warp-handshake-route files/etc/uci-defaults/zz-fix-openclash-keepd files/root/led-day.sh files/root/led-night.sh files/usr/bin/proxy-switch
+chmod 755 files/etc/init.d/sing-box files/etc/uci-defaults/99-ax3000t-addr files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-warp-handshake-route files/etc/uci-defaults/zz-fix-openclash-keepd files/etc/uci-defaults/99-roaming files/root/led-day.sh files/root/led-night.sh files/usr/bin/proxy-switch
 [ -L files/etc/rc.d/S99sing-box ] || { echo "ERROR: S99sing-box is not a symlink in tree files/"; exit 1; }
 [ "$(readlink files/etc/rc.d/S99sing-box)" = "../init.d/sing-box" ] || { echo "ERROR: S99sing-box symlink target wrong"; exit 1; }
 [ -x files/etc/init.d/sing-box ] || { echo "ERROR: sing-box init not executable in tree files/"; exit 1; }
-for f in usr/lib/lua/luci/controller/sing-box.lua usr/lib/lua/luci/view/sing-box/sing-box.htm etc/sing-box/config.json etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/sing-box/sub-refresh-cron.lua etc/config/sing-box etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-warp-handshake-route etc/uci-defaults/zz-fix-openclash-keepd lib/upgrade/keep.d/luci-app-openclash lib/upgrade/keep.d/sing-box usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch etc/openclash/GeoSite.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
+for f in usr/lib/lua/luci/controller/sing-box.lua usr/lib/lua/luci/view/sing-box/sing-box.htm etc/sing-box/config.json etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/sing-box/sub-refresh-cron.lua etc/config/sing-box etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-warp-handshake-route etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/99-roaming etc/config/usteer lib/upgrade/keep.d/luci-app-openclash lib/upgrade/keep.d/sing-box usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch etc/openclash/GeoSite.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay missing from tree files/: $f"; exit 1; }
 done
 for f in etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/openclash/GeoSite.dat etc/openclash/Country.mmdb; do
@@ -231,6 +231,18 @@ grep -q "192.168.2.6" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 9
 grep -q "192.168.2.6" files/etc/board.d/03_ax3000t_defaults || { echo "ERROR: board.d defaults missing LAN 192.168.2.6"; exit 1; }
 grep -Fq "0 4 * * * lua /etc/sing-box/sub-refresh-cron.lua" files/etc/crontabs/root || { echo "ERROR: crontab missing 04:00 sub-refresh line"; exit 1; }
 python3 -c "import json; json.load(open('files/etc/sing-box/config.json'))" || { echo "ERROR: sing-box starter config is not valid JSON"; exit 1; }
+# Roaming (2026-12-02): 802.11r/k/v script + usteer config must be in the
+# image, and the factory WiFi must use one shared SSID 'AX3000T' on both
+# bands (802.11r + usteer require the same SSID on every radio).
+grep -q "ieee80211r" files/etc/uci-defaults/99-roaming || { echo "ERROR: 99-roaming missing ieee80211r"; exit 1; }
+sh -n files/etc/uci-defaults/99-roaming || { echo "ERROR: 99-roaming fails shell syntax check"; exit 1; }
+grep -Fq "list ssid_list 'AX3000T'" files/etc/config/usteer || { echo "ERROR: usteer config missing ssid_list AX3000T"; exit 1; }
+grep -q "option enabled '1'" files/etc/config/usteer || { echo "ERROR: usteer config missing enabled=1"; exit 1; }
+grep -q "ssid='AX3000T'" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing shared SSID AX3000T"; exit 1; }
+! grep -q "ssid='2.4G'\|ssid='5G'" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr still has per-band SSID"; exit 1; }
+grep -q "ntp.tencent.com" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing NTP ntp.tencent.com"; exit 1; }
+grep -q "ntp1.aliyun.com" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing NTP ntp1.aliyun.com"; exit 1; }
+grep -q "ntp.ntsc.ac.cn" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing NTP ntp.ntsc.ac.cn"; exit 1; }
 # Repo config must stay keyless: no subscriptions / credentials in git.
 ! grep -qi "subscription\|vless\|vmess\|trojan\|uuid\|password\|token\|private_key" files/etc/sing-box/config.json || { echo "ERROR: sing-box starter config in git contains credentials (must never enter the repo)"; exit 1; }
 echo "overlay OK: Files-ax3000t-112m/ in tree files/, key files present, LAN 192.168.2.6, starter config valid + keyless"

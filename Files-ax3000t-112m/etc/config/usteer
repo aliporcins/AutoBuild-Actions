@@ -1,0 +1,93 @@
+# /etc/config/usteer - Xiaomi AX3000T (ImmortalWrt 24.10, single AP, 2 radios)
+# Placement (Files overlay): files/etc/config/usteer  (mode 0644)
+# This REPLACES the usteer package's shipped default file (overlay files
+# win over package files at image build). Only options that differ from
+# usteerd's compiled-in defaults (usteer/main.c usteer_init_defaults())
+# or that must be explicit are listed; everything else keeps its default.
+# Reference for every option: the shipped file's comments + init.d
+# (files/etc/init.d/usteer uci_usteer() enumerates exactly which options
+# are forwarded to usteerd - anything not in that list is silently ignored).
+#
+# SSID list MUST match the wifi SSID(s). Band steering only steers between
+# BSSes with the SAME ssid (usteer band_steering.c: strcmp on ssid, target
+# must be >= 4000 MHz). AX3000T uses one SSID on both bands, so one entry.
+
+config usteer
+	# The network interface for inter-AP communication (lan = br-lan).
+	option network 'lan'
+
+	# Log to syslog (0/1). Shipped default 1.
+	option syslog '1'
+
+	# Disable network communication with other APs (0/1). 0 = keep the
+	# inter-AP channel open (harmless with no peers, and keeps the door
+	# open for a second AP later). Set 1 only if this AP will never peer.
+	option local_mode '0'
+
+	# Use IPv6 for remote exchange. 0 = IPv4.
+	option ipv6 '0'
+
+	# Log verbosity: 0 fatal, 1 info, 2 verbose, 3+ debug. Shipped 2.
+	option debug_level '2'
+
+	# Master switch read by /etc/init.d/usteer start_service():
+	# ENABLED defaults to 1 when unset, but set it explicitly.
+	# NOTE: there is no 'disabled' option for usteer - do not add one.
+	option enabled '1'
+
+	# Max time (ms) a station may be blocked by a policy decision.
+	# Default 30000 (usteer_init_defaults).
+	option sta_block_timeout '30000'
+
+	# Max neighbor reports per node. Default 8.
+	option max_neighbor_reports '8'
+
+	# Min STA-count delta between bands before the band-steering policy
+	# is active. Default 5 - too high for a home AP (e.g. 2 STAs on
+	# 2.4G vs 0 on 5G = delta 2 < 5, steering never fires). 0 = always.
+	option band_steering_threshold '0'
+
+	# Reject assoc requests for steering (0/1). Default 0. This is the
+	# core "prefer 5 GHz at join": a dual-band client trying 2.4 GHz is
+	# refused until it comes up on 5 GHz. Set 1.
+	option assoc_steering '1'
+
+	# Ignore probe requests for steering (0/1). Default 0. Leave 0:
+	# probe steering can delay discovery of 2.4 GHz-only devices.
+	option probe_steering '0'
+
+	# Min signal-strength difference (dB) before AP steering is active.
+	# Default 0 = DISABLED - steering does nothing unless this is > 0.
+	# OpenWrt wiki minimal value: 8.
+	option signal_diff_threshold '8'
+
+	# Min SNR/signal (dBm) before triggering client scans for roaming.
+	# Default 0 = off. OpenWrt wiki minimal value: -65.
+	option roam_scan_snr '-65'
+
+	# Aggressiveness of BSS-transition-requests: 0 none, 1 passive,
+	# 2 disassoc-imminent, 3 + timer, 4 + forced disassoc. Default 3.
+	# Stay at 3; go to 4 only for a specific client that ignores requests.
+	option aggressiveness '3'
+
+	# Try to steer clients to a higher band every n ms. 0 = disabled.
+	# Default 30000. Keep 30000.
+	option band_steering_interval '30000'
+
+	# Min SNR/signal a device must hold to be steered up to 5 GHz.
+	# Default -60 (strict). -70 is the common home value: steers up
+	# while 5 GHz is still usable, avoids stranding edge clients on 2.4G.
+	option band_steering_min_snr '-70'
+
+	# SNR advantage the target must have over the signal at connect
+	# time, to avoid roaming/band-steering fights. Default 5. 0 disables.
+	option band_steering_signal_threshold '5'
+
+	# No load-based kicking on a single home AP (defaults: 0 / 75% /
+	# 10 s / 10 clients). Leave disabled.
+	option load_kick_enabled '0'
+
+	# SSIDs steering applies to. Empty/missing is ambiguous across
+	# usteer versions, so list them explicitly. One entry: both bands
+	# share this SSID, which is what makes band steering possible.
+	list ssid_list 'AX3000T'

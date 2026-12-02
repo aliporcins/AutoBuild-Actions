@@ -41,18 +41,29 @@ if [ "$TZ" = "UTC" ]; then
 elif [ "$TZ" = "CST-8" ] && [ -z "$ZONENAME" ]; then
 	uci set system.@system[0].zonename='Asia/Shanghai'
 fi
+
+# NTP: China servers (2026-12-02 roaming build). Replace the default
+# pool servers with the three required ones. (The board.json default on
+# this target is already Chinese; set explicitly so the requirement is
+# met regardless of the base default.) config_generate runs before
+# uci-defaults, so the system.ntp section exists here.
+uci -q delete system.ntp.server
+uci -q add_list system.ntp.server='ntp.tencent.com'
+uci -q add_list system.ntp.server='ntp1.aliyun.com'
+uci -q add_list system.ntp.server='ntp.ntsc.ac.cn'
 uci commit system
 uci commit network
 
-# WiFi: enable all radios, per-band SSID + channel, WPA2 (psk2).
+# WiFi: enable all radios, ONE shared SSID 'AX3000T' on both bands +
+# channel, WPA2 (psk2). (2026-12-02: merged from per-band '2.4G'/'5G'
+# so 802.11r fast roaming + usteer band steering work across bands;
+# both require the same SSID on every radio.)
 # Only while the WiFi is still factory-open (no encryption set). If the
 # user already set a password (psk2), leave the whole wireless config
 # alone -- a preserved sysupgrade must never be overwritten.
-# Same SSID scheme as the AX6000 (user asked for one set for both
-# houses); the password is NOT baked in -- set it in LuCI after
-# flashing.
-#   2.4G radio (band 2g): SSID '2.4G', channel 1
-#   5G radio   (band 5g): SSID '5G',   channel 36
+# The password is NOT baked in -- set it in LuCI after flashing.
+#   2.4G radio (band 2g): SSID 'AX3000T', channel 1
+#   5G radio   (band 5g): SSID 'AX3000T', channel 36
 # AX3000T (MT7981) has 2 radios, not 3; radio names are discovered
 # dynamically and the band is read from each wifi-device section.
 # First-boot quirk (same as AX6000): the wireless config may not
@@ -82,11 +93,8 @@ if [ "$WIFI_FACTORY" = "1" ] && uci show wireless 2>/dev/null | grep -q "=wifi-d
 	for iface in $(uci show wireless 2>/dev/null | sed -n "s/^wireless\.\\([^.]*\\)=wifi-iface/\\1/p"); do
 		dev=$(uci get wireless."$iface".device 2>/dev/null)
 		band=$(uci get wireless."$dev".band 2>/dev/null)
-		case "$band" in
-			2g) ssid='2.4G' ;;
-			5g) ssid='5G' ;;
-			*)  ssid='AX3000T' ;;
-		esac
+		# One shared SSID on every band (802.11r + usteer requirement).
+		ssid='AX3000T'
 		uci set wireless."$iface".ssid="$ssid"
 		uci set wireless."$iface".encryption='psk2'
 		# No 'key' option on purpose: the user sets the WiFi
