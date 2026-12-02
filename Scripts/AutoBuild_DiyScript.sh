@@ -461,19 +461,11 @@ PYEOF
 	grep -q "disassoc_low_ack=0" files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick missing disassoc_low_ack=0"; exit 1; }
 	! grep -q "max_inactivity=0" files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick must never set max_inactivity=0 (instant kick)"; exit 1; }
 	sh -n files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick fails shell syntax check"; exit 1; }
-	# AI button + apro green badge (2026-12-02): live controller/view sync.
-	grep -q "route-ai" files/usr/lib/lua/luci/controller/sing-box.lua || { echo "ERROR: sing-box controller missing route-ai (AI button sync)"; exit 1; }
-	grep -q "ai_ensure_selector" files/usr/lib/lua/luci/controller/sing-box.lua || { echo "ERROR: sing-box controller missing ai_ensure_selector"; exit 1; }
-	grep -q "sbSetAI" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing sbSetAI (AI button)"; exit 1; }
-	grep -q "66bb6a" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing apro green badge 66bb6a"; exit 1; }
 	# Defaults-off (2026-12-02): openclash/miniupnpd/etherwake autostart OFF.
 	grep -q "openclash" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing openclash"; exit 1; }
 	grep -q "miniupnpd" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing miniupnpd"; exit 1; }
 	grep -q "etherwake" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing etherwake"; exit 1; }
 	sh -n files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off fails shell syntax check"; exit 1; }
-	# sing-box enabled gate (2026-12-02 R1 rework): the init must keep it,
-	# otherwise enabled=0 no longer blocks autostart (verify FAIL section 0).
-	grep -q 'config_get_bool enabled "main" "enabled" "0"' files/etc/init.d/sing-box || { echo "ERROR: sing-box init missing enabled gate"; exit 1; }
 	grep -Fq "list ssid_list 'AX6000'" files/etc/config/usteer || { echo "ERROR: usteer config missing ssid_list AX6000"; exit 1; }
 	grep -q "option enabled '1'" files/etc/config/usteer || { echo "ERROR: usteer config missing enabled=1"; exit 1; }
 	# LuCI status patch (2026-12-02): Temperature + CPU frequency rows.
@@ -733,6 +725,19 @@ PYEOF
 	done
 	[ -x files/usr/bin/sing-box ] || { echo "ERROR: sing-box binary not executable in tree files/"; exit 1; }
 	[ -x files/etc/init.d/sing-box ] || { echo "ERROR: sing-box init not executable in tree files/"; exit 1; }
+	# sing-box content gates (moved here 2026-12-02, run 46874974638):
+	# the controller/view/init exist under files/ only AFTER the cp -a
+	# overlay copy above; the old position (before the copy) failed every
+	# run with grep ENOENT. Keep these gates AFTER the copy and BEFORE
+	# the WARP injection below (keyless checks stay first).
+	# AI button + apro green badge (2026-12-02): live controller/view sync.
+	grep -q "route-ai" files/usr/lib/lua/luci/controller/sing-box.lua || { echo "ERROR: sing-box controller missing route-ai (AI button sync)"; exit 1; }
+	grep -q "ai_ensure_selector" files/usr/lib/lua/luci/controller/sing-box.lua || { echo "ERROR: sing-box controller missing ai_ensure_selector"; exit 1; }
+	grep -q "sbSetAI" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing sbSetAI (AI button)"; exit 1; }
+	grep -q "66bb6a" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing apro green badge 66bb6a"; exit 1; }
+	# sing-box enabled gate (2026-12-02 R1 rework): the init must keep it,
+	# otherwise enabled=0 no longer blocks autostart (verify FAIL section 0).
+	grep -q 'config_get_bool enabled "main" "enabled" "0"' files/etc/init.d/sing-box || { echo "ERROR: sing-box init missing enabled gate"; exit 1; }
 	[ "$(stat -c%s files/usr/bin/sing-box)" -eq 77453480 ] || { echo "ERROR: sing-box binary size changed (expected 77453480)"; exit 1; }
 	[ "$(sha256sum files/usr/bin/sing-box | cut -d' ' -f1)" = "b5cb4697e7a73f822b0c3a8b1525a8e3101c1d35d8196e80b3714f9f84c4bfde" ] || { echo "ERROR: sing-box binary SHA256 mismatch"; exit 1; }
 	[ "$(md5sum files/usr/lib/lua/luci/controller/sing-box.lua | cut -d' ' -f1)" = "e9ba63a36cb4f43a37caf848c326a000" ] || { echo "ERROR: sing-box controller MD5 mismatch"; exit 1; }
