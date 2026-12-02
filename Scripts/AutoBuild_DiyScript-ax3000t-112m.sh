@@ -35,9 +35,30 @@ set -o pipefail
 echo "=== AX3000T-112m DiyScript start ==="
 
 # ---------------------------------------------------------------- 1. packages
-# OpenClash UI (NOT in any official feed). Pinned commit e553e82, same as the
-# verified AX6000 DiyScript. Only the pinned tree is used, so fetch just that
-# commit (depth 1 by SHA) with a codeload-tarball fallback.
+# OpenClash UI. Pinned commit e553e82, same as the verified AX6000
+# DiyScript. Only the pinned tree is used, so fetch just that commit
+# (depth 1 by SHA) with a codeload-tarball fallback.
+#
+# §1 fix (run 46808998137): the ImmortalWrt luci feed ALSO ships all three
+# of these packages (openclash 0.47.156, autoreboot/ramfree 26.315.10333),
+# so the old "NOT in any official feed" premise was wrong. `feeds install
+# -a` runs BEFORE this script, and the build resolves the FEED copies (log:
+# make -C feeds/luci/applications/<pkg> compile), silently ignoring the
+# pinned clones in package/. Force every feed copy to BE the pinned clone,
+# so whichever path the build picks, the pinned version ships. The second
+# `feeds install -a` (workflow, after this script) only re-links symlinks;
+# it never restores feed content (feeds update runs before this script).
+# $1 = package dir name, $2 = pinned-version fixed string for its Makefile.
+overwrite_feed_copy() {
+	local pkg="$1" expect="$2" d n=0
+	for d in $(find feeds -type d -name "$pkg" 2>/dev/null || true); do
+		n=$((n+1))
+		rm -rf "$d"
+		cp -a "package/$pkg" "$d"
+		grep -Fq "$expect" "$d/Makefile" || { echo "ERROR: feed copy of $pkg does not carry pinned version after overwrite"; exit 1; }
+	done
+	echo "feed overwrite: $pkg ($n feed copie(s) replaced with pinned clone)"
+}
 rm -rf /tmp/openclash-src /tmp/openclash.tar.gz
 git init -q /tmp/openclash-src
 git -C /tmp/openclash-src remote add origin https://github.com/vernesong/OpenClash
@@ -54,6 +75,7 @@ cp -a /tmp/openclash-src/luci-app-openclash package/luci-app-openclash
 [ -d package/luci-app-openclash ] || { echo "ERROR: luci-app-openclash missing from tree"; exit 1; }
 grep -q 'PKG_NAME:=luci-app-openclash' package/luci-app-openclash/Makefile || { echo "ERROR: luci-app-openclash Makefile does not look like OpenClash"; exit 1; }
 echo "openclash OK: vernesong/OpenClash e553e82 in package/"
+overwrite_feed_copy luci-app-openclash 'PKG_VERSION:=0.48.002'
 
 # RAM-free (sbwml, NOT in any official feed) -- only when selected.
 if grep -q "^CONFIG_PACKAGE_luci-app-ramfree=y" .config; then
@@ -62,6 +84,7 @@ if grep -q "^CONFIG_PACKAGE_luci-app-ramfree=y" .config; then
 	cp -a /tmp/ramfree-src package/luci-app-ramfree
 	[ -d package/luci-app-ramfree ] || { echo "ERROR: luci-app-ramfree missing from tree"; exit 1; }
 	echo "ramfree OK: sbwml/luci-app-ramfree 54dc42d in package/"
+	overwrite_feed_copy luci-app-ramfree 'PKG_VERSION:=1.0'
 fi
 
 # Scheduled reboot (f8q8, NOT in any official feed) -- only when selected.
@@ -94,6 +117,13 @@ if grep -q "^CONFIG_PACKAGE_luci-app-autoreboot=y" .config; then
 	if grep -q 'Scheduled Reboot' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/controller/autoreboot.lua; then echo "ERROR: autoreboot controller still contains Scheduled Reboot"; exit 1; fi
 	sed -i 's|配置定时重启。|定时重启插件|' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua
 	grep -q '定时重启插件' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua || { echo "ERROR: autoreboot description fix did not apply"; exit 1; }
+	# The feed copy must be the fully patched clone too (Chinese menu +
+	# enable=0 + DEPENDS fix), not the feed's English JS-view package.
+	overwrite_feed_copy luci-app-autoreboot 'PKG_VERSION=1.0'
+	for d in $(find feeds -type d -name luci-app-autoreboot 2>/dev/null || true); do
+		grep -Fq '_("定时重启")' "$d/files/root/usr/lib/lua/luci/controller/autoreboot.lua" || { echo "ERROR: feed autoreboot copy $d missing 定时重启 menu"; exit 1; }
+		grep -Fq "option enable '0'" "$d/files/root/etc/config/autoreboot" || { echo "ERROR: feed autoreboot copy $d not default enable=0"; exit 1; }
+	done
 	echo "autoreboot OK: f8q8/luci-app-autoreboot d211e56 in package/, default enable=0"
 fi
 
@@ -221,6 +251,10 @@ chmod 755 files/etc/init.d/sing-box files/etc/uci-defaults/99-ax3000t-addr files
 [ -L files/etc/rc.d/S99sing-box ] || { echo "ERROR: S99sing-box is not a symlink in tree files/"; exit 1; }
 [ "$(readlink files/etc/rc.d/S99sing-box)" = "../init.d/sing-box" ] || { echo "ERROR: S99sing-box symlink target wrong"; exit 1; }
 [ -x files/etc/init.d/sing-box ] || { echo "ERROR: sing-box init not executable in tree files/"; exit 1; }
+# sing-box enabled gate (2026-12-02 R1 rework, run 46808998137 §0): the init
+# must keep the gate, otherwise enabled=0 no longer blocks autostart.
+grep -Fq 'config_get_bool enabled "main" "enabled" "0"' files/etc/init.d/sing-box || { echo "ERROR: sing-box init missing enabled gate"; exit 1; }
+grep -Fq '[ "$enabled" -eq "1" ] || return 0' files/etc/init.d/sing-box || { echo "ERROR: sing-box init missing enabled return-0"; exit 1; }
 for f in usr/lib/lua/luci/controller/sing-box.lua usr/lib/lua/luci/view/sing-box/sing-box.htm etc/sing-box/config.json etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/sing-box/sub-refresh-cron.lua etc/config/sing-box etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-warp-handshake-route etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/99-roaming etc/config/usteer lib/upgrade/keep.d/luci-app-openclash lib/upgrade/keep.d/sing-box usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch etc/openclash/GeoSite.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay missing from tree files/: $f"; exit 1; }
 done

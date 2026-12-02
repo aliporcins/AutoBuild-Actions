@@ -275,6 +275,16 @@ jobs:
         [ -n "$(ls -A bin/Firmware)" ] || { echo "ERROR: bin/Firmware is empty"; exit 1; }
         ls -la bin/Firmware/
         sha256sum bin/Firmware/*
+        # §1 gate (run 46808998137): the luci feed ships older versions of the
+        # three DiyScript-cloned packages; the DiyScript force-overwrites the
+        # feed copies with the pinned clones. Verify the SHIPPED manifest
+        # carries the pinned versions -- fail the run rather than uploading
+        # a silently-wrong image.
+        MANIFEST=$(ls bin/Firmware/*ax3000t-112m-nmbm.manifest) || { echo "ERROR: no .manifest in bin/Firmware"; exit 1; }
+        grep -q '^luci-app-openclash - 0\.48\.002$' "$MANIFEST" || { echo "ERROR: shipped openclash is not pinned 0.48.002"; grep '^luci-app-openclash - ' "$MANIFEST" || true; exit 1; }
+        grep -q '^luci-app-autoreboot - 1\.0' "$MANIFEST" || { echo "ERROR: shipped autoreboot is not pinned f8q8 1.0"; grep '^luci-app-autoreboot - ' "$MANIFEST" || true; exit 1; }
+        grep -q '^luci-app-ramfree - 1\.0' "$MANIFEST" || { echo "ERROR: shipped ramfree is not pinned sbwml 1.0"; grep '^luci-app-ramfree - ' "$MANIFEST" || true; exit 1; }
+        echo "shipped versions OK: openclash 0.48.002, autoreboot 1.0, ramfree 1.0"
         # The sysupgrade product must be a .bin tar (kernel + root squashfs),
         # NOT a FIT .itb. Fail the run rather than uploading a wrong-format image.
         ls bin/Firmware/*squashfs-sysupgrade.bin >/dev/null || { echo "ERROR: no squashfs-sysupgrade.bin in bin/Firmware"; exit 1; }
