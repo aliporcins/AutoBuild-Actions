@@ -949,7 +949,7 @@ end
 -- 与节点页“当前选中节点”表同源（都取 clash_groups() 的 now），两处说法一致。
 -- groups 为 clash_groups() 的返回值；scheme_now 为 clash_scheme_now() 的返回值。
 -- 返回 { scheme_kind="group"|"warp", scheme_label, scheme_node, scheme_sub, scheme_delay,
---         ai_label="美国组", ai_node, ai_sub, ai_delay }；缺关键数据时返回 nil。
+--         ai_label="跟随方案"|"手动锁定"|"美国组", ai_node, ai_sub, ai_delay }；缺关键数据时返回 nil。
 -- scheme_sub/ai_sub 取自对应组的 sub（nodes.json 的 tag->订阅映射，与节点页表同源）；
 -- scheme=warp-masque/warp-quic 时 scheme_sub 为 ""（warp 不是订阅节点，不画徽章）。
 -- AI 组域名列表（从 config.json 的 AI 规则读，含 openai.com 的那条就是 AI 规则；改配置后下次 traffic 轮询自动带回新列表）
@@ -987,12 +987,41 @@ local function clash_summary(groups, scheme_now)
 		s.scheme_sub = g.sub or ""
 		s.scheme_delay = g.delay
 	end
-	local us = by_name["us"]
-	if not us then return nil end
-	s.ai_label = "美国组"
-	s.ai_node = (us.now ~= nil and us.now ~= "") and us.now or "—"
-	s.ai_sub = us.sub or ""
-	s.ai_delay = us.delay
+	-- AI 跟随方案：route-us 已改指 scheme，AI 实际走 scheme 的当前出口；
+	-- us 组只剩延迟探针，不再是 AI 的路径。
+	local ru = clash_proxy_now("route-us")
+	if ru == "scheme" then
+		s.ai_label = "跟随方案"
+		if scheme_now == "warp-masque" or scheme_now == "warp-quic" then
+			s.ai_node = scheme_now
+			s.ai_sub = ""
+			s.ai_delay = (by_name[scheme_now] and by_name[scheme_now].delay) or nil
+		else
+			local g = by_name[scheme_now]
+			if g then
+				s.ai_node = (g.now ~= nil and g.now ~= "") and g.now or "—"
+				s.ai_sub = g.sub or ""
+				s.ai_delay = g.delay
+			else
+				s.ai_node = scheme_now
+				s.ai_sub = ""
+				s.ai_delay = nil
+			end
+		end
+	elseif ru == "manual" then
+		s.ai_label = "手动锁定"
+		local m = clash_proxy_now("manual")
+		s.ai_node = (m ~= nil and m ~= "") and m or "—"
+		s.ai_sub = ""
+		s.ai_delay = nil
+	else
+		local us = by_name["us"]
+		if not us then return nil end
+		s.ai_label = "美国组"
+		s.ai_node = (us.now ~= nil and us.now ~= "") and us.now or "—"
+		s.ai_sub = us.sub or ""
+		s.ai_delay = us.delay
+	end
 	s.ai_domains = ai_domains_from_cfg()
 	return s
 end
@@ -2610,6 +2639,18 @@ function refresh_all_subscriptions()
 			if n > 0 then preserved[s.tag] = n end
 		else
 			local nodes = parse_subscription_text(text)
+			if #nodes == 0 then
+				-- Clash UA 拿到的是 Clash YAML / sing-box JSON 配置（无 vless:// 行，解析 0 节点）；
+				-- 换 v2rayNG UA 重拉一次取 base64 节点列表（userinfo 头仍用首轮 Clash UA 的，已保留）。
+				local tmp2 = "/tmp/sb-sub-fetch2.txt"
+				local rc2 = sys.call("curl -s --max-time 30 -A 'v2rayNG' -o " .. tmp2 .. " " .. qurl .. " 2>/dev/null")
+				local text2 = read_file(tmp2) or ""
+				os.remove(tmp2)
+				if rc2 == 0 and text2 ~= "" then
+					local nodes2 = parse_subscription_text(text2)
+					if #nodes2 > 0 then nodes = nodes2 end
+				end
+			end
 			per_sub[s.tag] = #nodes
 			if #nodes == 0 then
 				local n = keep_old(s.tag)

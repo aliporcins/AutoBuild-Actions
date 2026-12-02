@@ -356,13 +356,26 @@ PYEOF
 	# main-router root cause (apple.com/google.com timeout -> iPhone
 	# captive check fails -> WiFi drops). No per-domain lines touched.
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/99-dns-fallback" files/etc/uci-defaults/99-dns-fallback
+	# Roaming (2026-12-02): 802.11r/k/v uci-defaults + usteer band-steering
+	# config. 99-roaming enforces the roaming options at first boot (covers
+	# a sysupgrade that preserves the old wireless config); the static
+	# wireless file above already has them baked in.
+	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/99-roaming" files/etc/uci-defaults/99-roaming
+	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/config/usteer" files/etc/config/usteer
+	# LuCI status patch (2026-12-02): System table Temperature + CPU
+	# frequency rows (upstream Master has neither; the 24.10 rows came
+	# from ImmortalWrt autocore, which this image does not ship).
+	# The JS reads sysfs via the fs RPC; the ACL grants the reads.
+	mkdir -p files/www/luci-static/resources/view/status/include files/usr/share/rpcd/acl.d
+	cp -a "$GITHUB_WORKSPACE/Files-ax6000/www/luci-static/resources/view/status/include/10_system.js" files/www/luci-static/resources/view/status/include/10_system.js
+	cp -a "$GITHUB_WORKSPACE/Files-ax6000/usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json" files/usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json
 	# Static wireless (psk2, NO key -- password entered in LuCI after flashing).
 	# (2026-11-21: the disabled-by-default WARP WireGuard interface and the
 	# pbr split-tunnel config + China-list user file were removed with
 	# WireGuard/pbr -- AX6000 is a pure AP now.)
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/config/wireless" files/etc/config/wireless
-	chmod 755 files/root/led-night.sh files/root/led-day.sh files/etc/uci-defaults/99-set-timezone files/etc/uci-defaults/99-firstboot-init files/etc/uci-defaults/99-dns-fallback
-	for f in root/led-night.sh root/led-day.sh etc/crontabs/root etc/uci-defaults/99-set-timezone etc/uci-defaults/99-firstboot-init etc/uci-defaults/99-dns-fallback etc/config/wireless; do
+	chmod 755 files/root/led-night.sh files/root/led-day.sh files/etc/uci-defaults/99-set-timezone files/etc/uci-defaults/99-firstboot-init files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-roaming
+	for f in root/led-night.sh root/led-day.sh etc/crontabs/root etc/uci-defaults/99-set-timezone etc/uci-defaults/99-firstboot-init etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-roaming etc/config/usteer etc/config/wireless www/luci-static/resources/view/status/include/10_system.js usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json; do
 		[ -f "files/$f" ] || { echo "ERROR: LED/timezone overlay missing from tree files/: $f"; exit 1; }
 	done
 	[ -x files/root/led-night.sh ] || { echo "ERROR: led-night.sh not executable in tree files/"; exit 1; }
@@ -397,14 +410,35 @@ PYEOF
 	grep -Fq "223.6.6.6" files/etc/uci-defaults/99-dns-fallback || { echo "ERROR: 99-dns-fallback missing 223.6.6.6"; exit 1; }
 	grep -Fq "uci commit dhcp" files/etc/uci-defaults/99-dns-fallback || { echo "ERROR: 99-dns-fallback missing uci commit dhcp"; exit 1; }
 	sh -n files/etc/uci-defaults/99-dns-fallback || { echo "ERROR: 99-dns-fallback fails shell syntax check"; exit 1; }
-	# Static wireless: SSIDs 5G-36/2.4G/5G-149, channels 36/11/149, psk2, NO key line.
-	grep -q "option ssid '5G-36'" files/etc/config/wireless || { echo "ERROR: wireless missing SSID 5G-36"; exit 1; }
-	grep -q "option ssid '2.4G'" files/etc/config/wireless || { echo "ERROR: wireless missing SSID 2.4G"; exit 1; }
-	grep -q "option ssid '5G-149'" files/etc/config/wireless || { echo "ERROR: wireless missing SSID 5G-149"; exit 1; }
+	# Roaming (2026-12-02): 99-roaming + usteer config content checks.
+	grep -q "ieee80211r" files/etc/uci-defaults/99-roaming || { echo "ERROR: 99-roaming missing ieee80211r"; exit 1; }
+	sh -n files/etc/uci-defaults/99-roaming || { echo "ERROR: 99-roaming fails shell syntax check"; exit 1; }
+	grep -Fq "list ssid_list 'AX6000'" files/etc/config/usteer || { echo "ERROR: usteer config missing ssid_list AX6000"; exit 1; }
+	grep -q "option enabled '1'" files/etc/config/usteer || { echo "ERROR: usteer config missing enabled=1"; exit 1; }
+	# LuCI status patch (2026-12-02): Temperature + CPU frequency rows.
+	grep -q "CPU frequency" files/www/luci-static/resources/view/status/include/10_system.js || { echo "ERROR: 10_system.js missing CPU frequency row"; exit 1; }
+	grep -q "scaling_cur_freq" files/www/luci-static/resources/view/status/include/10_system.js || { echo "ERROR: 10_system.js missing scaling_cur_freq"; exit 1; }
+	grep -q "thermal_zone" files/www/luci-static/resources/view/status/include/10_system.js || { echo "ERROR: 10_system.js missing thermal_zone"; exit 1; }
+	python3 -c "import json; json.load(open('files/usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json'))" || { echo "ERROR: temp-cpufreq ACL is not valid JSON"; exit 1; }
+	grep -q "scaling_cur_freq" files/usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json || { echo "ERROR: temp-cpufreq ACL missing scaling_cur_freq"; exit 1; }
+	# NTP (2026-12-02): the three China servers must be in 99-set-timezone.
+	grep -q "ntp.tencent.com" files/etc/uci-defaults/99-set-timezone || { echo "ERROR: 99-set-timezone missing NTP ntp.tencent.com"; exit 1; }
+	grep -q "ntp1.aliyun.com" files/etc/uci-defaults/99-set-timezone || { echo "ERROR: 99-set-timezone missing NTP ntp1.aliyun.com"; exit 1; }
+	grep -q "ntp.ntsc.ac.cn" files/etc/uci-defaults/99-set-timezone || { echo "ERROR: 99-set-timezone missing NTP ntp.ntsc.ac.cn"; exit 1; }
+	# Static wireless: ONE shared SSID 'AX6000' on all three radios
+	# (2026-12-02: merged from '5G-36'/'2.4G'/'5G-149' so 802.11r +
+	# usteer work across bands), channels 36/11/149, psk2, NO key line,
+	# 802.11r/k/v options baked in (also enforced by 99-roaming).
+	grep -q "option ssid 'AX6000'" files/etc/config/wireless || { echo "ERROR: wireless missing SSID AX6000"; exit 1; }
+	[ "$(grep -c "option ssid 'AX6000'" files/etc/config/wireless)" -eq 3 ] || { echo "ERROR: wireless must have SSID AX6000 on all 3 radios"; exit 1; }
+	! grep -q "option ssid '5G-36'\|option ssid '2.4G'\|option ssid '5G-149'" files/etc/config/wireless || { echo "ERROR: wireless still has per-radio SSID"; exit 1; }
 	grep -q "option channel '36'" files/etc/config/wireless || { echo "ERROR: wireless missing channel 36"; exit 1; }
 	grep -q "option channel '11'" files/etc/config/wireless || { echo "ERROR: wireless missing channel 11"; exit 1; }
 	grep -q "option channel '149'" files/etc/config/wireless || { echo "ERROR: wireless missing channel 149"; exit 1; }
 	grep -q "option encryption 'psk2'" files/etc/config/wireless || { echo "ERROR: wireless missing psk2"; exit 1; }
+	grep -q "option ieee80211r '1'" files/etc/config/wireless || { echo "ERROR: wireless missing ieee80211r"; exit 1; }
+	grep -q "option mobility_domain '3b58'" files/etc/config/wireless || { echo "ERROR: wireless missing mobility_domain 3b58"; exit 1; }
+	grep -q "option bss_transition '1'" files/etc/config/wireless || { echo "ERROR: wireless missing bss_transition"; exit 1; }
 	! grep -q "option key" files/etc/config/wireless || { echo "ERROR: wireless contains a key line (password must never enter firmware)"; exit 1; }
 	echo "LED/timezone overlay check OK: 6 files in tree files/, scripts executable, content verified"
 	fi # end AX6000-only LED/timezone overlay
@@ -640,7 +674,7 @@ PYEOF
 	[ -x files/etc/init.d/sing-box ] || { echo "ERROR: sing-box init not executable in tree files/"; exit 1; }
 	[ "$(stat -c%s files/usr/bin/sing-box)" -eq 77453480 ] || { echo "ERROR: sing-box binary size changed (expected 77453480)"; exit 1; }
 	[ "$(sha256sum files/usr/bin/sing-box | cut -d' ' -f1)" = "b5cb4697e7a73f822b0c3a8b1525a8e3101c1d35d8196e80b3714f9f84c4bfde" ] || { echo "ERROR: sing-box binary SHA256 mismatch"; exit 1; }
-	[ "$(md5sum files/usr/lib/lua/luci/controller/sing-box.lua | cut -d' ' -f1)" = "f2b7fb35d554740f3695499f01ce02a0" ] || { echo "ERROR: sing-box controller MD5 mismatch"; exit 1; }
+	[ "$(md5sum files/usr/lib/lua/luci/controller/sing-box.lua | cut -d' ' -f1)" = "c7b48d92fce265923a6e99b7f86577db" ] || { echo "ERROR: sing-box controller MD5 mismatch"; exit 1; }
 	[ "$(md5sum files/usr/lib/lua/luci/view/sing-box/sing-box.htm | cut -d' ' -f1)" = "a58d7453a004cd7f2c50e6b93fc1741c" ] || { echo "ERROR: sing-box view MD5 mismatch"; exit 1; }
 	[ "$(md5sum files/etc/sing-box/sub-refresh-cron.lua | cut -d' ' -f1)" = "3c9be3940f2b15c2cfcdb56e7baf797b" ] || { echo "ERROR: sing-box cron MD5 mismatch"; exit 1; }
 	grep -q "option enabled '0'" files/etc/config/sing-box || { echo "ERROR: sing-box UCI config must be enabled=0 for AP mode"; exit 1; }
