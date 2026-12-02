@@ -1,0 +1,9 @@
+#!/bin/sh
+# AX6000 v3 (2026-12-03): reload rpcd once at first boot so the LuCI
+# status ACLs (luci-mod-status-temp-cpufreq) are loaded before first
+# login. Belt-and-braces only: the Temperature/CPU read path now goes
+# through the luci.sysinfo ubus object and no longer depends on the
+# file RPC, but other status-page ACLs still do.
+# uci-defaults scripts run once at first boot and are deleted after.
+/etc/init.d/rpcd reload
+exit 0

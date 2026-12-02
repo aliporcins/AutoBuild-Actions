@@ -405,20 +405,26 @@ PYEOF
 	# NOT in that script, it keeps its S99 link + enabled gate instead.
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/99-defaults-off" files/etc/uci-defaults/99-defaults-off
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/config/usteer" files/etc/config/usteer
-	# LuCI status patch (2026-12-02): System table Temperature + CPU
+	# LuCI status patch (2026-12-03 v3): System table Temperature + CPU
 	# frequency rows (upstream Master has neither; the 24.10 rows came
 	# from ImmortalWrt autocore, which this image does not ship).
-	# The JS reads sysfs via the fs RPC; the ACL grants the reads.
-	mkdir -p files/www/luci-static/resources/view/status/include files/usr/share/rpcd/acl.d
+	# The JS reads via the ubus object luci.sysinfo getTempFreq (rpcd
+	# ucode, root-side readfile); the old fs RPC path is abandoned --
+	# this rpcd build's file.read refuses all session calls (verified
+	# 2026-12-03, UBUS_STATUS_PERMISSION_DENIED). The ACL grants the
+	# luci.sysinfo method; the file path grants are kept harmlessly.
+	mkdir -p files/www/luci-static/resources/view/status/include files/usr/share/rpcd/acl.d files/usr/share/rpcd/ucode
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/www/luci-static/resources/view/status/include/10_system.js" files/www/luci-static/resources/view/status/include/10_system.js
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json" files/usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json
+	cp -a "$GITHUB_WORKSPACE/Files-ax6000/usr/share/rpcd/ucode/luci.sysinfo" files/usr/share/rpcd/ucode/luci.sysinfo
+	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/99-rpcd-acl-reload" files/etc/uci-defaults/99-rpcd-acl-reload
 	# Static wireless (psk2, NO key -- password entered in LuCI after flashing).
 	# (2026-11-21: the disabled-by-default WARP WireGuard interface and the
 	# pbr split-tunnel config + China-list user file were removed with
 	# WireGuard/pbr -- AX6000 is a pure AP now.)
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/config/wireless" files/etc/config/wireless
-	chmod 755 files/root/led-night.sh files/root/led-day.sh files/etc/uci-defaults/99-set-timezone files/etc/uci-defaults/99-firstboot-init files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/etc/uci-defaults/99-defaults-off
-	for f in root/led-night.sh root/led-day.sh etc/crontabs/root etc/uci-defaults/99-set-timezone etc/uci-defaults/99-firstboot-init etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/config/usteer etc/config/wireless www/luci-static/resources/view/status/include/10_system.js usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json; do
+	chmod 755 files/root/led-night.sh files/root/led-day.sh files/etc/uci-defaults/99-set-timezone files/etc/uci-defaults/99-firstboot-init files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/etc/uci-defaults/99-defaults-off files/etc/uci-defaults/99-rpcd-acl-reload
+	for f in root/led-night.sh root/led-day.sh etc/crontabs/root etc/uci-defaults/99-set-timezone etc/uci-defaults/99-firstboot-init etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-rpcd-acl-reload etc/config/usteer etc/config/wireless www/luci-static/resources/view/status/include/10_system.js usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json usr/share/rpcd/ucode/luci.sysinfo; do
 		[ -f "files/$f" ] || { echo "ERROR: LED/timezone overlay missing from tree files/: $f"; exit 1; }
 	done
 	[ -x files/root/led-night.sh ] || { echo "ERROR: led-night.sh not executable in tree files/"; exit 1; }
@@ -466,14 +472,23 @@ PYEOF
 	grep -q "miniupnpd" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing miniupnpd"; exit 1; }
 	grep -q "etherwake" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing etherwake"; exit 1; }
 	sh -n files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off fails shell syntax check"; exit 1; }
+	sh -n files/etc/uci-defaults/99-rpcd-acl-reload || { echo "ERROR: 99-rpcd-acl-reload fails shell syntax check"; exit 1; }
 	grep -Fq "list ssid_list 'AX6000'" files/etc/config/usteer || { echo "ERROR: usteer config missing ssid_list AX6000"; exit 1; }
 	grep -q "option enabled '1'" files/etc/config/usteer || { echo "ERROR: usteer config missing enabled=1"; exit 1; }
-	# LuCI status patch (2026-12-02): Temperature + CPU frequency rows.
+	# LuCI status patch (2026-12-03 v3): Temperature + CPU frequency rows
+	# now read via the luci.sysinfo ubus object (file RPC abandoned).
 	grep -q "CPU frequency" files/www/luci-static/resources/view/status/include/10_system.js || { echo "ERROR: 10_system.js missing CPU frequency row"; exit 1; }
 	grep -q "scaling_cur_freq" files/www/luci-static/resources/view/status/include/10_system.js || { echo "ERROR: 10_system.js missing scaling_cur_freq"; exit 1; }
 	grep -q "thermal_zone" files/www/luci-static/resources/view/status/include/10_system.js || { echo "ERROR: 10_system.js missing thermal_zone"; exit 1; }
+	grep -q "luci.sysinfo" files/www/luci-static/resources/view/status/include/10_system.js || { echo "ERROR: 10_system.js missing luci.sysinfo call"; exit 1; }
+	grep -q "getTempFreq" files/www/luci-static/resources/view/status/include/10_system.js || { echo "ERROR: 10_system.js missing getTempFreq call"; exit 1; }
 	python3 -c "import json; json.load(open('files/usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json'))" || { echo "ERROR: temp-cpufreq ACL is not valid JSON"; exit 1; }
 	grep -q "scaling_cur_freq" files/usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json || { echo "ERROR: temp-cpufreq ACL missing scaling_cur_freq"; exit 1; }
+	grep -q "luci.sysinfo" files/usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json || { echo "ERROR: temp-cpufreq ACL missing luci.sysinfo grant"; exit 1; }
+	grep -q "luci.sysinfo" files/usr/share/rpcd/ucode/luci.sysinfo || { echo "ERROR: luci.sysinfo missing object name"; exit 1; }
+	grep -q "getTempFreq" files/usr/share/rpcd/ucode/luci.sysinfo || { echo "ERROR: luci.sysinfo missing getTempFreq method"; exit 1; }
+	grep -q "readfile" files/usr/share/rpcd/ucode/luci.sysinfo || { echo "ERROR: luci.sysinfo missing readfile import"; exit 1; }
+	grep -Fq 'return { "luci.sysinfo": methods }' files/usr/share/rpcd/ucode/luci.sysinfo || { echo "ERROR: luci.sysinfo missing return statement"; exit 1; }
 	# NTP (2026-12-02): the three China servers must be in 99-set-timezone.
 	grep -q "ntp.tencent.com" files/etc/uci-defaults/99-set-timezone || { echo "ERROR: 99-set-timezone missing NTP ntp.tencent.com"; exit 1; }
 	grep -q "ntp1.aliyun.com" files/etc/uci-defaults/99-set-timezone || { echo "ERROR: 99-set-timezone missing NTP ntp1.aliyun.com"; exit 1; }

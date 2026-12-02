@@ -1,10 +1,9 @@
 'use strict';
 'require baseclass';
-'require fs';
 'require rpc';
 'require uci';
 
-/* Patched 10_system.js (2026-12-02 roaming build, AX6000 / LuCI Master).
+/* Patched 10_system.js (2026-12-03 v3, AX6000 / LuCI Master).
  * Upstream LuCI Master has NO Temperature or CPU rows on Status >
  * Overview (the 24.10 rows came from ImmortalWrt's autocore package,
  * which this image does not ship). This version adds two rows:
@@ -13,12 +12,18 @@
  *                     /sys/class/thermal/thermal_zoneN/temp
  *   CPU frequency  -- live clock from cpufreq (e.g. "1008 MHz"),
  *                     scaling_cur_freq, falling back to cpuinfo_cur_freq
- * The values are read straight from sysfs via the fs RPC.
- * fs.trimmed() never rejects, so a missing sensor cannot break the
- * page -- the row just shows '?'. The reads are granted by the ACL
- * file usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json
- * (path-level grants; the ubus "file read" grant itself is already
- * in luci-mod-status-index.json).
+ * The values are read via the ubus object luci.sysinfo method
+ * getTempFreq (rpcd ucode object, /usr/share/rpcd/ucode/luci.sysinfo),
+ * which reads the sysfs files server-side as root.
+ * Root cause (2026-12-03, verified on device): the ubus "file" read
+ * method returns UBUS_STATUS_PERMISSION_DENIED (6) for every path when
+ * called with a LuCI session, although the session holds the ACL group
+ * and session access checks return true; the same session's file.list
+ * and root's direct file.read both work. The old file-RPC reads
+ * therefore always returned '' and both rows showed '?'. rpcd restart
+ * did not change this, so the file RPC path is abandoned here.
+ * getTempFreq returns null for any unreadable item, so a missing sensor
+ * cannot break the page -- the row just shows '?'.
  * NOTE: on this device the CPU scales between 1008 and 1296 MHz
  * (scaling_available_frequencies), so the frequency is a live
  * reading, not a fixed value. There is no hardcoded fallback. */
@@ -27,14 +32,7 @@ var callGetUnixtime = rpc.declare({ object: 'luci', method: 'getUnixtime', expec
 var callLuciVersion = rpc.declare({ object: 'luci', method: 'getVersion' });
 var callSystemBoard = rpc.declare({ object: 'system', method: 'board' });
 var callSystemInfo = rpc.declare({ object: 'system', method: 'info' });
-
-function readZoneTemp(zone) {
-	return L.resolveDefault(fs.trimmed('/sys/class/thermal/thermal_zone' + zone + '/temp'), '');
-}
-
-function readZoneType(zone) {
-	return L.resolveDefault(fs.trimmed('/sys/class/thermal/thermal_zone' + zone + '/type'), '');
-}
+var callSysTempFreq = rpc.declare({ object: 'luci.sysinfo', method: 'getTempFreq' });
 
 return baseclass.extend({
 	title: _('System'),
@@ -45,12 +43,7 @@ return baseclass.extend({
 			L.resolveDefault(callLuciVersion(), { revision: _('unknown version'), branch: 'LuCI' }),
 			L.resolveDefault(callGetUnixtime(), 0),
 			uci.load('system'),
-			readZoneTemp(0), readZoneType(0),
-			readZoneTemp(1), readZoneType(1),
-			readZoneTemp(2), readZoneType(2),
-			readZoneTemp(3), readZoneType(3),
-			L.resolveDefault(fs.trimmed('/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq'), ''),
-			L.resolveDefault(fs.trimmed('/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_cur_freq'), '')
+			L.resolveDefault(callSysTempFreq(), {})
 		]);
 	},
 	render: function(data) {
@@ -65,15 +58,18 @@ return baseclass.extend({
 			datestr = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: (ts == 0) ? 'long' : 'full', hourCycle: (hc == 0) ? undefined : hc, timeZone: zn }).format(date);
 		}
 
-		/* Temperature: one "type temp" pair per thermal zone that reads.
-		 * data[5+2z] = temp (millidegrees), data[6+2z] = type. */
+		/* Temperature + CPU frequency via luci.sysinfo getTempFreq.
+		 * data[5] = { zones: [{zone, type, temp}], scaling_cur_freq,
+		 *             cpuinfo_cur_freq }; unreadable items are null. */
+		var tf = data[5] || {};
 		var temps = [];
-		for (var z = 0; z < 4; z++) {
-			var t = data[5 + z * 2], ty = data[6 + z * 2];
+		var zones = Array.isArray(tf.zones) ? tf.zones : [];
+		for (var i = 0; i < zones.length; i++) {
+			var t = zones[i].temp, ty = zones[i].type;
 			if (t != null && t !== '') {
 				var c = parseInt(t, 10);
 				if (!isNaN(c)) {
-					var label = (ty || ('zone' + z)).replace(/-thermal$/, '');
+					var label = (ty || ('zone' + zones[i].zone)).replace(/-thermal$/, '');
 					temps.push(label + ' ' + (c / 1000).toFixed(1) + '°C');
 				}
 			}
@@ -81,8 +77,8 @@ return baseclass.extend({
 		var tempstr = temps.length ? temps.join(', ') : null;
 
 		/* CPU frequency: scaling_cur_freq (live), else cpuinfo_cur_freq.
-		 * Both are kHz; show MHz. data[13] = scaling, data[14] = cpuinfo. */
-		var freq = data[13] || data[14];
+		 * Both are kHz; show MHz. */
+		var freq = tf.scaling_cur_freq || tf.cpuinfo_cur_freq;
 		var freqstr = null;
 		if (freq != null && freq !== '') {
 			var khz = parseInt(freq, 10);
