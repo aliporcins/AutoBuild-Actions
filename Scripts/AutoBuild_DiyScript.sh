@@ -135,6 +135,29 @@ Firmware_Diy() {
 	# Applying it would fail this diy step outright. The script file stays
 	# in the repo as dead code for now.
 
+	# §1 fix (3000T run 46808998137): a luci feed can ALSO ship these
+	# packages (ImmortalWrt feed: openclash 0.47.156, autoreboot/ramfree
+	# 26.315.10333) and the build then resolves the FEED copy, silently
+	# ignoring the pinned clone in package/ (feeds install runs BEFORE
+	# this script). The AX6000 rework verify proved the clones win in
+	# this OpenWrt SNAPSHOT tree -- but make it airtight anyway: force
+	# every feed copy to BE the pinned clone, so whichever path the
+	# build picks, the pinned version ships. (Contrast the daed block
+	# above, which rm -rf's the feed dirs: overwrite keeps the dir +
+	# symlink intact, so the second `feeds install -a` cannot leave a
+	# dangling link.) $1 = package dir name, $2 = pinned-version fixed
+	# string for its Makefile.
+	overwrite_feed_copy() {
+		local pkg="$1" expect="$2" d n=0
+		for d in $(find feeds -type d -name "$pkg" 2>/dev/null || true); do
+			n=$((n+1))
+			rm -rf "$d"
+			cp -a "package/$pkg" "$d"
+			grep -Fq "$expect" "$d/Makefile" || { echo "ERROR: feed copy of $pkg does not carry pinned version after overwrite"; exit 1; }
+		done
+		echo "feed overwrite: $pkg ($n feed copie(s) replaced with pinned clone)"
+	}
+
 	# OpenClash UI (core downloads on first run -- accepted)
 	# NOTE (2026-11-04, runs 11+12): full `git clone` of OpenClash
 	# stalled twice (80-105 min no output, then fetch-pack disconnect
@@ -155,6 +178,7 @@ Firmware_Diy() {
 		tar -xzf /tmp/openclash.tar.gz -C /tmp/openclash-src --strip-components=1
 	fi
 	cp -a /tmp/openclash-src/luci-app-openclash package/luci-app-openclash
+	overwrite_feed_copy luci-app-openclash 'PKG_VERSION:=0.48.002'
 
 	# Lucky UI + binary package (both dirs in the same pinned repo)
 	# -- x86_64 (main router) ONLY, restored 2026-11-20 (user
@@ -191,6 +215,7 @@ Firmware_Diy() {
 	git clone https://github.com/sbwml/luci-app-ramfree /tmp/ramfree-src
 	git -C /tmp/ramfree-src checkout 54dc42ded2e19f2f191b3ee54ac952f9d4acc8f4
 	cp -a /tmp/ramfree-src package/luci-app-ramfree
+	overwrite_feed_copy luci-app-ramfree 'PKG_VERSION:=1.0'
 	fi
 
 	# OTA REMOVED 2026-11-19 (user decision): no clone, no copy;
@@ -271,6 +296,15 @@ Firmware_Diy() {
 		grep -q '定时重启插件' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua || { echo "ERROR: autoreboot description fix did not apply"; exit 1; }
 	fi
 	if grep -q 'MT7987A' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua; then echo "ERROR: autoreboot CBI still contains MT7987A"; exit 1; fi
+	# The feed copy must be the fully patched clone too (Chinese menu +
+	# enable=0 + DEPENDS fix), not the feed's English JS-view package.
+	# (On AX6000 the description sed writes "小米 AX6000 定时重启插件。",
+	# so the feed-copy check below only asserts the menu + enable=0.)
+	overwrite_feed_copy luci-app-autoreboot 'PKG_VERSION=1.0'
+	for d in $(find feeds -type d -name luci-app-autoreboot 2>/dev/null || true); do
+		grep -Fq '_("定时重启")' "$d/files/root/usr/lib/lua/luci/controller/autoreboot.lua" || { echo "ERROR: feed autoreboot copy $d missing 定时重启 menu"; exit 1; }
+		grep -Fq "option enable '0'" "$d/files/root/etc/config/autoreboot" || { echo "ERROR: feed autoreboot copy $d not default enable=0"; exit 1; }
+	done
 	fi # end autoreboot (guarded: only when selected)
 
 	# cloudflared: NOT cloned here (it comes from the feeds). It was

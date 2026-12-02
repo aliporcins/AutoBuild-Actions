@@ -441,6 +441,25 @@ jobs:
           echo "WARN-ONLY OK: rootfs menu JSON has no mounts/plugins entry ($ROOT_MENU)"
         fi
 
+        # §1 gate WARN-ONLY (3000T run 46808998137): a luci feed can ship
+        # older versions of the three DiyScript-cloned packages; the
+        # DiyScript force-overwrites the feed copies with the pinned
+        # clones. Verify the SHIPPED .manifest carries the pinned
+        # versions. WARN-ONLY for the first run (gate rule: a new gate
+        # becomes blocking only after one run proves it passes on a good
+        # build -- the .manifest version format was not validated
+        # against a real AX6000 manifest before landing); the
+        # deep-verify report is the real proof either way. Promote to
+        # blocking after one v2 run shows all three §1 OK lines.
+        echo "=== WARN-ONLY: shipped manifest pinned versions (§1) ==="
+        for MANIFEST in $(find bin -name '*.manifest' -type f 2>/dev/null); do
+          echo "Manifest: $MANIFEST"
+          grep -q '^luci-app-openclash - 0\.48\.002' "$MANIFEST" && echo "§1 OK: openclash 0.48.002" || echo "WARN: shipped openclash is not pinned 0.48.002 ($(grep '^luci-app-openclash - ' "$MANIFEST" || echo 'absent'))"
+          grep -q '^luci-app-autoreboot - 1\.0' "$MANIFEST" && echo "§1 OK: autoreboot 1.0" || echo "WARN: shipped autoreboot is not pinned f8q8 1.0 ($(grep '^luci-app-autoreboot - ' "$MANIFEST" || echo 'absent'))"
+          grep -q '^luci-app-ramfree - 1\.0' "$MANIFEST" && echo "§1 OK: ramfree 1.0" || echo "WARN: shipped ramfree is not pinned sbwml 1.0 ($(grep '^luci-app-ramfree - ' "$MANIFEST" || echo 'absent'))"
+        done
+        [ -n "$(find bin -name '*.manifest' -type f 2>/dev/null | head -n1)" ] || echo "WARN: no .manifest found under bin (§1 versions unverified -- see deep-verify report)"
+
     - name: Checkout Firmware
       if: steps.compile.outcome == 'success' && !cancelled()
       run: |
