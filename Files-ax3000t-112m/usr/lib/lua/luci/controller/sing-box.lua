@@ -637,9 +637,9 @@ local function trigger_latency_refresh()
 	sys.call(
 		"( rm -f " .. LAT_TMP .. "g " .. LAT_TMP .. "y " .. LAT_TMP .. "b " .. LAT_TMP .. "h " .. LAT_DONE .. "; " ..
 		"curl -o /dev/null -s -w '%{time_total}' --socks5-hostname 127.0.0.1:1080 --max-time 8 https://www.google.com/generate_204 2>/dev/null > " .. LAT_TMP .. "g & " ..
-		"curl -o /dev/null -s -w '%{time_total}' --socks5-hostname 127.0.0.1:1080 --max-time 8 https://www.youtube.com/ 2>/dev/null > " .. LAT_TMP .. "y & " ..
+		"curl -o /dev/null -s -w '%{time_total}' --socks5-hostname 127.0.0.1:1080 --max-time 8 https://www.youtube.com/generate_204 2>/dev/null > " .. LAT_TMP .. "y & " ..
 		"curl -o /dev/null -s -w '%{time_total}' --max-time 8 https://www.baidu.com/ 2>/dev/null > " .. LAT_TMP .. "b & " ..
-		"curl -o /dev/null -s -w '%{time_total}' --socks5-hostname 127.0.0.1:1080 --max-time 8 https://github.com/ 2>/dev/null > " .. LAT_TMP .. "h & wait; " ..
+		"curl -o /dev/null -s -w '%{time_total}' --socks5-hostname 127.0.0.1:1080 --max-time 8 https://api.github.com/ 2>/dev/null > " .. LAT_TMP .. "h & wait; " ..
 		"touch " .. LAT_DONE .. " ) >/dev/null 2>&1 &")
 	return true
 end
@@ -669,15 +669,14 @@ local function try_finish_latency()
 	return doc
 end
 
--- 网络健康探针（状态文字，非红绿灯告警：IPv6 直连 Cloudflare 常年被墙不通，
--- 亮红灯会永久红灯；只显示每路通/不通 + 延迟，供人判断）。
+-- 网络健康探针（通绿、不通红、检测中灰；看代理通不通只看“IPv4 经代理 Cloudflare”那一路）。
 -- 触发方式：detached shell 跑 4 个并行 curl（& + wait，总耗时取最慢一个，约 8 秒内），
 -- 结果写临时文件，完成后 touch done 标记；traffic 轮询里由 try_finish_health 组装写缓存。
 -- 不用 fork（uhttpd 下 fork 会复制 stdout 缓冲，见 trigger_latency_refresh）。
 -- 临时文件：/tmp/sb-health-a/b/c/d（各路 "http_code time_total"），/tmp/sb-health-done（完成标记）
 -- 全局函数（不加 local）：action() 的 upvalue 已满 58/60，全局查找不占 upvalue（同 trigger_ping_refresh）。
 -- 探针（curl -w 输出 http_code：000/失败或非 2xx/3xx 一律记不通，只认 2xx/3xx 为通）：
---   a IPv6 直连百度（预期通）、b IPv6 直连 Cloudflare（预期不通，GFW 墙）、
+--   a IPv6 直连百度（预期通）、b IPv6 直连 Cloudflare（预期通）、
 --   c IPv4 经代理 Cloudflare（走 sing-box SOCKS 127.0.0.1:1080，预期通）、d IPv4 直连百度（对照）。
 function trigger_health_refresh()
 	local sys = require("luci.sys")
@@ -3557,7 +3556,7 @@ function action()
 		local resp = { ok = false }
 		local host, curl_url, port = trace_parse_host(input)
 		if not host then
-			resp.error = "请输入域名或 URL（如 www.google.com 或 https://www.youtube.com/）。暂不支持纯 IP。"
+			resp.error = "请输入域名或 URL（如 www.google.com 或 https://www.youtube.com/generate_204）。暂不支持纯 IP。"
 		else
 			local cfg = req_config()
 			if not cfg then

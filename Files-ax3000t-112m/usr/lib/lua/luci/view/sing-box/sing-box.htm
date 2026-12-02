@@ -53,7 +53,7 @@
 /* 延迟配色：学 LuCI 接口状态盒（绿=好、橙=一般、红=差/不通） */
 .sb-lat-ok { color: #66bb6a; font-weight: bold; }
 .sb-lat-mid { color: #ffa726; font-weight: bold; }
-.sb-lat-bad { color: #66bb6a; font-weight: bold; }
+.sb-lat-bad { color: #ef5350; font-weight: bold; }
 /* 延迟值永不折行（推荐表“219 ms（平均）”曾在 80px 列里折成两行） */
 .sb-lat-ok, .sb-lat-mid, .sb-lat-bad { white-space: nowrap; }
 /* ping 兜底值：灰色小字，仅供参考（节点代理测速超时才显示，不代表节点可用） */
@@ -68,7 +68,7 @@
 .sb-ui-fill { height: 100%; border-radius: 4px; }
 .sb-ui-ok { background: #66bb6a; }
 .sb-ui-mid { background: #ffa726; }
-.sb-ui-bad { background: #66bb6a; }
+.sb-ui-bad { background: #ef5350; }
 .sb-ui-text { font-size: 90%; color: #ccc; }
 /* 运行数据与 IP 网格（学 Clash 面板：小方格） */
 .sb-rt-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0; }
@@ -116,7 +116,24 @@ tr.sb-locked-row td { background: rgba(0,105,214,.18); }
 /* 延迟格里的延迟色：.sb-rt-val 自带绿色，须用更高特异性覆盖 */
 .sb-rt-val.sb-lat-ok { color: #66bb6a; }
 .sb-rt-val.sb-lat-mid { color: #ffa726; }
-.sb-rt-val.sb-lat-bad { color: #66bb6a; }
+.sb-rt-val.sb-lat-bad { color: #ef5350; }
+/* 网络健康格：通绿、不通红、检测中灰（.sb-rt-val 自带绿色，须用更高特异性覆盖） */
+.sb-rt-val.sb-health-ok { color: #66bb6a; }
+.sb-rt-val.sb-health-bad { color: #ef5350; }
+.sb-rt-val.sb-health-wait { color: #999; }
+/* 总状态灯：圆点 + 状态词 + 括号小字（仅异常时显示），颜色复用健康色板，黄用延迟中档色 */
+.sb-status-light { display: flex; align-items: center; gap: 8px; padding: 8px 12px; margin: 10px 0; background: #262626; border: 1px solid #3a3a3a; border-radius: 6px; font-size: 15px; }
+.sb-status-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.sb-status-dot.sb-status-ok { background: #66bb6a; }
+.sb-status-dot.sb-status-warn { background: #ffa726; }
+.sb-status-dot.sb-status-bad { background: #ef5350; }
+.sb-status-dot.sb-status-wait { background: #999; }
+.sb-status-text { font-weight: bold; }
+.sb-status-text.sb-status-ok { color: #66bb6a; }
+.sb-status-text.sb-status-warn { color: #ffa726; }
+.sb-status-text.sb-status-bad { color: #ef5350; }
+.sb-status-text.sb-status-wait { color: #999; }
+.sb-status-detail { color: #999; font-size: 13px; }
 /* 节点分组标题条 */
 .sb-node-group h4 { background: #2f2f2f; border-left: 3px solid #0069d6; border-radius: 4px; padding: 6px 10px; margin: 14px 0 8px; font-size: 14px; }
 /* 诊断详情折叠区（默认收起） */
@@ -129,7 +146,7 @@ tr.sb-locked-row td { background: rgba(0,105,214,.18); }
 @keyframes sb-progress-slide { 0% { margin-left: 0; } 50% { margin-left: 60%; } 100% { margin-left: 0; } }
 .sb-op-status { margin: 2px 0 8px; }
 .sb-op-ok { color: #66bb6a; font-weight: bold; }
-.sb-op-err { color: #66bb6a; font-weight: bold; }
+.sb-op-err { color: #ef5350; font-weight: bold; }
 /* 按钮组与点按尺寸（手机优先） */
 .sb-tabs button { min-height: 36px; }
 .sb-tab .cbi-button { min-height: 34px; padding: 6px 14px; }
@@ -296,6 +313,7 @@ function sbTab(id) {
 <!-- 状态 -->
 <div id="tab-status" class="sb-tab active">
 <h3>状态</h3>
+<div class="sb-status-light" id="sb-status-light"><span class="sb-status-dot sb-status-wait" id="sb-status-dot"></span><span class="sb-status-text sb-status-wait" id="sb-status-text">检测中…</span><span class="sb-status-detail" id="sb-status-detail"></span></div>
 <div class="sb-card">
 <div class="sb-card-head"><span class="sb-card-title">服务</span></div>
 <div class="cbi-value"><label class="cbi-value-title">运行状态</label><div class="cbi-value-field"><% if running then %><span class="sb-op-ok">● 运行中</span>（进程号 <%=pid%><% if uptime ~= "" then %>，已运行 <%=uptime%><% end %>）<% else %><span class="sb-op-err">● 已停止</span><% end %>
@@ -341,12 +359,12 @@ function sbTab(id) {
 <div class="sb-card">
 <div class="sb-card-head"><span class="sb-card-title">网络健康</span></div>
 <div class="sb-rt-grid">
-<div class="sb-rt-cell"><div class="sb-rt-label">IPv6 直连百度</div><div class="sb-rt-val" id="sb-health-v6-baidu">检测中…</div></div>
-<div class="sb-rt-cell"><div class="sb-rt-label">IPv6 直连 Cloudflare</div><div class="sb-rt-val" id="sb-health-v6-cf">检测中…</div></div>
-<div class="sb-rt-cell"><div class="sb-rt-label">IPv4 经代理 Cloudflare</div><div class="sb-rt-val" id="sb-health-v4-proxy-cf">检测中…</div></div>
-<div class="sb-rt-cell"><div class="sb-rt-label">IPv4 直连百度</div><div class="sb-rt-val" id="sb-health-v4-baidu">检测中…</div></div>
+<div class="sb-rt-cell"><div class="sb-rt-label">IPv6 直连百度</div><div class="sb-rt-val sb-health-wait" id="sb-health-v6-baidu">检测中…</div></div>
+<div class="sb-rt-cell"><div class="sb-rt-label">IPv6 直连 Cloudflare</div><div class="sb-rt-val sb-health-wait" id="sb-health-v6-cf">检测中…</div></div>
+<div class="sb-rt-cell"><div class="sb-rt-label">IPv4 经代理 Cloudflare</div><div class="sb-rt-val sb-health-wait" id="sb-health-v4-proxy-cf">检测中…</div></div>
+<div class="sb-rt-cell"><div class="sb-rt-label">IPv4 直连百度</div><div class="sb-rt-val sb-health-wait" id="sb-health-v4-baidu">检测中…</div></div>
 </div>
-<p class="sb-note">只显示状态文字，不亮红绿灯：IPv6 直连 Cloudflare 常年被墙不通是正常现象，不代表网络故障；IPv6 不走代理，要看代理通不通只看“IPv4 经代理 Cloudflare”那一路。约 60 秒重测一次。</p>
+<p class="sb-note">通绿、不通红：IPv6 不走代理，要看代理通不通只看“IPv4 经代理 Cloudflare”那一路。约 60 秒重测一次。</p>
 </div>
 <h3>运行数据</h3>
 <div class="sb-rt-grid">
@@ -1251,6 +1269,7 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 	var sbSchemeCurrent = '<%=scheme or ""%>';
 	var sbAICurrent = 'follow';
 	var sbRunning = '<%=running and "1" or "0"%>' === '1';
+	var sbTun0 = '<%=tun0 and "1" or "0"%>' === '1';
 	window.sbSetScheme = function(want, btn) {
 		var actionUrl = '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>';
 		var btnA = document.getElementById('sb-scheme-btn-a');
@@ -1611,7 +1630,7 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 			cur.push(x.toFixed(1) + ',' + y.toFixed(1));
 		}
 		if (cur.length > 1) segs.push(cur);
-		var col = last < 150 ? '#66bb6a' : (last <= 300 ? '#ffa726' : '#66bb6a');
+		var col = last < 150 ? '#66bb6a' : (last <= 300 ? '#ffa726' : '#ef5350');
 		var s = '<svg width="' + w + '" height="' + h + '" title="最近 ' + points.length + ' 次测速，最新 ' + last + 'ms">';
 		for (var k = 0; k < segs.length; k++) s += '<polyline points="' + segs[k].join(' ') + '" fill="none" stroke="' + col + '" stroke-width="1.5"/>';
 		return s + '</svg>';
@@ -1808,7 +1827,7 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 		if (sorted) sbNodeLatSorted = true;
 	}
 	// 网络健康：traffic 轮询带回的探针结果填数；空值 = 不通，首屏/从未测过时显示“检测中…”
-	// 只显示状态文字，不做红绿报警（IPv6 直连 Cloudflare 常年被墙不通）。
+	// 通绿、不通红，检测中灰。
 	function sbRenderHealth(h) {
 		var map = { 'sb-health-v6-baidu': h.v6_baidu, 'sb-health-v6-cf': h.v6_cf, 'sb-health-v4-proxy-cf': h.v4_proxy_cf, 'sb-health-v4-baidu': h.v4_baidu };
 		for (var id in map) {
@@ -1817,10 +1836,65 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 			var v = map[id];
 			if (v === undefined || v === null || v === '') {
 				el.textContent = (h.ts && h.ts > 0) ? '不通' : '检测中…';
+				el.className = 'sb-rt-val ' + ((h.ts && h.ts > 0) ? 'sb-health-bad' : 'sb-health-wait');
 			} else {
 				el.textContent = '通 ' + parseFloat(v).toFixed(2) + 's';
+				el.className = 'sb-rt-val sb-health-ok';
 			}
 		}
+	}
+	// 总状态灯：由四路健康结果 + 服务/TUN 状态派生，不另发探针；健康每次刷新时同步更新。
+	// 等级：红 = 服务未运行 / TUN 未建立 / 任一 IPv4 路不通；黄 = 仅 IPv6 路不通；绿 = 四路全通；灰 = 未测过。
+	function sbRenderStatusLight(h) {
+		var dot = document.getElementById('sb-status-dot');
+		var txt = document.getElementById('sb-status-text');
+		var det = document.getElementById('sb-status-detail');
+		if (!dot || !txt || !det) return;
+		var names = { 'v6_baidu': 'IPv6 直连百度', 'v6_cf': 'IPv6 直连 Cloudflare', 'v4_proxy_cf': 'IPv4 经代理 Cloudflare', 'v4_baidu': 'IPv4 直连百度' };
+		var level, word, detail = '';
+		if (!sbRunning) {
+			level = 'bad'; word = '严重故障'; detail = '（服务未运行）';
+		} else if (!sbTun0) {
+			level = 'bad'; word = '严重故障'; detail = '（TUN 未建立）';
+		} else if (!h || !h.ts) {
+			level = 'wait'; word = '检测中…';
+		} else {
+			var failed = [];
+			var keys = ['v6_baidu', 'v6_cf', 'v4_proxy_cf', 'v4_baidu'];
+			for (var i = 0; i < keys.length; i++) {
+				var v = h[keys[i]];
+				if (v === undefined || v === null || v === '') failed.push(keys[i]);
+			}
+			var v4bad = failed.indexOf('v4_proxy_cf') >= 0 || failed.indexOf('v4_baidu') >= 0;
+			if (failed.length === 0) {
+				level = 'ok'; word = '正常';
+			} else if (v4bad) {
+				level = 'bad'; word = '严重故障';
+				detail = '（' + sbStatusDetail(failed, names) + '）';
+			} else {
+				level = 'warn'; word = '部分异常';
+				detail = '（' + sbStatusDetail(failed, names) + '）';
+			}
+		}
+		dot.className = 'sb-status-dot sb-status-' + level;
+		txt.className = 'sb-status-text sb-status-' + level;
+		txt.textContent = word;
+		det.textContent = detail;
+	}
+	// 状态灯括号小字：单路用全名 + 不通；IPv6 两路 / IPv4 两路 / 四路全不通用合称；混用类别简称 + 顿号。
+	function sbStatusDetail(failed, names) {
+		var v6fail = failed.indexOf('v6_baidu') >= 0 && failed.indexOf('v6_cf') >= 0;
+		var v4fail = failed.indexOf('v4_proxy_cf') >= 0 && failed.indexOf('v4_baidu') >= 0;
+		if (failed.length === 1) return names[failed[0]] + ' 不通';
+		if (failed.length === 2 && v6fail) return 'IPv6 两路不通';
+		if (failed.length === 2 && v4fail) return 'IPv4 两路不通';
+		if (failed.length === 4) return '四路全不通';
+		var parts = [];
+		if (failed.indexOf('v4_proxy_cf') >= 0) parts.push('代理不通');
+		if (failed.indexOf('v4_baidu') >= 0) parts.push('IPv4 直连百度不通');
+		if (v6fail) parts.push('IPv6 两路不通');
+		else if (failed.indexOf('v6_baidu') >= 0 || failed.indexOf('v6_cf') >= 0) parts.push('IPv6 不通');
+		return parts.join('、');
 	}
 	function sbLoadTraffic() {
 		var txhr = new XMLHttpRequest();
@@ -1851,8 +1925,8 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 				sbRenderSwitches(d.switches);
 				// O1：节点延迟由这路回填（首屏只画“测速中…”）；填数在画迷你折线之前，折线随后补
 				if (d.node_lat) sbFillNodeLat(d.node_lat, d.ping_lat, d.groups);
-				// 网络健康探针结果由这路回填（首屏只画“检测中…”）
-				if (d.health) sbRenderHealth(d.health);
+				// 网络健康探针结果由这路回填（首屏只画“检测中…”）；总状态灯随健康同步更新
+				if (d.health) { sbRenderHealth(d.health); sbRenderStatusLight(d.health); }
 				sbRenderSparks(d.lat_hist);
 				// 锁定态“当前模式”行的订阅/延迟跟着这路刷新走（urltest 每几分钟重测，不用锁定那一刻的快照）
 				if (d.manual && d.manual.now) {
