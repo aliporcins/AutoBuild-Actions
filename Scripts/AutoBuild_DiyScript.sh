@@ -735,8 +735,8 @@ PYEOF
 	[ -x files/etc/init.d/sing-box ] || { echo "ERROR: sing-box init not executable in tree files/"; exit 1; }
 	[ "$(stat -c%s files/usr/bin/sing-box)" -eq 77453480 ] || { echo "ERROR: sing-box binary size changed (expected 77453480)"; exit 1; }
 	[ "$(sha256sum files/usr/bin/sing-box | cut -d' ' -f1)" = "b5cb4697e7a73f822b0c3a8b1525a8e3101c1d35d8196e80b3714f9f84c4bfde" ] || { echo "ERROR: sing-box binary SHA256 mismatch"; exit 1; }
-	[ "$(md5sum files/usr/lib/lua/luci/controller/sing-box.lua | cut -d' ' -f1)" = "b265b14234b295c13fceab666d2d5454" ] || { echo "ERROR: sing-box controller MD5 mismatch"; exit 1; }
-	[ "$(md5sum files/usr/lib/lua/luci/view/sing-box/sing-box.htm | cut -d' ' -f1)" = "e8104624fb67d174a45e7fd56762e424" ] || { echo "ERROR: sing-box view MD5 mismatch"; exit 1; }
+	[ "$(md5sum files/usr/lib/lua/luci/controller/sing-box.lua | cut -d' ' -f1)" = "e9ba63a36cb4f43a37caf848c326a000" ] || { echo "ERROR: sing-box controller MD5 mismatch"; exit 1; }
+	[ "$(md5sum files/usr/lib/lua/luci/view/sing-box/sing-box.htm | cut -d' ' -f1)" = "89554b74fda759a7af4a07e72917c5f6" ] || { echo "ERROR: sing-box view MD5 mismatch"; exit 1; }
 	[ "$(md5sum files/etc/sing-box/sub-refresh-cron.lua | cut -d' ' -f1)" = "3c9be3940f2b15c2cfcdb56e7baf797b" ] || { echo "ERROR: sing-box cron MD5 mismatch"; exit 1; }
 	grep -q "option enabled '0'" files/etc/config/sing-box || { echo "ERROR: sing-box UCI config must be enabled=0 for AP mode"; exit 1; }
 	python3 -c "import json; json.load(open('files/etc/sing-box/config.json'))" || { echo "ERROR: sing-box starter config is not valid JSON"; exit 1; }
