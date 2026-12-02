@@ -361,6 +361,11 @@ PYEOF
 	# a sysupgrade that preserves the old wireless config); the static
 	# wireless file above already has them baked in.
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/99-roaming" files/etc/uci-defaults/99-roaming
+	# No-kick (2026-12-02): max_inactivity=315360000 (10y) + disassoc_low_ack=0
+	# on every wifi-iface at first boot, so idle clients are never kicked.
+	# NEVER max_inactivity=0 (0-second timeout = instant kick, 2026-12-02
+	# AX6000 outage); the script carries a fail-closed grep for it below.
+	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/99-wifi-no-kick" files/etc/uci-defaults/99-wifi-no-kick
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/config/usteer" files/etc/config/usteer
 	# LuCI status patch (2026-12-02): System table Temperature + CPU
 	# frequency rows (upstream Master has neither; the 24.10 rows came
@@ -374,8 +379,8 @@ PYEOF
 	# pbr split-tunnel config + China-list user file were removed with
 	# WireGuard/pbr -- AX6000 is a pure AP now.)
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/config/wireless" files/etc/config/wireless
-	chmod 755 files/root/led-night.sh files/root/led-day.sh files/etc/uci-defaults/99-set-timezone files/etc/uci-defaults/99-firstboot-init files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-roaming
-	for f in root/led-night.sh root/led-day.sh etc/crontabs/root etc/uci-defaults/99-set-timezone etc/uci-defaults/99-firstboot-init etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-roaming etc/config/usteer etc/config/wireless www/luci-static/resources/view/status/include/10_system.js usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json; do
+	chmod 755 files/root/led-night.sh files/root/led-day.sh files/etc/uci-defaults/99-set-timezone files/etc/uci-defaults/99-firstboot-init files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick
+	for f in root/led-night.sh root/led-day.sh etc/crontabs/root etc/uci-defaults/99-set-timezone etc/uci-defaults/99-firstboot-init etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/config/usteer etc/config/wireless www/luci-static/resources/view/status/include/10_system.js usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json; do
 		[ -f "files/$f" ] || { echo "ERROR: LED/timezone overlay missing from tree files/: $f"; exit 1; }
 	done
 	[ -x files/root/led-night.sh ] || { echo "ERROR: led-night.sh not executable in tree files/"; exit 1; }
@@ -413,6 +418,16 @@ PYEOF
 	# Roaming (2026-12-02): 99-roaming + usteer config content checks.
 	grep -q "ieee80211r" files/etc/uci-defaults/99-roaming || { echo "ERROR: 99-roaming missing ieee80211r"; exit 1; }
 	sh -n files/etc/uci-defaults/99-roaming || { echo "ERROR: 99-roaming fails shell syntax check"; exit 1; }
+	# No-kick (2026-12-02): 10-year max_inactivity + disassoc_low_ack=0.
+	grep -q "max_inactivity=315360000" files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick missing max_inactivity=315360000"; exit 1; }
+	grep -q "disassoc_low_ack=0" files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick missing disassoc_low_ack=0"; exit 1; }
+	! grep -q "max_inactivity=0" files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick must never set max_inactivity=0 (instant kick)"; exit 1; }
+	sh -n files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick fails shell syntax check"; exit 1; }
+	# AI button + apro green badge (2026-12-02): live controller/view sync.
+	grep -q "route-ai" files/usr/lib/lua/luci/controller/sing-box.lua || { echo "ERROR: sing-box controller missing route-ai (AI button sync)"; exit 1; }
+	grep -q "ai_ensure_selector" files/usr/lib/lua/luci/controller/sing-box.lua || { echo "ERROR: sing-box controller missing ai_ensure_selector"; exit 1; }
+	grep -q "sbSetAI" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing sbSetAI (AI button)"; exit 1; }
+	grep -q "66bb6a" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing apro green badge 66bb6a"; exit 1; }
 	grep -Fq "list ssid_list 'AX6000'" files/etc/config/usteer || { echo "ERROR: usteer config missing ssid_list AX6000"; exit 1; }
 	grep -q "option enabled '1'" files/etc/config/usteer || { echo "ERROR: usteer config missing enabled=1"; exit 1; }
 	# LuCI status patch (2026-12-02): Temperature + CPU frequency rows.
@@ -674,8 +689,8 @@ PYEOF
 	[ -x files/etc/init.d/sing-box ] || { echo "ERROR: sing-box init not executable in tree files/"; exit 1; }
 	[ "$(stat -c%s files/usr/bin/sing-box)" -eq 77453480 ] || { echo "ERROR: sing-box binary size changed (expected 77453480)"; exit 1; }
 	[ "$(sha256sum files/usr/bin/sing-box | cut -d' ' -f1)" = "b5cb4697e7a73f822b0c3a8b1525a8e3101c1d35d8196e80b3714f9f84c4bfde" ] || { echo "ERROR: sing-box binary SHA256 mismatch"; exit 1; }
-	[ "$(md5sum files/usr/lib/lua/luci/controller/sing-box.lua | cut -d' ' -f1)" = "c7b48d92fce265923a6e99b7f86577db" ] || { echo "ERROR: sing-box controller MD5 mismatch"; exit 1; }
-	[ "$(md5sum files/usr/lib/lua/luci/view/sing-box/sing-box.htm | cut -d' ' -f1)" = "a58d7453a004cd7f2c50e6b93fc1741c" ] || { echo "ERROR: sing-box view MD5 mismatch"; exit 1; }
+	[ "$(md5sum files/usr/lib/lua/luci/controller/sing-box.lua | cut -d' ' -f1)" = "b265b14234b295c13fceab666d2d5454" ] || { echo "ERROR: sing-box controller MD5 mismatch"; exit 1; }
+	[ "$(md5sum files/usr/lib/lua/luci/view/sing-box/sing-box.htm | cut -d' ' -f1)" = "e8104624fb67d174a45e7fd56762e424" ] || { echo "ERROR: sing-box view MD5 mismatch"; exit 1; }
 	[ "$(md5sum files/etc/sing-box/sub-refresh-cron.lua | cut -d' ' -f1)" = "3c9be3940f2b15c2cfcdb56e7baf797b" ] || { echo "ERROR: sing-box cron MD5 mismatch"; exit 1; }
 	grep -q "option enabled '0'" files/etc/config/sing-box || { echo "ERROR: sing-box UCI config must be enabled=0 for AP mode"; exit 1; }
 	python3 -c "import json; json.load(open('files/etc/sing-box/config.json'))" || { echo "ERROR: sing-box starter config is not valid JSON"; exit 1; }

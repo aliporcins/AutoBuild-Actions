@@ -194,6 +194,43 @@ local function scheme_default(cfg)
 	return nil
 end
 
+-- ---------- AI 行选择器（跟随方案 / 固定美国） ----------
+-- AI 流量走独立的 route-ai 选择器（不碰 route-us/route-hk/scheme，GitHub 仍走 route-us）：
+-- 成员固定 scheme（跟随方案）/ us-vless（固定美国，美国 VLESS urltest）。
+-- 全局函数（不加 local）：action() 的 upvalue 已满 59/60，全局查找不占 upvalue。
+-- 找 AI 规则（含 openai.com 的那条；outbound 可能是 route-us（旧）或 route-ai（新））
+function find_ai_rule(cfg)
+	local i = find_ai_rule_index(cfg)
+	if i and cfg and cfg.route and cfg.route.rules then return cfg.route.rules[i] end
+	return nil
+end
+
+-- 确保 route-ai 选择器存在（成员固定 scheme / us-vless）；给 default 时同步更新
+function ai_ensure_selector(cfg, default_target)
+	local sel = nil
+	for _, ob in ipairs(cfg.outbounds or {}) do
+		if ob.tag == "route-ai" and ob.type == "selector" then sel = ob break end
+	end
+	if not sel then
+		sel = { type = "selector", tag = "route-ai", outbounds = { "scheme", "us-vless" }, default = default_target or "scheme" }
+		cfg.outbounds[#cfg.outbounds + 1] = sel
+	else
+		sel.outbounds = { "scheme", "us-vless" }
+		if default_target and default_target ~= "" then sel.default = default_target end
+	end
+	return sel
+end
+
+-- AI 规则迁到 route-ai（旧 outbound 为 route-us 时才改；返回 true 表示改了，需重启生效）
+function ai_rule_migrate(cfg)
+	local r = find_ai_rule(cfg)
+	if r and r.outbound == "route-us" then
+		r.outbound = "route-ai"
+		return true
+	end
+	return false
+end
+
 -- ---------- Clash API 共享取数（整合优化） ----------
 -- /proxies 与 /connections 在一次请求里多处要用到（page/traffic/runtime），
 -- 以前每处各自 curl（traffic 一次轮询发 4 次 /proxies + 1 次 /connections）。
@@ -945,24 +982,18 @@ function merge_recommendations(groups, lat_hist)
 	end
 end
 
--- 状态页摘要（合并后）：方案出口实际节点 + AI（us 组）当前节点。
+-- 状态页摘要（合并后）：方案出口实际节点 + AI（route-ai）当前节点。
 -- 与节点页“当前选中节点”表同源（都取 clash_groups() 的 now），两处说法一致。
 -- groups 为 clash_groups() 的返回值；scheme_now 为 clash_scheme_now() 的返回值。
 -- 返回 { scheme_kind="group"|"warp", scheme_label, scheme_node, scheme_sub, scheme_delay,
---         ai_label="跟随方案"|"手动锁定"|"美国组", ai_node, ai_sub, ai_delay }；缺关键数据时返回 nil。
+--         ai_mode="follow"|"us", ai_label="跟随方案"|"固定美国", ai_node, ai_sub, ai_delay }；缺关键数据时返回 nil。
 -- scheme_sub/ai_sub 取自对应组的 sub（nodes.json 的 tag->订阅映射，与节点页表同源）；
 -- scheme=warp-masque/warp-quic 时 scheme_sub 为 ""（warp 不是订阅节点，不画徽章）。
 -- AI 组域名列表（从 config.json 的 AI 规则读，含 openai.com 的那条就是 AI 规则；改配置后下次 traffic 轮询自动带回新列表）
 local function ai_domains_from_cfg()
 	local cfg = req_config()
-	if not cfg or not cfg.route or not cfg.route.rules then return {} end
-	for _, r in ipairs(cfg.route.rules) do
-		if r.domain_suffix and r.outbound == "route-us" then
-			for _, d in ipairs(r.domain_suffix) do
-				if d == "openai.com" then return r.domain_suffix end
-			end
-		end
-	end
+	local r = find_ai_rule(cfg)
+	if r and r.domain_suffix then return r.domain_suffix end
 	return {}
 end
 
@@ -987,10 +1018,25 @@ local function clash_summary(groups, scheme_now)
 		s.scheme_sub = g.sub or ""
 		s.scheme_delay = g.delay
 	end
-	-- AI 跟随方案：route-us 已改指 scheme，AI 实际走 scheme 的当前出口；
-	-- us 组只剩延迟探针，不再是 AI 的路径。
-	local ru = clash_proxy_now("route-us")
-	if ru == "scheme" then
+	-- AI：route-ai 选择器决定 AI 出口（跟随方案=走 scheme，固定美国=走 us-vless）。
+	-- route-ai 不存在（旧配置未迁移）时回落到跟随方案（读 scheme），不报错。
+	local ra = clash_proxy_now("route-ai")
+	if ra == "us-vless" then
+		s.ai_mode = "us"
+		s.ai_label = "固定美国"
+		local uv_node = clash_proxy_now("us-vless")
+		s.ai_node = (uv_node ~= nil and uv_node ~= "") and uv_node or "—"
+		local doc = clash_proxies_doc()
+		local uv = doc and doc.proxies and doc.proxies["us-vless"]
+		if uv and uv.history and uv.history[1] and uv.history[1].delay then
+			s.ai_delay = uv.history[1].delay
+		else
+			s.ai_delay = nil
+		end
+		local sm = node_sub_map()
+		s.ai_sub = (uv_node and sm) and (sm[uv_node] or "") or ""
+	else
+		s.ai_mode = "follow"
 		s.ai_label = "跟随方案"
 		if scheme_now == "warp-masque" or scheme_now == "warp-quic" then
 			s.ai_node = scheme_now
@@ -1008,19 +1054,6 @@ local function clash_summary(groups, scheme_now)
 				s.ai_delay = nil
 			end
 		end
-	elseif ru == "manual" then
-		s.ai_label = "手动锁定"
-		local m = clash_proxy_now("manual")
-		s.ai_node = (m ~= nil and m ~= "") and m or "—"
-		s.ai_sub = ""
-		s.ai_delay = nil
-	else
-		local us = by_name["us"]
-		if not us then return nil end
-		s.ai_label = "美国组"
-		s.ai_node = (us.now ~= nil and us.now ~= "") and us.now or "—"
-		s.ai_sub = us.sub or ""
-		s.ai_delay = us.delay
 	end
 	s.ai_domains = ai_domains_from_cfg()
 	return s
@@ -3186,15 +3219,7 @@ function action()
 			if not cfg or not cfg.route or not cfg.route.rules then
 				res.msg = "读取配置失败。"
 			else
-				local ai_rule = nil
-				for _, r in ipairs(cfg.route.rules) do
-					if r.domain_suffix and r.outbound == "route-us" then
-						for _, d in ipairs(r.domain_suffix) do
-							if d == "openai.com" then ai_rule = r break end
-						end
-						if ai_rule then break end
-					end
-				end
+				local ai_rule = find_ai_rule(cfg)
 				if not ai_rule then
 					res.msg = "未找到 AI 规则。"
 				else
@@ -3994,6 +4019,97 @@ function action()
 								resp.message = "已启动并切换到“" .. an .. "”：国外流量走 warp-masque（H2）。"
 							end
 						end
+					end
+				end
+			end
+		end
+		http.prepare_content("application/json")
+		http.write_json(resp)
+		return
+	elseif act == "ai" then
+		-- AI 行切换（AJAX）：跟随方案 / 固定美国。
+		-- 跟随方案：route-ai 选 scheme（AI 走 scheme 当前出口）；固定美国：route-ai 选 us-vless（AI 走美国 VLESS 组）。
+		-- 先把 route-ai 的 default 同步进配置并保存（校验通过才写盘），再切运行态；配置保存失败则不切换。
+		-- AI 规则若仍指 route-us，先迁到 route-ai（规则改动需重启一次生效），之后切换不再重启。
+		local want = http.formvalue("name") or ""
+		local resp = { ok = false }
+		if want ~= "follow" and want ~= "us" then
+			resp.error = "AI 参数错误。"
+		else
+			local cfg = req_config()
+			if not cfg then
+				resp.error = "读取配置失败。"
+			else
+				local target = (want == "us") and "us-vless" or "scheme"
+				ai_ensure_selector(cfg, target)
+				local need_restart = ai_rule_migrate(cfg)
+				local ok, err = save_config_checked(cfg)
+				if not ok then
+					resp.error = "保存配置失败，未切换：" .. (err or "")
+				elseif need_restart then
+					-- 规则刚迁移到 route-ai，需重启一次让 AI 流量真正走 route-ai
+					local rc = restart_preserve_autostart()
+					sys.call("sleep 3")
+					st = get_state()
+					if not st.running then
+						resp.error = "迁移后重启失败（init 脚本返回码 " .. tostring(rc) .. "），请用 SSH 检查。"
+					else
+						local now = clash_proxy_now("route-ai")
+						if now ~= target then
+							local ok2, err2 = clash_set_proxy("route-ai", target)
+							if not ok2 then
+								resp.error = "已重启，但切换未生效：" .. (err2 or "")
+							else
+								resp.ok = true
+								resp.now = want
+								resp.ai_now = target
+								resp.message = "AI 已切换到" .. (want == "us" and "固定美国" or "跟随方案") .. "（本次迁移规则重启了一次，之后切换不再重启）。"
+							end
+						else
+							resp.ok = true
+							resp.now = want
+							resp.ai_now = target
+							resp.message = "AI 已切换到" .. (want == "us" and "固定美国" or "跟随方案") .. "（本次迁移规则重启了一次，之后切换不再重启）。"
+						end
+					end
+				elseif not st.running then
+					-- 未运行：启动服务（新 default 已写进配置，启动后即走新选择）
+					sys.call("uci set sing-box.main.enabled='1' && uci commit sing-box && " .. INIT .. " enable && " .. INIT .. " start")
+					local now = nil
+					for _ = 1, 15 do
+						sys.call("sleep 1")
+						if sb_running() then
+							now = clash_proxy_now("route-ai")
+							if now == target then break end
+						end
+					end
+					if not sb_running() then
+						resp.error = "启动失败，请看下方状态，或用 SSH 看日志。"
+					elseif now ~= target then
+						local ok2, err2 = clash_set_proxy("route-ai", target)
+						if not ok2 then
+							resp.error = "已启动，但切换未生效：" .. (err2 or "")
+						else
+							resp.ok = true
+							resp.now = want
+							resp.ai_now = target
+							resp.message = "已启动并切换 AI 到" .. (want == "us" and "固定美国" or "跟随方案") .. "。"
+						end
+					else
+						resp.ok = true
+						resp.now = want
+						resp.ai_now = target
+						resp.message = "已启动并切换 AI 到" .. (want == "us" and "固定美国" or "跟随方案") .. "。"
+					end
+				else
+					local ok2, err2 = clash_set_proxy("route-ai", target)
+					if not ok2 then
+						resp.error = err2 or "切换失败。"
+					else
+						resp.ok = true
+						resp.now = want
+						resp.ai_now = target
+						resp.message = "AI 已切换到" .. (want == "us" and "固定美国" or "跟随方案") .. "（不重启，即时生效）。"
 					end
 				end
 			end

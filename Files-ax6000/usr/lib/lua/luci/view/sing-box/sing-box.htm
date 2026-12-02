@@ -53,7 +53,7 @@
 /* 延迟配色：学 LuCI 接口状态盒（绿=好、橙=一般、红=差/不通） */
 .sb-lat-ok { color: #66bb6a; font-weight: bold; }
 .sb-lat-mid { color: #ffa726; font-weight: bold; }
-.sb-lat-bad { color: #ef5350; font-weight: bold; }
+.sb-lat-bad { color: #66bb6a; font-weight: bold; }
 /* 延迟值永不折行（推荐表“219 ms（平均）”曾在 80px 列里折成两行） */
 .sb-lat-ok, .sb-lat-mid, .sb-lat-bad { white-space: nowrap; }
 /* ping 兜底值：灰色小字，仅供参考（节点代理测速超时才显示，不代表节点可用） */
@@ -61,14 +61,14 @@
 /* 订阅徽章 */
 .sb-sub-fy { color: #64b5f6; font-weight: bold; background: rgba(100,181,246,.15); padding: 1px 6px; border-radius: 3px; }
 .sb-sub-lj { color: #ba68c8; font-weight: bold; background: rgba(186,104,200,.15); padding: 1px 6px; border-radius: 3px; }
-.sb-sub-apro { color: #ef5350; font-weight: bold; background: rgba(239,83,80,.15); padding: 1px 6px; border-radius: 3px; }
+.sb-sub-apro { color: #66bb6a; font-weight: bold; background: rgba(102,187,106,.15); padding: 1px 6px; border-radius: 3px; }
 .sb-sub-manual { color: #ffb74d; font-weight: bold; background: rgba(255,183,77,.15); padding: 1px 6px; border-radius: 3px; }
 /* 订阅流量进度条（与 Clash 面板同款：按剩余%画条） */
 .sb-ui-bar { height: 8px; background: #2f2f2f; border-radius: 4px; overflow: hidden; margin: 2px 0 4px; }
 .sb-ui-fill { height: 100%; border-radius: 4px; }
 .sb-ui-ok { background: #66bb6a; }
 .sb-ui-mid { background: #ffa726; }
-.sb-ui-bad { background: #ef5350; }
+.sb-ui-bad { background: #66bb6a; }
 .sb-ui-text { font-size: 90%; color: #ccc; }
 /* 运行数据与 IP 网格（学 Clash 面板：小方格） */
 .sb-rt-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0; }
@@ -116,7 +116,7 @@ tr.sb-locked-row td { background: rgba(0,105,214,.18); }
 /* 延迟格里的延迟色：.sb-rt-val 自带绿色，须用更高特异性覆盖 */
 .sb-rt-val.sb-lat-ok { color: #66bb6a; }
 .sb-rt-val.sb-lat-mid { color: #ffa726; }
-.sb-rt-val.sb-lat-bad { color: #ef5350; }
+.sb-rt-val.sb-lat-bad { color: #66bb6a; }
 /* 节点分组标题条 */
 .sb-node-group h4 { background: #2f2f2f; border-left: 3px solid #0069d6; border-radius: 4px; padding: 6px 10px; margin: 14px 0 8px; font-size: 14px; }
 /* 诊断详情折叠区（默认收起） */
@@ -129,7 +129,7 @@ tr.sb-locked-row td { background: rgba(0,105,214,.18); }
 @keyframes sb-progress-slide { 0% { margin-left: 0; } 50% { margin-left: 60%; } 100% { margin-left: 0; } }
 .sb-op-status { margin: 2px 0 8px; }
 .sb-op-ok { color: #66bb6a; font-weight: bold; }
-.sb-op-err { color: #ef5350; font-weight: bold; }
+.sb-op-err { color: #66bb6a; font-weight: bold; }
 /* 按钮组与点按尺寸（手机优先） */
 .sb-tabs button { min-height: 36px; }
 .sb-tab .cbi-button { min-height: 34px; padding: 6px 14px; }
@@ -325,7 +325,7 @@ function sbTab(id) {
 <div class="cbi-value"><label class="cbi-value-title">当前模式</label><div class="cbi-value-field"><span id="sb-mode-now"><% if scheme == "b" then %><b><%=scheme_b_name%></b><% elseif scheme == "a" then %><b><%=scheme_a_name%></b><% elseif scheme == "q" then %><b><%=scheme_q_name%></b><% elseif scheme == "manual" then %><b>已锁定代理出口<% if manual_now and manual_now ~= "" then %>：<%=pcdata(manual_now)%><% end %></b><% if manual_now and manual_now ~= "" then %><% if manual_sub and manual_sub ~= "" then %> · <span id="sb-mode-sub" class="<% if manual_sub == "fy" then %>sb-sub-fy<% elseif manual_sub == "lj" then %>sb-sub-lj<% elseif manual_sub == "apro" then %>sb-sub-apro<% elseif manual_sub == "手动" then %>sb-sub-manual<% end %>"><%=pcdata(manual_sub)%></span><% end %> · <span id="sb-mode-delay" class="<% if manual_delay and manual_delay < 150 then %>sb-lat-ok<% elseif manual_delay and manual_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><% if manual_delay then %><%=manual_delay%>ms<% else %>—<% end %></span><% end %><% else %>未知<% end %></span> <button type="button" class="cbi-button<% if scheme == "b" or scheme == "q" then %> cbi-button-apply<% end %>" id="sb-scheme-btn-a" onclick="sbSetScheme('a', this)" <% if scheme == "a" or scheme == "manual" then %>disabled="disabled"<% end %>>切换到<%=scheme_a_name%>（隐蔽稳妥）</button> <button type="button" class="cbi-button<% if scheme == "a" or scheme == "q" then %> cbi-button-apply<% end %>" id="sb-scheme-btn-b" onclick="sbSetScheme('b', this)" <% if scheme == "b" or scheme == "manual" then %>disabled="disabled"<% end %>>切换到<%=scheme_b_name%></button> <button type="button" class="cbi-button<% if scheme == "a" or scheme == "b" then %> cbi-button-apply<% end %>" id="sb-scheme-btn-q" onclick="sbSetScheme('q', this)" <% if scheme == "q" or scheme == "manual" then %>disabled="disabled"<% end %>>切换到<%=scheme_q_name%>（速度快）</button></div></div>
 <p class="sb-note">H2 走 TCP 443，看着像普通 HTTPS，不易被识别，UDP 被禁也能用；H3 走 QUIC，握手快、丢包下更快。日常用 H3，打不开网站或 UDP 受限时切回 H2。</p>
 <% if scheme == "a" or scheme == "b" or scheme == "q" then %>
-<div class="cbi-value" id="sb-group-now-row"><label class="cbi-value-title">当前出口</label><div class="cbi-value-field"><div id="sb-group-now" class="sb-group-now"><% if summary then %><div class="sb-gn-row"><span class="sb-gn-name">方案出口</span><%=pcdata(summary.scheme_label)%><% if summary.scheme_kind == "group" then %> → <%=pcdata(summary.scheme_node or "—")%><% if summary.scheme_sub and summary.scheme_sub ~= "" then %> · <span class="<% if summary.scheme_sub == "fy" then %>sb-sub-fy<% elseif summary.scheme_sub == "lj" then %>sb-sub-lj<% elseif summary.scheme_sub == "apro" then %>sb-sub-apro<% elseif summary.scheme_sub == "手动" then %>sb-sub-manual<% end %>"><%=pcdata(summary.scheme_sub)%></span><% end %><% if summary.scheme_delay then %> · <span class="<% if summary.scheme_delay < 150 then %>sb-lat-ok<% elseif summary.scheme_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><%=summary.scheme_delay%>ms</span><% else %> · <span>测速中…</span><% end %><% end %></div><div class="sb-gn-row"><span class="sb-gn-name">AI</span><%=pcdata(summary.ai_label)%> → <%=pcdata(summary.ai_node or "—")%><% if summary.ai_sub and summary.ai_sub ~= "" then %> · <span class="<% if summary.ai_sub == "fy" then %>sb-sub-fy<% elseif summary.ai_sub == "lj" then %>sb-sub-lj<% elseif summary.ai_sub == "apro" then %>sb-sub-apro<% elseif summary.ai_sub == "手动" then %>sb-sub-manual<% end %>"><%=pcdata(summary.ai_sub)%></span><% end %><% if summary.ai_delay then %> · <span class="<% if summary.ai_delay < 150 then %>sb-lat-ok<% elseif summary.ai_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><%=summary.ai_delay%>ms</span><% else %> · <span>测速中…</span><% end %></div><div class="sb-gn-row"><span class="sb-note">各组详情见 <a href="#" onclick="sbTab('nodes'); return false;">节点页</a></span></div><% else %><span class="sb-note">暂无数据</span><% end %></div></div></div>
+<div class="cbi-value" id="sb-group-now-row"><label class="cbi-value-title">当前出口</label><div class="cbi-value-field"><div id="sb-group-now" class="sb-group-now"><% if summary then %><div class="sb-gn-row"><span class="sb-gn-name">方案出口</span><%=pcdata(summary.scheme_label)%><% if summary.scheme_kind == "group" then %> → <%=pcdata(summary.scheme_node or "—")%><% if summary.scheme_sub and summary.scheme_sub ~= "" then %> · <span class="<% if summary.scheme_sub == "fy" then %>sb-sub-fy<% elseif summary.scheme_sub == "lj" then %>sb-sub-lj<% elseif summary.scheme_sub == "apro" then %>sb-sub-apro<% elseif summary.scheme_sub == "手动" then %>sb-sub-manual<% end %>"><%=pcdata(summary.scheme_sub)%></span><% end %><% if summary.scheme_delay then %> · <span class="<% if summary.scheme_delay < 150 then %>sb-lat-ok<% elseif summary.scheme_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><%=summary.scheme_delay%>ms</span><% else %> · <span>测速中…</span><% end %><% end %></div><div class="sb-gn-row"><span class="sb-gn-name">AI</span><%=pcdata(summary.ai_label)%> → <%=pcdata(summary.ai_node or "—")%><% if summary.ai_sub and summary.ai_sub ~= "" then %> · <span class="<% if summary.ai_sub == "fy" then %>sb-sub-fy<% elseif summary.ai_sub == "lj" then %>sb-sub-lj<% elseif summary.ai_sub == "apro" then %>sb-sub-apro<% elseif summary.ai_sub == "手动" then %>sb-sub-manual<% end %>"><%=pcdata(summary.ai_sub)%></span><% end %><% if summary.ai_delay then %> · <span class="<% if summary.ai_delay < 150 then %>sb-lat-ok<% elseif summary.ai_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><%=summary.ai_delay%>ms</span><% else %> · <span>测速中…</span><% end %> <button type="button" class="cbi-button<% if summary.ai_mode ~= "follow" then %> cbi-button-apply<% end %>" id="sb-ai-btn-follow" onclick="event.stopPropagation(); sbSetAI('follow', this)" <% if summary.ai_mode == "follow" then %>disabled="disabled"<% end %>>跟随方案</button> <button type="button" class="cbi-button<% if summary.ai_mode ~= "us" then %> cbi-button-apply<% end %>" id="sb-ai-btn-us" onclick="event.stopPropagation(); sbSetAI('us', this)" <% if summary.ai_mode == "us" then %>disabled="disabled"<% end %>>固定美国</button></div><div class="sb-gn-row"><span class="sb-note">各组详情见 <a href="#" onclick="sbTab('nodes'); return false;">节点页</a></span></div><% else %><span class="sb-note">暂无数据</span><% end %></div></div></div>
 <% end %>
 </div>
 <div class="sb-card">
@@ -1249,6 +1249,7 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 	// 方案 A/B/Q 切换：POST 到 action=scheme（只调 clash_api，不重启）；成功后更新当前方案、按钮状态与说明
 	// 服务未运行时点切换会直接启动并切到该方案（控制器内先写 default 再启动）
 	var sbSchemeCurrent = '<%=scheme or ""%>';
+	var sbAICurrent = 'follow';
 	var sbRunning = '<%=running and "1" or "0"%>' === '1';
 	window.sbSetScheme = function(want, btn) {
 		var actionUrl = '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>';
@@ -1313,6 +1314,49 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 		xhr.send('action=scheme&name=' + encodeURIComponent(want));
 	};
 
+	// AI 行切换：POST 到 action=ai（跟随方案 / 固定美国）；成功后刷新 traffic（AI 行随 summary 更新）
+	window.sbSetAI = function(want, btn) {
+		var actionUrl = '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>';
+		var btnF = document.getElementById('sb-ai-btn-follow');
+		var btnU = document.getElementById('sb-ai-btn-us');
+		if (!btnF || !btnU) return;
+		var labelF = btnF.textContent;
+		var labelU = btnU.textContent;
+		btnF.disabled = true;
+		btnU.disabled = true;
+		if (btn) btn.textContent = '切换中…';
+		sbShowProgress('正在切换 AI 出口…');
+		var xhr = new XMLHttpRequest();
+		xhr.open('POST', actionUrl, true);
+		xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		xhr.timeout = 60000;
+		xhr.ontimeout = xhr.onerror = function() {
+			sbOpResult(false, 'AI 切换失败：接口无响应或超时，请重试。');
+			if (btnF) { btnF.textContent = labelF; btnF.disabled = (sbAICurrent === 'follow'); }
+			if (btnU) { btnU.textContent = labelU; btnU.disabled = (sbAICurrent === 'us'); }
+		};
+		xhr.onreadystatechange = function() {
+			if (xhr.readyState !== 4) return;
+			var d = null;
+			try { d = JSON.parse(xhr.responseText); } catch (e) { d = null; }
+			if (!d || !d.ok) {
+				var errMsg = 'AI 切换失败：' + (d && d.error ? d.error : '接口无响应或解析失败（HTTP ' + xhr.status + '）。');
+				sbOpResult(false, errMsg);
+				if (btnF) { btnF.textContent = labelF; btnF.disabled = (sbAICurrent === 'follow'); }
+				if (btnU) { btnU.textContent = labelU; btnU.disabled = (sbAICurrent === 'us'); }
+				return;
+			}
+			sbAICurrent = d.now;
+			if (btnF) btnF.classList.toggle('cbi-button-apply', d.now !== 'follow');
+			if (btnU) btnU.classList.toggle('cbi-button-apply', d.now !== 'us');
+			if (btnF) { btnF.textContent = labelF; btnF.disabled = (d.now === 'follow'); }
+			if (btnU) { btnU.textContent = labelU; btnU.disabled = (d.now === 'us'); }
+			sbOpResult(true, d.message || 'AI 已切换（不重启，即时生效）。');
+			if (typeof sbLoadTraffic === 'function') sbLoadTraffic();
+		};
+		xhr.send('action=ai&name=' + encodeURIComponent(want));
+	};
+
 	// 推荐节点 + 实时连接（Clash API，异步加载；连接支持搜索与刷新）
 	var sbConnData = null;
 	var sbConnTimer = null;
@@ -1360,7 +1404,7 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 		}
 		gEl.innerHTML = gh + '</table>';
 	}
-	// 订阅徽章（与节点页表同口径：fy 蓝 / lj 紫 / apro 红 / 手动 橙；未知订阅只写文字，空不画）
+	// 订阅徽章（与节点页表同口径：fy 蓝 / lj 紫 / apro 绿 / 手动 橙；未知订阅只写文字，空不画）
 	function sbSubBadge(sub) {
 		if (!sub) return '';
 		var cls = sub === 'fy' ? 'sb-sub-fy' : (sub === 'lj' ? 'sb-sub-lj' : (sub === 'apro' ? 'sb-sub-apro' : (sub === '手动' ? 'sb-sub-manual' : '')));
@@ -1374,16 +1418,16 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 		sbAiExpanded = !sbAiExpanded;
 		if (sbConnData) sbRenderGroupNow(sbConnData);
 	};
-	// 节点页高亮：在用节点（各组当前选中节点）加 sb-node-now，轮询时同步
+	// 节点页高亮：只标真正跑流量的出口节点（scheme 当前选中的节点），轮询时同步；
+	// 各地区组内最快节点不再标“在用”，只显示延迟数字；scheme 走 warp 时无节点在用，不标
 	function sbHighlightNowNodes(d) {
-		if (!d.groups) return;
-		var nowSet = {};
-		for (var i = 0; i < d.groups.length; i++) {
-			if (d.groups[i].now) nowSet[d.groups[i].now] = true;
+		var nowNode = null;
+		if (d.summary && d.summary.scheme_kind === 'group' && d.summary.scheme_node && d.summary.scheme_node !== '—') {
+			nowNode = d.summary.scheme_node;
 		}
 		var rows = document.querySelectorAll('#tab-nodes tr[data-name]');
 		for (var j = 0; j < rows.length; j++) {
-			if (nowSet[rows[j].getAttribute('data-name')]) rows[j].classList.add('sb-node-now');
+			if (nowNode && rows[j].getAttribute('data-name') === nowNode) rows[j].classList.add('sb-node-now');
 			else rows[j].classList.remove('sb-node-now');
 		}
 	}
@@ -1395,6 +1439,7 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 		var aiInp = document.getElementById('sb-ai-new');
 		if (aiInp) aiNewVal = aiInp.value;
 		var s = d.summary;
+		sbAICurrent = s.ai_mode || 'follow';
 		var h = '';
 		h += '<div class="sb-gn-row"><span class="sb-gn-name">方案出口</span>' + esc(s.scheme_label || '—');
 		if (s.scheme_kind === 'group') {
@@ -1413,6 +1458,8 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 				? ' · <span class="' + latClass(s.ai_delay) + '">' + esc(s.ai_delay) + 'ms</span>'
 				: ' · <span>测速中…</span>')
 			+ ' ' + sbSpark(d.lat_hist ? d.lat_hist[s.ai_node] : null)
+			+ ' <button type="button" class="cbi-button' + ((s.ai_mode !== 'follow') ? ' cbi-button-apply' : '') + '" id="sb-ai-btn-follow" onclick="event.stopPropagation(); sbSetAI(\'follow\', this)"' + ((s.ai_mode === 'follow') ? ' disabled="disabled"' : '') + '>跟随方案</button>'
+			+ ' <button type="button" class="cbi-button' + ((s.ai_mode !== 'us') ? ' cbi-button-apply' : '') + '" id="sb-ai-btn-us" onclick="event.stopPropagation(); sbSetAI(\'us\', this)"' + ((s.ai_mode === 'us') ? ' disabled="disabled"' : '') + '>固定美国</button>'
 			+ '</div>';
 		if (sbAiExpanded) {
 			var doms = (s.ai_domains && s.ai_domains.length > 0) ? s.ai_domains : [];
@@ -1564,7 +1611,7 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 			cur.push(x.toFixed(1) + ',' + y.toFixed(1));
 		}
 		if (cur.length > 1) segs.push(cur);
-		var col = last < 150 ? '#66bb6a' : (last <= 300 ? '#ffa726' : '#ef5350');
+		var col = last < 150 ? '#66bb6a' : (last <= 300 ? '#ffa726' : '#66bb6a');
 		var s = '<svg width="' + w + '" height="' + h + '" title="最近 ' + points.length + ' 次测速，最新 ' + last + 'ms">';
 		for (var k = 0; k < segs.length; k++) s += '<polyline points="' + segs[k].join(' ') + '" fill="none" stroke="' + col + '" stroke-width="1.5"/>';
 		return s + '</svg>';
