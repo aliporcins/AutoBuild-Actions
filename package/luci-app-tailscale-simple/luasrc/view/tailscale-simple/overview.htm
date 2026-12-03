@@ -1,0 +1,57 @@
+<%+header%>
+<h2>Tailscale（极简）</h2>
+<p>只做四件事：看状态、启停服务、登录授权、看子网路由。节点管理、ACL、出口节点请去 Tailscale 后台。</p>
+<% if message and type(message) == "string" and message ~= "" then %><div class="alert-message success"><%=message%></div><% end %>
+<% if errmsg and type(errmsg) == "string" and errmsg ~= "" then %><div class="alert-message error"><%=errmsg%></div><% end %>
+
+<h3>状态</h3>
+<div class="cbi-value">
+	<label class="cbi-value-title">服务</label>
+	<div class="cbi-value-field"><% if running then %>运行中<% else %>未运行<% end %></div>
+</div>
+<div class="cbi-value">
+	<label class="cbi-value-title">本机 Tailscale IP</label>
+	<div class="cbi-value-field"><% if ip4 then %><%=ip4%><% else %>—<% end %></div>
+</div>
+<div class="cbi-value">
+	<label class="cbi-value-title">登录状态</label>
+	<div class="cbi-value-field"><% if logged_in then %>已登录<% else %>未登录<% end %></div>
+</div>
+<div class="cbi-value">
+	<label class="cbi-value-title">已连接节点</label>
+	<div class="cbi-value-field"><%=peers%> 台（不含本机）</div>
+</div>
+<div class="cbi-value">
+	<label class="cbi-value-title">子网路由 192.168.2.0/24</label>
+	<div class="cbi-value-field"><% if routes_advertised == true then %>广播中（需在 Tailscale 后台批准才生效）<% elseif routes_advertised == false then %>未广播<% else %>未知（服务未运行或查不到）<% end %></div>
+</div>
+
+<h3>操作</h3>
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "tailscale-simple", "action")%>">
+	<div class="cbi-value">
+		<label class="cbi-value-title">服务启停</label>
+		<div class="cbi-value-field">
+			<button type="submit" name="action" value="start" class="cbi-button cbi-button-apply">启动</button>
+			<button type="submit" name="action" value="stop" class="cbi-button">停止</button>
+		</div>
+	</div>
+</form>
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "tailscale-simple", "action")%>">
+	<div class="cbi-value">
+		<label class="cbi-value-title">登录授权</label>
+		<div class="cbi-value-field">
+			<% if logged_in then %>已登录，无需授权。<% else %><button type="submit" name="action" value="login" class="cbi-button cbi-button-apply">一键登录</button> 点后等几秒刷新页面，下方会出现授权链接。<% end %>
+		</div>
+	</div>
+</form>
+<% if login_url then %>
+<div class="cbi-value">
+	<label class="cbi-value-title">授权链接</label>
+	<div class="cbi-value-field"><a href="<%=login_url%>" target="_blank"><%=login_url%></a><p>点开链接登录你的 Tailscale 账号授权这台设备；授权后刷新本页，状态会变成已登录。</p></div>
+</div>
+<% end %>
+
+<h3>节点列表（tailscale status 原样输出）</h3>
+<pre><%=pcdata(status_text)%></pre>
+<p>登录不成功或链接刷不出来时，用 SSH 跑 <code>tailscale up --advertise-routes=192.168.2.0/24</code>，按提示打开链接授权。</p>
+<%+footer%>

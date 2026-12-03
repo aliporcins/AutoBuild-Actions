@@ -8,9 +8,12 @@
 # under package/luci-app-totp/, Lua LuCI -- works on ImmortalWrt 24.10
 # natively; the DiyScript copies it into the tree when selected).
 # Tailscale + cloudflared ADDED 2026-12-03 (user decision; this box may
-# become the main router at the other house). Tailscale has NO LuCI panel
-# on 24.10 (no luci-app-tailscale* in the openwrt-24.10 / immortalwrt-24.10
-# feeds) -- daemon only, manage via `tailscale up` on SSH.
+# become the main router at the other house). Tailscale panel is a
+# HANDWRITTEN minimal Lua package (luci-app-tailscale-simple, vendored in
+# repo under package/luci-app-tailscale-simple/) -- 2026-12-03 user
+# decision. No luci-app-tailscale* exists in the openwrt-24.10 /
+# immortalwrt-24.10 feeds, and luci-app-tailscale-community is ucode-only
+# (never had a Lua version), so a minimal panel was hand-written instead.
 # sing-box REMOVED 2026-12-03 (user decision: OpenClash only). Its binary,
 # panel, config and cron helper are gone from the image and the DiyScript.
 # The mihomo core is still downloaded hash-verified at build time.
@@ -185,6 +188,7 @@ CONFIG_PACKAGE_luci-app-openclash=y
 CONFIG_PACKAGE_luci-app-package-manager=y
 CONFIG_PACKAGE_luci-app-ramfree=y
 CONFIG_PACKAGE_luci-app-totp=y
+CONFIG_PACKAGE_luci-app-tailscale-simple=y
 CONFIG_PACKAGE_luci-app-ttyd=y
 CONFIG_PACKAGE_luci-app-upnp=y
 CONFIG_PACKAGE_luci-app-wol=y

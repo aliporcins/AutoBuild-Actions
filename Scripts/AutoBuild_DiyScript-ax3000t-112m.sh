@@ -143,6 +143,21 @@ if grep -q "^CONFIG_PACKAGE_luci-app-totp=y" .config; then
 	echo "totp OK: vendored luci-app-totp in package/"
 fi
 
+# Tailscale minimal panel (handwritten in this repo, Lua LuCI package).
+# Same pattern as TOTP above: the repo's package/ dir is not the openwrt
+# tree's package/ dir, so copy it in when selected, or defconfig silently
+# drops CONFIG_PACKAGE_luci-app-tailscale-simple and the build ships
+# without the panel. No luci-app-tailscale* exists in the 24.10 feeds and
+# luci-app-tailscale-community is ucode-only, so this minimal panel was
+# hand-written 2026-12-03 (user decision): status, start/stop, login link,
+# subnet-route display only. Depends on +tailscale (daemon) via LUCI_DEPENDS.
+if grep -q "^CONFIG_PACKAGE_luci-app-tailscale-simple=y" .config; then
+	cp -a "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple" package/luci-app-tailscale-simple
+	[ -d package/luci-app-tailscale-simple ] || { echo "ERROR: vendored luci-app-tailscale-simple missing from tree"; exit 1; }
+	grep -q 'PKG_NAME:=luci-app-tailscale-simple' package/luci-app-tailscale-simple/Makefile || { echo "ERROR: luci-app-tailscale-simple Makefile does not look like the panel"; exit 1; }
+	echo "tailscale-simple OK: vendored luci-app-tailscale-simple in package/"
+fi
+
 # ---------------------------------------------------------------- 2. DTS + filogic.mk
 # The stock DTS chain is: mt7981b-xiaomi-mi-router-ax3000t.dts includes
 # mt7981b-xiaomi-mi-router-ax3000t.dtsi includes
