@@ -340,4 +340,33 @@ file files/etc/openclash/core/clash_meta | grep -q "ARM aarch64" || { echo "ERRO
 file files/etc/openclash/core/clash_meta | grep -q "ELF 64-bit" || { echo "ERROR: clash_meta is not 64-bit ELF"; exit 1; }
 echo "clash_meta OK: 57409662 B, aarch64 ELF, SHA256 verified"
 
-echo "=== AX3000T-112m DiyScript done: DTS + filogic.mk + platform.sh + overlay + 2 binaries all verified ==="
+# ---------------------------------------------------------------- 6. hostapd patch
+# BSS Max Idle Period floor (2026-12-03): hostapd adopts the
+# client-advertised BSS Max Idle Period and lets it override the
+# AP-wide ap_max_inactivity, so clients advertising a short period
+# (~270 units = ~277 s) are deauthenticated ~281 s after association
+# even with ap_max_inactivity=315360000 in the running config
+# (OpenWrt issue #25416, hostap list 2026-09-26). The patch floors the
+# adopted value at ap_max_inactivity in ap_handle_timer() and
+# ap_sta_alloc() (src/ap/sta_info.c), so the client value can only
+# extend the timeout, never shorten it.
+# skip_inactivity_poll=1 does NOT fix this (it only skips the nullfunc
+# poll grace step; the timer still fires at the adopted value, and the
+# station is disconnected directly with even less chance to recover).
+# The patch was verified against hostapd 5ace39b0 (2024-09-15, the
+# version pinned by immortalwrt-24.10): generated from that exact source
+# and dry-run verified to apply cleanly with -p1. Fail fast if the
+# source moves, so a silent hostapd bump never ships an unpatched or
+# broken build.
+HOSTAPD_MK="package/network/services/hostapd/Makefile"
+[ -f "$HOSTAPD_MK" ] || { echo "ERROR: hostapd Makefile missing: $HOSTAPD_MK"; exit 1; }
+grep -q "PKG_SOURCE_VERSION:=5ace39b0a4cdbe18ddbc4e18f80ee3876233c20b" "$HOSTAPD_MK" || { echo "ERROR: hostapd source version moved (expected 5ace39b0 2024-09-15); the inactivity-floor patch must be re-verified against the new source"; exit 1; }
+HOSTAPD_PATCH_DIR="package/network/services/hostapd/patches"
+[ -d "$HOSTAPD_PATCH_DIR" ] || { echo "ERROR: hostapd patches dir missing: $HOSTAPD_PATCH_DIR"; exit 1; }
+cp "$GITHUB_WORKSPACE/Patches-ax3000t-112m/310-ap-never-disconnect-sooner-than-ap_max_inactivity.patch" "$HOSTAPD_PATCH_DIR/" || { echo "ERROR: hostapd floor patch copy failed"; exit 1; }
+[ -s "$HOSTAPD_PATCH_DIR/310-ap-never-disconnect-sooner-than-ap_max_inactivity.patch" ] || { echo "ERROR: hostapd floor patch missing/empty after copy"; exit 1; }
+grep -q "Never disconnect a station sooner than the AP-wide" "$HOSTAPD_PATCH_DIR/310-ap-never-disconnect-sooner-than-ap_max_inactivity.patch" || { echo "ERROR: hostapd floor patch content wrong"; exit 1; }
+grep -q "adopted < max_inactivity" "$HOSTAPD_PATCH_DIR/310-ap-never-disconnect-sooner-than-ap_max_inactivity.patch" || { echo "ERROR: hostapd floor patch missing floor logic"; exit 1; }
+echo "hostapd OK: inactivity-floor patch 310 in $HOSTAPD_PATCH_DIR (source 5ace39b0 verified)"
+
+echo "=== AX3000T-112m DiyScript done: DTS + filogic.mk + platform.sh + overlay + 2 binaries + hostapd floor patch all verified ==="
