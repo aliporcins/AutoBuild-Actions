@@ -14,9 +14,8 @@
 # decision. No luci-app-tailscale* exists in the openwrt-24.10 /
 # immortalwrt-24.10 feeds, and luci-app-tailscale-community is ucode-only
 # (never had a Lua version), so a minimal panel was hand-written instead.
-# sing-box REMOVED 2026-12-03 (user decision: OpenClash only). Its binary,
-# panel, config and cron helper are gone from the image and the DiyScript.
-# The mihomo core is still downloaded hash-verified at build time.
+# sing-box is NOT a feed package: the lx.41 arm64 binary is downloaded
+# hash-verified at build time by the DiyScript (same for the mihomo core).
 # luci-app-openclash / luci-app-autoreboot / luci-app-ramfree are NOT in the
 # official feeds either; the DiyScript clones them at pinned commits.
 CONFIG_TARGET_mediatek=y
