@@ -23,7 +23,17 @@
 # either (99-roaming sets the same value; repeated here so every iface
 # gets it even if roaming is ever skipped).
 #
-# TOUCHES ONLY these two options. Never sets ssid / key / encryption /
+# skip_inactivity_poll=1 (2026-12-03 v3): disable hostapd's inactivity
+# polling entirely. max_inactivity alone did NOT stop the kicks on this
+# mt76 device (2026-12-02/03: clients still "deauthenticated due to
+# inactivity" ~300s after the value was in the running config). The poll
+# itself is the kicking path; turning it off is the fix. Verified live
+# on the running 3000T (2026-12-03 08:13): both radios'
+# /var/run/hostapd-phy*.conf show skip_inactivity_poll=1. Like
+# max_inactivity, this MUST be set per wifi-iface (hostapd_add_bss_config
+# only reads the iface section); a wifi-device value is silently ignored.
+#
+# TOUCHES ONLY these three options. Never sets ssid / key / encryption /
 # channel / disabled.
 
 . /lib/functions.sh
@@ -32,6 +42,7 @@ set_iface_no_kick() {
 	local sec="$1"
 	uci -q set "wireless.$sec.max_inactivity=315360000"
 	uci -q set "wireless.$sec.disassoc_low_ack=0"
+	uci -q set "wireless.$sec.skip_inactivity_poll=1"
 }
 
 config_load wireless
