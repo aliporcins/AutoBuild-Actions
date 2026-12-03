@@ -15,6 +15,17 @@
 #   miniupnpd  - autostart was on in the image.
 #   etherwake  - S60 link was in the image (dead config: only a fake example
 #                target, no real target); autostart was on.
+#   odhcpd     - DHCPv6 + RA server; useless in AP mode (the main router
+#                192.168.2.1 does DHCPv6/RA, this box has no prefix to
+#                advertise -- it only logs "No default route present").
+#                Package stays installed; re-enable in LuCI if this box
+#                ever becomes the main router (then it MUST be on).
+#   nlbwmon    - per-host bandwidth stats; pure monitoring, off does not
+#                affect routing. Saves RAM + flash writes.
+#
+# Added 2026-12-04 (odhcpd, nlbwmon): 256MB box, memory was critical
+# (ruby alloc rejected 2026-12-04); both are off by default, packages
+# stay so either can be re-enabled in LuCI.
 #
 # sing-box is deliberately NOT handled here: it keeps its S99 link and is
 # gated by the `enabled` option in /etc/config/sing-box (the enabled gate
@@ -29,7 +40,7 @@
 # no-op when the line is already absent. The .lua helper file itself
 # stays in the image (manual refresh in the panel still uses it).
 
-for svc in openclash miniupnpd etherwake; do
+for svc in openclash miniupnpd etherwake odhcpd nlbwmon; do
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable
 done
 

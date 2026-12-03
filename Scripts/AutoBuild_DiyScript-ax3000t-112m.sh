@@ -310,9 +310,12 @@ grep -q "ai_ensure_selector" files/usr/lib/lua/luci/controller/sing-box.lua || {
 grep -q "sbSetAI" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing sbSetAI (AI button)"; exit 1; }
 grep -q "66bb6a" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing apro green badge 66bb6a"; exit 1; }
 # Defaults-off (2026-12-02): openclash/miniupnpd/etherwake autostart OFF.
+# + odhcpd/nlbwmon (2026-12-04): AP-mode trim, 256MB box memory-critical.
 grep -q "openclash" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing openclash"; exit 1; }
 grep -q "miniupnpd" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing miniupnpd"; exit 1; }
 grep -q "etherwake" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing etherwake"; exit 1; }
+grep -q "for svc in .*odhcpd" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off for-loop missing odhcpd"; exit 1; }
+grep -q "for svc in .*nlbwmon" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off for-loop missing nlbwmon"; exit 1; }
 sh -n files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off fails shell syntax check"; exit 1; }
 # sing-box enabled gate (2026-12-02 R1 rework): the init must keep it,
 # otherwise enabled=0 no longer blocks autostart (AX6000 verify FAIL section 0).
