@@ -98,8 +98,9 @@ CONFIG_PACKAGE_luci-lib-chartjs=y
 CONFIG_PACKAGE_luci-i18n-nlbwmon-zh-cn=y
 # cloudflared RESTORED 2026-12-03 (user decision: this box may become the
 # main router at the other house; it was removed 2026-11-21 to free 24.5MB
-# when the tunnel ran on the main router only). Flash is fine: removing
-# sing-box (~73MB binary) frees far more than cloudflared (~24.5MB) adds.
+# when the tunnel ran on the main router only). (sing-box restored
+# 2026-12-03, so the flash note about removing it no longer applies;
+# sing-box + cloudflared + tailscale still fit together.)
 # The tunnel itself still needs the user to create it in the Cloudflare
 # dashboard and put the token in the router -- the firmware only installs
 # the binary + panel.
@@ -158,9 +159,11 @@ CONFIG_PACKAGE_luci-app-wol=y
 # CONFIG_PACKAGE_daed is not set
 # CONFIG_PACKAGE_luci-app-daede is not set
 CONFIG_PACKAGE_luci-app-openclash=y
-# sing-box REMOVED 2026-12-03 (user decision: OpenClash only). The lx
-# binary + LuCI UI + starter config are gone from Files-ax6000/ and the
-# DiyScript (the feed sing-box-tiny was already removed 2026-11-22).
+# sing-box: feed sing-box-tiny REMOVED 2026-11-22 (it lacks the MASQUE
+# outbound; the real binary is sing-box-lx 1.14.4-lx.39 arm64, baked via
+# Files-ax6000/usr/bin/sing-box + LuCI UI + starter config, ~73MB
+# uncompressed. If the image does not fit, drop the binary first -- do NOT
+# cut WiFi/NSS/dnsmasq/firewall/LuCI/i18n to make room).
 # CONFIG_PACKAGE_sing-box-tiny is not set
 # CONFIG_PACKAGE_luci-app-lucky is not set (removed 2026-11-19, user decision: room for OpenClash Meta core)
 # CONFIG_PACKAGE_lucky is not set (removed 2026-11-19, user decision: room for OpenClash Meta core)
