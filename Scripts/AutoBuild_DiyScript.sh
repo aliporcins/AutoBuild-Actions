@@ -511,6 +511,42 @@ PYEOF
 	echo "LED/timezone overlay check OK: 6 files in tree files/, scripts executable, content verified"
 	fi # end AX6000-only LED/timezone overlay
 
+	# hostapd patch: BSS Max Idle Period floor (2026-12-03) -- AX6000
+	# (qualcommax) ONLY. hostapd adopts the client-advertised BSS Max
+	# Idle Period and lets it override the AP-wide ap_max_inactivity,
+	# so clients advertising a short period (~270 units = ~277 s) are
+	# deauthenticated ~281 s after association even with
+	# ap_max_inactivity=315360000 in the running config (OpenWrt issue
+	# #25416, hostap list 2026-09-26). The patch floors the adopted
+	# value at ap_max_inactivity in ap_handle_timer() and ap_sta_add()
+	# (src/ap/sta_info.c), so the client value can only extend the
+	# timeout, never shorten it. skip_inactivity_poll=1 does NOT fix
+	# this (it only skips the nullfunc poll grace step; the timer
+	# still fires at the adopted value, and the station is
+	# disconnected directly with even less chance to recover).
+	# The patch was verified against hostapd 831364bf (2026-08-07, the
+	# version pinned by the kuncy7 openwrt-nss-edma tree): generated
+	# from that exact source and dry-run verified to apply cleanly
+	# with -p1. NOTE: in 831364bf the association-time site lives in
+	# ap_sta_add() (ap_sta_alloc was renamed upstream between
+	# 5ace39b0 and 831364bf); the logic is the same site. Fail fast if
+	# the source moves, so a silent hostapd bump never ships an
+	# unpatched or broken build. Patch number 991: the NSS tree's
+	# hostapd patches go up to 990, none touches sta_info.c, so 991
+	# applies last with no conflict.
+	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
+	HOSTAPD_MK="package/network/services/hostapd/Makefile"
+	[ -f "$HOSTAPD_MK" ] || { echo "ERROR: hostapd Makefile missing: $HOSTAPD_MK"; exit 1; }
+	grep -q "PKG_SOURCE_VERSION:=831364bf02710ad09c2f27d3efa92abeeb5634c0" "$HOSTAPD_MK" || { echo "ERROR: hostapd source version moved (expected 831364bf 2026-08-07); the inactivity-floor patch must be re-verified against the new source"; exit 1; }
+	HOSTAPD_PATCH_DIR="package/network/services/hostapd/patches"
+	[ -d "$HOSTAPD_PATCH_DIR" ] || { echo "ERROR: hostapd patches dir missing: $HOSTAPD_PATCH_DIR"; exit 1; }
+	cp "$GITHUB_WORKSPACE/Patches-ax6000/991-ap-never-disconnect-sooner-than-ap_max_inactivity.patch" "$HOSTAPD_PATCH_DIR/" || { echo "ERROR: hostapd floor patch copy failed"; exit 1; }
+	[ -s "$HOSTAPD_PATCH_DIR/991-ap-never-disconnect-sooner-than-ap_max_inactivity.patch" ] || { echo "ERROR: hostapd floor patch missing/empty after copy"; exit 1; }
+	grep -q "Never disconnect a station sooner than the AP-wide" "$HOSTAPD_PATCH_DIR/991-ap-never-disconnect-sooner-than-ap_max_inactivity.patch" || { echo "ERROR: hostapd floor patch content wrong"; exit 1; }
+	grep -q "adopted < max_inactivity" "$HOSTAPD_PATCH_DIR/991-ap-never-disconnect-sooner-than-ap_max_inactivity.patch" || { echo "ERROR: hostapd floor patch missing floor logic"; exit 1; }
+	echo "hostapd OK: inactivity-floor patch 991 in $HOSTAPD_PATCH_DIR (source 831364bf verified)"
+	fi # end AX6000-only hostapd inactivity-floor patch
+
 	# Build defaults: LAN 192.168.2.5 + hostname ax6000 + timezone
 	# CST-8 (2026-11-23 fixed firmware) -- AX6000 (qualcommax) ONLY.
 	# The build default LAN was 192.168.2.1 (collides with the main

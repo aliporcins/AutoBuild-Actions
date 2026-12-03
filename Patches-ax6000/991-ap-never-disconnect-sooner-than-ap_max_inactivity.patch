@@ -1,0 +1,92 @@
+From: OpenWrt issue #25416 / hostap mailing list 2026-09-26
+Subject: [PATCH] ap: never disconnect idle stations sooner than ap_max_inactivity
+Date: 2026-09-26
+
+hostapd adopts the client-advertised BSS Max Idle Period from the
+(re)association request and lets it override the AP-wide
+ap_max_inactivity, in ap_handle_timer() and ap_sta_add(). Some
+clients (e.g. Apple) advertise a short BSS Max Idle Period (~20 units)
+for power saving and expect the AP to buffer frames, not to disconnect
+them. Raising ap_max_inactivity has no effect for such clients because
+the adoption overwrites it.
+
+Fix: floor the adopted value at ap_max_inactivity in both places, so
+the client value can only extend the timeout, never shorten it. An
+AP-wide ap_max_inactivity setting acts as a floor: no station is
+disconnected sooner than that, regardless of the client-advertised
+BSS Max Idle Period.
+
+Verified against hostapd 831364bf (2026-08-07, the version pinned by
+the kuncy7 openwrt-nss-edma tree used for the Xiaomi AX6000 NSS
+build): the two adoption sites are at sta_info.c:628-629
+(ap_handle_timer) and sta_info.c:941-942 (ap_sta_add); the patch
+was generated from that exact source and dry-run verified to apply
+cleanly with -p1. NOTE: in 831364bf the association-time site lives
+in ap_sta_add() (ap_sta_alloc was renamed upstream between 5ace39b0
+and 831364bf); the logic is the same site. Upstream master
+(2026-11-17) still carries the unfixed code; this patch is not yet
+merged upstream.
+
+On the Xiaomi AX6000 (ath11k, hostapd 831364bf): no client has been
+kicked yet (2h08m uptime, 0 deauth), because the currently associated
+clients do not advertise a short BSS Max Idle Period (two of them
+idle 9 min / 53 min without being kicked). But the client that gets
+kicked on the AX3000T (~281 s, ~270 units) is now associated to the
+AX6000's 5G-149 and would be kicked the same way after ~277 s idle.
+Setting skip_inactivity_poll=1 does NOT fix this (it only skips the
+nullfunc poll grace step; the timer still fires at the adopted value
+and the station is disconnected directly, with even less chance to
+recover).
+
+--- a/src/ap/sta_info.c
++++ b/src/ap/sta_info.c
+@@ -625,8 +625,22 @@ void ap_handle_timer(void *eloop_ctx, void *timeout_ctx)
+ 		return;
+ 	}
+ 
+-	if (sta->max_idle_period)
+-		max_inactivity = (sta->max_idle_period * 1024 + 999) / 1000;
++	if (sta->max_idle_period) {
++		/*
++		 * Never disconnect a station sooner than the AP-wide
++		 * ap_max_inactivity: some clients (e.g. Apple) advertise a
++		 * short BSS Max Idle Period for power saving and expect
++		 * buffered keep-alives, not disassociation. Adopting the
++		 * value as-is made idle stations get kicked ~20s after
++		 * association when the data poll went unanswered.
++		 */
++		int adopted = (sta->max_idle_period * 1024 + 999) / 1000;
++
++		if (adopted < max_inactivity)
++			adopted = max_inactivity;
++
++		max_inactivity = adopted;
++	}
+ 
+ 	if ((sta->flags & WLAN_STA_ASSOC) &&
+ 	    (sta->timeout_next == STA_NULLFUNC ||
+@@ -938,8 +952,22 @@ struct sta_info * ap_sta_add(struct hostapd_data *hapd, const u8 *addr)
+ 	}
+ 	sta->supported_rates_len = i;
+ 
+-	if (sta->max_idle_period)
+-		max_inactivity = (sta->max_idle_period * 1024 + 999) / 1000;
++	if (sta->max_idle_period) {
++		/*
++		 * Never disconnect a station sooner than the AP-wide
++		 * ap_max_inactivity: some clients (e.g. Apple) advertise a
++		 * short BSS Max Idle Period for power saving and expect
++		 * buffered keep-alives, not disassociation. Adopting the
++		 * value as-is made idle stations get kicked ~20s after
++		 * association when the data poll went unanswered.
++		 */
++		int adopted = (sta->max_idle_period * 1024 + 999) / 1000;
++
++		if (adopted < max_inactivity)
++			adopted = max_inactivity;
++
++		max_inactivity = adopted;
++	}
+ 
+ 	if (!(hapd->iface->drv_flags & WPA_DRIVER_FLAGS_INACTIVITY_TIMER)) {
+ 		wpa_printf(MSG_DEBUG, "%s: register ap_handle_timer timeout "
