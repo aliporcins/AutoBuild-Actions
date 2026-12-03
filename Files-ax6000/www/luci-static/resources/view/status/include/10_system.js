@@ -176,8 +176,8 @@ return baseclass.extend({
 			_('Uptime'), systeminfo.uptime ? '%t'.format(systeminfo.uptime) : null,
 			_('Load Average'), Array.isArray(systeminfo.load) ? '%.2f, %.2f, %.2f'.format(systeminfo.load[0] / 65535.0, systeminfo.load[1] / 65535.0, systeminfo.load[2] / 65535.0) : null,
 			_('CPU usage (%)'), usage,
-			_('Temperature'), tempstr,
-			_('CPU frequency'), freqstr
+			'温度', tempstr,
+			'CPU 频率', freqstr
 		];
 		var table = E('table', { 'class': 'table' });
 		for (var i = 0; i < fields.length; i += 2) {
