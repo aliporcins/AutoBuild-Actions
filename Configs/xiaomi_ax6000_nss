@@ -96,12 +96,24 @@ CONFIG_PACKAGE_nlbwmon=y
 CONFIG_PACKAGE_luci-app-nlbwmon=y
 CONFIG_PACKAGE_luci-lib-chartjs=y
 CONFIG_PACKAGE_luci-i18n-nlbwmon-zh-cn=y
-# cloudflared REMOVED 2026-11-21 (user decision: 24.5MB freed; the tunnel runs on
-# the main router, not the AX6000 AP). Its LuCI app + Chinese pack go with it;
-# all other luci-i18n-*-zh-cn packs stay (user decision 2026-11-21).
-# CONFIG_PACKAGE_cloudflared is not set
-# CONFIG_PACKAGE_luci-app-cloudflared is not set
-# CONFIG_PACKAGE_luci-i18n-cloudflared-zh-cn is not set
+# cloudflared RESTORED 2026-12-03 (user decision: this box may become the
+# main router at the other house; it was removed 2026-11-21 to free 24.5MB
+# when the tunnel ran on the main router only). Flash is fine: removing
+# sing-box (~73MB binary) frees far more than cloudflared (~24.5MB) adds.
+# The tunnel itself still needs the user to create it in the Cloudflare
+# dashboard and put the token in the router -- the firmware only installs
+# the binary + panel.
+CONFIG_PACKAGE_cloudflared=y
+CONFIG_PACKAGE_luci-app-cloudflared=y
+CONFIG_PACKAGE_luci-i18n-cloudflared-zh-cn=y
+# Tailscale ADDED 2026-12-03 (user decision; same reason as cloudflared).
+# Panel is luci-app-tailscale-community -- the official feed panel on
+# Master (verified via GitHub API). NOTE: luci-app-tailscale does NOT
+# exist in the official openwrt/luci feed (404 on both 24.10 and master);
+# do not "fix" the name back. The daemon alone is ~20-25MB.
+CONFIG_PACKAGE_tailscale=y
+CONFIG_PACKAGE_luci-app-tailscale-community=y
+CONFIG_PACKAGE_luci-i18n-tailscale-community-zh-cn=y
 
 # mDNS responder (added 2026-11-18, user request: ax6000.local out of the box).
 # umdns ships its own default /etc/config/umdns (list network lan) which
@@ -146,11 +158,9 @@ CONFIG_PACKAGE_luci-app-wol=y
 # CONFIG_PACKAGE_daed is not set
 # CONFIG_PACKAGE_luci-app-daede is not set
 CONFIG_PACKAGE_luci-app-openclash=y
-# sing-box: feed sing-box-tiny REMOVED 2026-11-22 (it lacks the MASQUE
-# outbound; the real binary is sing-box-lx 1.14.4-lx.35 arm64, baked via
-# Files-ax6000/usr/bin/sing-box + LuCI UI + starter config, ~73MB
-# uncompressed. If the image does not fit, drop the binary first -- do NOT
-# cut WiFi/NSS/dnsmasq/firewall/LuCI/i18n to make room).
+# sing-box REMOVED 2026-12-03 (user decision: OpenClash only). The lx
+# binary + LuCI UI + starter config are gone from Files-ax6000/ and the
+# DiyScript (the feed sing-box-tiny was already removed 2026-11-22).
 # CONFIG_PACKAGE_sing-box-tiny is not set
 # CONFIG_PACKAGE_luci-app-lucky is not set (removed 2026-11-19, user decision: room for OpenClash Meta core)
 # CONFIG_PACKAGE_lucky is not set (removed 2026-11-19, user decision: room for OpenClash Meta core)

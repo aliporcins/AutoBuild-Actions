@@ -16,12 +16,9 @@
 #   etherwake  - S60 link was in the image (dead config: only a fake example
 #                target, no real target); autostart was on.
 #
-# sing-box is deliberately NOT handled here: it keeps its S99 link and is
-# gated by the `enabled` option in /etc/config/sing-box (the enabled gate
-# in /etc/init.d/sing-box start_service, restored 2026-12-02 R1). Disabling
-# its init would remove the link, so a later panel enable (enabled=1)
-# would start it on demand but NOT at the next boot. The gate preserves
-# the panel's enable semantics.
+# sing-box REMOVED 2026-12-03 (user decision: OpenClash only). Its init,
+# panel and config are gone from the image, so there is nothing to
+# disable here.
 #
 # The 04:00 subscription-refresh cron is dropped as well (the baked
 # crontab no longer contains it). The sed line below is only a safety net
