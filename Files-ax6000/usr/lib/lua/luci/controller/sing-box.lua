@@ -41,7 +41,10 @@ local IP_CACHE = "/tmp/sing-box-ip.json"  -- IP 归属缓存：成功值 5 分�
 local IP_CACHE_TTL = 300  -- 成功结果缓存（ip-api 免费限流 45 次/分钟，缓存后远低于限流）
 local IP_FAIL_TTL = 30  -- 全部查不到时 30 秒内不再重查（防页面反复加载连续打失败的源）
 local CPU_CACHE = "/tmp/sing-box-cpu.json"  -- CPU 采样缓存（两次采样算使用率）
-local CHECK_CACHE = "/tmp/sing-box-check-cache.json"  -- check／version 缓存：check 按配置 md5、version 按二进制 mtime（见 get_state）
+local CHECK_CACHE = "/etc/sing-box/check-cache.json"  -- check／version 缓存：check 按配置 md5、version 按二进制 mtime（见 get_state）。
+-- 2026-12-04 优化：原路径在 /tmp，重启即清空，首屏必同步起 sing-box check（约 0.80s）
+-- 与 version（约 0.43s）；77MB 二进制在内存紧时加载极慢，是“打开面板卡很久”的主因之一。
+-- 改放 /etc/sing-box（overlay 持久化），缓存随配置 md5／二进制 mtime 自动失效，重启后首屏不再 spawn。
 local LAT_HIST_FILE = "/tmp/sing-box-latency-history.json"  -- 节点延迟历史（每节点最近 10 次变化点）+ 自动组换节点历史
 local TRAFFIC_ACCUM_FILE = "/tmp/sing-box-traffic-accum.json"  -- 按站点流量累加（过去 1 小时窗口，Top 10 用）
 local USERINFOFILE = "/etc/sing-box/sub-userinfo.json"  -- 订阅流量/到期（Subscription-Userinfo 响应头，刷新时更新）
@@ -460,6 +463,15 @@ local function save_config_checked(cfg_table)
 	local rc = sys.call(PROG .. " check -c " .. TMPFILE .. " >" .. CHECKOUT .. " 2>&1")
 	if rc == 0 then
 		sys.call("mv " .. TMPFILE .. " " .. CONFFILE)
+		-- 2026-12-04 优化：保存即已校验通过，顺手更新校验缓存（新配置 md5 + check_ok=true），
+		-- 免得下次打开面板（尤其服务停着时）又去 spawn check。
+		local nm = (sys.exec("md5sum " .. CONFFILE .. " 2>/dev/null") or ""):match("^(%x+)") or ""
+		if nm ~= "" then
+			local chk2 = read_json(CHECK_CACHE) or {}
+			chk2.md5 = nm
+			chk2.check_ok = true
+			write_file(CHECK_CACHE, jsonc.stringify(chk2))
+		end
 		return true, nil
 	end
 	local out = read_file(CHECKOUT) or ""
@@ -552,11 +564,15 @@ local function get_state(no_api)
 	local check_ok
 	if md5 ~= "" and chk.md5 == md5 and chk.check_ok ~= nil then
 		check_ok = chk.check_ok
-	else
+	elseif running then
+		-- 2026-12-04 优化：只有服务在跑才同步 spawn check；停着时不 spawn（77MB 二进制
+		-- 在内存紧时加载极慢，且结果只是展示用），无缓存时 check_ok 保持 nil，视图显示“未校验”。
 		check_ok = sys.call(PROG .. " check -c " .. conffile .. " >/dev/null 2>&1") == 0
 		chk.md5 = md5
 		chk.check_ok = check_ok
 		write_file(CHECK_CACHE, jsonc.stringify(chk))
+	else
+		check_ok = nil
 	end
 	-- 二进制 mtime 用 nixio.fs.stat 取（主路由无 stat 命令，与 AP 面板同款做法；
 	-- 取不到时退化为“有缓存版本即复用”）。
@@ -570,20 +586,23 @@ local function get_state(no_api)
 	end
 	if tostring(chk.ver_mtime) == tostring(ver_mtime) and chk.version and chk.version ~= "" then
 		sb_version = chk.version
-	else
+	elseif running then
+		-- 2026-12-04 优化：同 check，停着且无缓存时不 spawn version（展示用字段，空着即可）。
 		sb_version = (sys.exec(PROG .. " version 2>/dev/null") or ""):match("([^\n]*)") or ""
 		chk.ver_mtime = ver_mtime
 		chk.version = sb_version
 		write_file(CHECK_CACHE, jsonc.stringify(chk))
+	else
+		sb_version = ""
 	end
 	-- O3：config.json 一次请求只解析一次（conffile 为默认路径时走请求内缓存；
 	-- 自定义 conffile 路径时仍直接读，避免缓存串路径）
-	local config_text, cfg
+	-- 2026-12-04 优化：配置全文不再随首屏下发（主路由 123KB，渲染与传输都慢），
+	-- 改由 action=config_text 按需取；这里只解析结构（n_out/n_rules/default_out 用）。
+	local cfg
 	if conffile == CONFFILE then
-		config_text = req_config_text()
 		cfg = req_config()
 	else
-		config_text = read_file(conffile) or ""
 		cfg = read_json(conffile)
 	end
 	local n_out = 0
@@ -607,7 +626,7 @@ local function get_state(no_api)
 	return {
 		running = running, pid = pid, uptime = uptime, sb_version = sb_version,
 		enabled = enabled, user = user, conffile = conffile, md5 = md5,
-		socks = socks, tun0 = tun0, check_ok = check_ok, config_text = config_text,
+		socks = socks, tun0 = tun0, check_ok = check_ok,
 		n_out = n_out, n_rules = n_rules, default_out = default_out,
 		lat_google = lat_google, lat_yt = lat_yt, lat_baidu = lat_baidu, lat_github = lat_github,
 		scheme = current_scheme(no_api), sub_auto = sub_auto_enabled(),
@@ -2111,6 +2130,65 @@ local function latency_history_snapshot(doc)
 	return write_file(LAT_HIST_FILE, s)
 end
 
+-- ---------- 定时测速探针（供 cron 调用，见 /etc/sing-box/probe-cron.lua） ----------
+-- 实测：sing-box 的 urltest 子组（us-vless/hk-vless/jp-vless/tw-vless/sg-vless/
+-- apro-trojan/apro-anytls）启动后不再自行周期测速，只有被现行路由实际引用的
+-- other 链在持续测；子组节点历史停在启动时那一笔，推荐节点因样本不足（需 ≥3 次
+-- 成功）全空。本函数逐个触发各 urltest 组全部成员的 delay 测速，再对 /proxies
+-- 文档做一次延迟历史快照，使各组推荐有样本可用。
+-- 注意：GET /proxies/{组名}/delay 只测组当前选中节点（实测只更新 1 个节点），
+-- 必须逐个节点触发；GET /proxies/{节点名}/delay 须用 GET（PUT 回 405）。
+-- 每轮约 176 节点，8 路并行约 30 秒；锁文件防重叠（5 分钟过期）。
+local PROBE_LOCK = "/tmp/sb-probe.lock"
+local PROBE_LOG = "/tmp/sb-probe.log"
+local PROBE_GROUPS = { "us-vless", "hk-vless", "jp-vless", "tw-vless", "sg-vless", "other-vless", "apro-trojan", "apro-anytls" }
+local PROBE_TEST_URL = "http%3A%2F%2Fcp.cloudflare.com%2Fgenerate_204"
+
+local function url_encode(s)
+	return (tostring(s):gsub("([^%w%.%-%_%~])", function(c) return string.format("%%%02X", string.byte(c)) end))
+end
+
+-- 注意：action() 的 upvalue 已满 60，此处必须用模块级函数（全局查找，不占 upvalue）。
+function probe_urltest_groups()
+	local sys = require("luci.sys")
+	if not sb_running() then return false, "sing-box 未运行" end
+	local f = io.open(PROBE_LOCK, "r")
+	if f then
+		local t = tonumber((f:read("*a") or ""):match("%d+"))
+		f:close()
+		if t and (os.time() - t) < 300 then return false, "探针 5 分钟内已跑过" end
+	end
+	if not write_file(PROBE_LOCK, tostring(os.time())) then return false, "写锁文件失败" end
+	local doc = clash_proxies_doc()
+	if not doc or not doc.proxies then os.remove(PROBE_LOCK) return false, "读 /proxies 失败" end
+	local members = {}
+	local seen = {}
+	for _, g in ipairs(PROBE_GROUPS) do
+		local gp = doc.proxies[g]
+		for _, m in ipairs((gp and gp.all) or {}) do
+			if not seen[m] then seen[m] = true members[#members + 1] = m end
+		end
+	end
+	local listf = "/tmp/sb-probe-list"
+	local lf = io.open(listf, "w")
+	if not lf then os.remove(PROBE_LOCK) return false, "写清单失败" end
+	for _, m in ipairs(members) do
+		lf:write("http://" .. CLASH_API .. "/proxies/" .. url_encode(m) .. "/delay?timeout=5000&url=" .. PROBE_TEST_URL .. "\n")
+	end
+	lf:close()
+	sys.call("( i=0; while IFS= read -r u; do curl -s --max-time 8 \"$u\" -o /dev/null & i=$((i+1)); if [ $((i % 8)) -eq 0 ]; then wait; fi; done < " .. listf .. "; wait ) 2>/dev/null")
+	os.remove(listf)
+	clash_proxies_invalidate()
+	local doc2 = clash_proxies_doc()
+	local ok = false
+	if doc2 then ok = latency_history_snapshot(doc2) end
+	os.remove(PROBE_LOCK)
+	local msg = os.date("!%Y-%m-%dT%H:%M:%SZ") .. " probe members=" .. #members .. " snapshot=" .. tostring(ok) .. "\n"
+	local lg = io.open(PROBE_LOG, "a")
+	if lg then lg:write(msg) lg:close() end
+	return true, #members
+end
+
 -- 前向声明：page()（在下）在定义之前调用 get_manual_nodes_list，local 须先声明才可见
 local get_manual_nodes_list
 
@@ -2615,6 +2693,70 @@ end
 -- fb_info 为锁定的节点被订阅移除时的回落信息 {removed, fallback}（无回落时 nil）。
 -- 失败/0节点的订阅保留其旧节点（订阅方临时故障不应清空节点，urltest 会自动跳过死节点）；
 -- 全部失败或 0 节点时不改配置（保旧配置）。
+-- 订阅刷新明细日志（2026-12-03 apro 修复）：直连失败/代理兜底的明细写进
+-- SUB_CRON_LOG，与 cron 汇总行同格式（时间 + 消息）。
+-- 全局函数（不加 local）：refresh_all_subscriptions() 是全局函数，直接调。
+function sub_fetch_log(msg)
+	local f = io.open(SUB_CRON_LOG, "a")
+	if f then
+		f:write(os.date("%Y-%m-%d %H:%M:%S") .. " " .. msg .. "\n")
+		f:close()
+	end
+end
+
+-- 代理兜底拉取订阅（2026-12-03 apro 修复）：某订阅域名直连时 TLS 握手
+-- 被重置（SNI 干扰，curl rc=35），直连拉不到；走 sing-box SOCKS 代理
+-- （127.0.0.1:1080）重拉，与直连同款两轮（Clash UA 取 userinfo 头，
+-- 无节点再换 v2rayNG UA）。每轮 --max-time 30，与直连同款。
+-- 返回：nodes（表，成功时非空）、how（"proxy_clash"/"proxy_v2ray"）、ui（userinfo 或 nil）；
+-- 失败返回 nil, how（"proxy_unavailable"/"proxy_fail"）。
+-- 代理不可用时不尝试、不阻塞调用方。
+function fetch_sub_via_proxy(s, qurl)
+	local sys = require("luci.sys")
+	-- 代理可用性：服务在跑且 1080 监听；服务在跑但端口未起时最多等 5 秒
+	-- （04:00 临时启动后端口可能比进程晚一两秒起来）
+	local function proxy_up()
+		if not sb_running() then return false end
+		return sys.call("(ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null) | grep -q '127.0.0.1:1080'") == 0
+	end
+	if not sb_running() then return nil, "proxy_unavailable" end
+	if not proxy_up() then
+		for _ = 1, 5 do
+			sys.call("sleep 1")
+			if proxy_up() then break end
+		end
+		if not proxy_up() then return nil, "proxy_unavailable" end
+	end
+	-- 先用 Clash UA（与直连首轮同款，-D 取 userinfo 头）
+	local tmp = "/tmp/sb-sub-px.txt"
+	local hdr = "/tmp/sb-sub-px.hdr"
+	local rc = sys.call("curl -s --max-time 30 --socks5-hostname 127.0.0.1:1080" .. sub_ua_arg(s) .. " -D " .. hdr .. " -o " .. tmp .. " " .. qurl .. " 2>/dev/null")
+	local text = read_file(tmp) or ""
+	local hdr_text = read_file(hdr) or ""
+	os.remove(tmp)
+	os.remove(hdr)
+	-- Clash 轮的 userinfo 头即使 0 节点也保留（与直连首轮同款：直连是先存
+	-- userinfo 再判 0 节点；apro 的 Clash 轮回的是 YAML，0 可解析节点，
+	-- 若不保留则 userinfo 永远停在旧值）
+	local ui = parse_userinfo_header(hdr_text)
+	if rc == 0 and text ~= "" then
+		local nodes = parse_subscription_text(text)
+		if #nodes > 0 then
+			return nodes, "proxy_clash", ui
+		end
+	end
+	-- Clash UA 无节点：换 v2rayNG UA 再拉一次（与直连兜底同款）
+	local tmp2 = "/tmp/sb-sub-px2.txt"
+	local rc2 = sys.call("curl -s --max-time 30 --socks5-hostname 127.0.0.1:1080 -A 'v2rayNG' -o " .. tmp2 .. " " .. qurl .. " 2>/dev/null")
+	local text2 = read_file(tmp2) or ""
+	os.remove(tmp2)
+	if rc2 == 0 and text2 ~= "" then
+		local nodes2 = parse_subscription_text(text2)
+		if #nodes2 > 0 then return nodes2, "proxy_v2ray", ui end
+	end
+	return nil, "proxy_fail"
+end
+
 function refresh_all_subscriptions()
 	local sys = require("luci.sys")
 	local subs = get_subs()
@@ -2666,9 +2808,26 @@ function refresh_all_subscriptions()
 		local ui = parse_userinfo_header(hdr_text)
 		if ui then userinfo_new[s.tag] = ui end
 		if rc ~= 0 or text == "" then
-			failed[#failed + 1] = s.tag
-			local n = keep_old(s.tag)
-			if n > 0 then preserved[s.tag] = n end
+			-- 直连失败：经 SOCKS 代理重拉（2026-12-03 apro 修复）
+			local px_nodes, px_how, px_ui = fetch_sub_via_proxy(s, qurl)
+			if px_nodes and #px_nodes > 0 then
+				if px_ui then userinfo_new[s.tag] = px_ui end
+				per_sub[s.tag] = #px_nodes
+				for _, ob in ipairs(px_nodes) do
+					ob._sub = s.tag
+					all_nodes[#all_nodes + 1] = ob
+				end
+				sub_fetch_log("订阅 " .. s.tag .. " 直连失败（rc=" .. tostring(rc) .. "），经代理重拉成功（" .. (px_how == "proxy_v2ray" and "v2rayNG" or "Clash") .. " UA）：" .. tostring(#px_nodes) .. " 个节点。")
+			else
+				failed[#failed + 1] = s.tag
+				local n = keep_old(s.tag)
+				if n > 0 then preserved[s.tag] = n end
+				if px_how == "proxy_unavailable" then
+					sub_fetch_log("订阅 " .. s.tag .. " 直连失败（rc=" .. tostring(rc) .. "），代理不可用，保留旧节点。")
+				else
+					sub_fetch_log("订阅 " .. s.tag .. " 直连失败（rc=" .. tostring(rc) .. "），经代理重拉失败，保留旧节点。")
+				end
+			end
 		else
 			local nodes = parse_subscription_text(text)
 			if #nodes == 0 then
@@ -2761,6 +2920,36 @@ local function restart_preserve_autostart()
 		sys.call("uci set sing-box.main.enabled='0'; uci commit sing-box; " .. INIT .. " disable")
 	end
 	clash_proxies_invalidate()  -- 服务重启过，本请求内再读 clash_api 时重新抓（含 /proxies 文件缓存）
+	return ok and 0 or 1
+end
+
+-- 启动服务但保留开机自启设置：与 restart_preserve_autostart() 同理，
+-- init 脚本的 start_service() 会在 sing-box.main.enabled=0 时直接返回 0
+-- 且不启动。所以启动前临时把 enabled 置 1，启动完再恢复原值。
+-- （2026-12-03 修：此前"启动"与"选方案时启动"均直接置 enabled=1 且不恢复，
+-- 导致用户每次点启动都会把自启打开，与"自启关着、手动控制"的偏好冲突。）
+local function start_preserve_autostart()
+	local sys = require("luci.sys")
+	local enabled = (sys.exec("uci get sing-box.main.enabled 2>/dev/null") or ""):gsub("%s+$", "")
+	-- 临时开自启（start_service 在 enabled=0 时直接 return 0 不启动）
+	sys.call("uci set sing-box.main.enabled='1' && uci commit sing-box && " .. INIT .. " enable")
+	sys.call(INIT .. " start")
+	-- 等新进程起来（最多 10 秒）；起不来补一次 start，再等 5 秒
+	local ok = false
+	for _ = 1, 10 do
+		if sb_running() then ok = true break end
+		sys.call("sleep 1")
+	end
+	if not ok then sys.call(INIT .. " start") end
+	for _ = 1, 5 do
+		if sb_running() then ok = true break end
+		sys.call("sleep 1")
+	end
+	-- 恢复原自启值
+	if enabled ~= "1" then
+		sys.call("uci set sing-box.main.enabled='0'; uci commit sing-box; " .. INIT .. " disable")
+	end
+	clash_proxies_invalidate()  -- 服务启动过，本请求内再读 clash_api 时重新抓（含 /proxies 文件缓存）
 	return ok and 0 or 1
 end
 
@@ -3172,24 +3361,26 @@ function action()
 		end)
 	end
 	local act = http.formvalue("action") or ""
-	-- O3：latency / traffic 是纯读 AJAX，用不到 st，跳过完整 get_state()
+	-- O3：latency / traffic / config_text 是纯读 AJAX，用不到 st，跳过完整 get_state()
 	-- （约 10 次 shell 外调 + 配置解析 + 整份配置文本读取）
 	local st
-	if act ~= "latency" and act ~= "traffic" then
+	if act ~= "latency" and act ~= "traffic" and act ~= "config_text" then
 		st = get_state()
 	end
 
 	if act == "start" then
-		local rc = sys.call("uci set sing-box.main.enabled='1' && uci commit sing-box && " .. INIT .. " enable && " .. INIT .. " start")
+		-- 启动只起服务，不改开机自启设置（用保留自启的启动）
+		local rc = start_preserve_autostart()
 		sys.call("sleep 3")
 		st = get_state()
 		if st.running then st.message = "sing-box 已启动。"
 		else st.errmsg = "启动失败（init 脚本返回码 " .. tostring(rc) .. "），请看下方状态，或用 SSH 看日志。" end
 	elseif act == "stop" then
-		sys.call(INIT .. " stop; uci set sing-box.main.enabled='0'; uci commit sing-box; " .. INIT .. " disable")
+		-- 停止只停服务，不改开机自启设置
+		sys.call(INIT .. " stop")
 		sys.call("sleep 3")
 		st = get_state()
-		if not st.running then st.message = "sing-box 已停止（开机自启已关闭）。"
+		if not st.running then st.message = "sing-box 已停止。"
 		else st.errmsg = "停止失败，进程仍在，请用 SSH 检查。" end
 	elseif act == "restart" then
 		-- 重启只应用当前配置，不改开机自启设置（用保留自启的重启）
@@ -3487,6 +3678,16 @@ function action()
 		st = get_state()
 		if want then st.message = "开机自启已开启（服务未启动时仍需点“启动”才会立即运行）。"
 		else st.message = "开机自启已关闭。" end
+	elseif act == "config_text" then
+		-- 2026-12-04 优化：配置全文按需取（首屏不再下发，见 get_state 的同日优化）。
+		-- 只读文件不校验，保存仍走 save_config 的 check 流程。
+		local uci2 = require("luci.model.uci").cursor()
+		local cf = uci2:get("sing-box", "main", "conffile") or CONFFILE
+		local text = ""
+		if cf == CONFFILE then text = req_config_text() else text = read_file(cf) or "" end
+		http.prepare_content("application/json")
+		http.write_json({ ok = true, text = text })
+		return
 	elseif act == "latency" then
 		-- 只读缓存立即返回，不阻塞（uhttpd 单线程，同步测速会卡住整个 UI）；
 		-- 先看后台刷新是否已完成（有则组装新缓存），再按需触发一次后台刷新，
@@ -3959,8 +4160,8 @@ function action()
 				else
 					local started = false
 					if not st.running then
-						-- 未运行：启动服务（新方案已写进 default，启动后即走新方案）
-						sys.call("uci set sing-box.main.enabled='1' && uci commit sing-box && " .. INIT .. " enable && " .. INIT .. " start")
+						-- 未运行：启动服务（新方案已写进 default，启动后即走新方案；不改开机自启）
+						start_preserve_autostart()
 						-- 等 Clash API 就绪并确认 scheme 已是目标（最多约 15 秒）
 						local now = nil
 						for _ = 1, 15 do
@@ -4072,8 +4273,8 @@ function action()
 						end
 					end
 				elseif not st.running then
-					-- 未运行：启动服务（新 default 已写进配置，启动后即走新选择）
-					sys.call("uci set sing-box.main.enabled='1' && uci commit sing-box && " .. INIT .. " enable && " .. INIT .. " start")
+					-- 未运行：启动服务（新 default 已写进配置，启动后即走新选择；不改开机自启）
+					start_preserve_autostart()
 					local now = nil
 					for _ = 1, 15 do
 						sys.call("sleep 1")

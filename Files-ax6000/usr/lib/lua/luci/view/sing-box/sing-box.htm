@@ -295,6 +295,39 @@ function sbTab(id) {
 	var btns = document.querySelectorAll('.sb-tabs button');
 	for (var j = 0; j < btns.length; j++) btns[j].classList.remove('active');
 	document.getElementById('btn-' + id).classList.add('active');
+	if (id === 'advanced' && typeof sbLoadConfigText === 'function') sbLoadConfigText();
+}
+/* 2026-12-04 优化：配置全文不再随首屏下发（主路由 123KB），首次切到“高级（JSON）”
+ * 页签时才异步取；取到前保存按钮禁用，提交前再守卫一次，防空配置覆盖真配置。 */
+var sbConfigLoaded = false, sbConfigLoading = false;
+function sbLoadConfigText() {
+	if (sbConfigLoaded || sbConfigLoading) return;
+	sbConfigLoading = true;
+	var ta = document.getElementById('sb-config-text');
+	var btn = document.getElementById('sb-config-save');
+	var x = new XMLHttpRequest();
+	x.open('GET', '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>?action=config_text', true);
+	x.onreadystatechange = function() {
+		if (x.readyState !== 4) return;
+		sbConfigLoading = false;
+		try {
+			var r = JSON.parse(x.responseText);
+			if (r && r.ok && typeof r.text === 'string') {
+				ta.value = r.text;
+				sbConfigLoaded = true;
+				if (btn) btn.disabled = false;
+			} else {
+				ta.value = '加载失败，请刷新页面重试。';
+			}
+		} catch (e) {
+			ta.value = '加载失败，请刷新页面重试。';
+		}
+	};
+	x.send();
+}
+function sbConfigSaveGuard() {
+	if (!sbConfigLoaded) { alert('配置还在加载中，请稍等片刻再保存。'); return false; }
+	return confirm('保存前会用 sing-box check 校验，校验不通过不写入；通过则直接替换配置文件。继续吗？');
 }
 </script>
 
@@ -386,16 +419,16 @@ function sbTab(id) {
 <p><button type="button" class="cbi-button" onclick="sbLoadIP(true)">刷新 IP</button> <span class="sb-note">IP 每 5 分钟才重新查一次（查多了会被限流）；点“刷新 IP”立即重查；查不到时显示上一次的结果并标“上次”。直连 IP 是宽带公网 IP，代理 IP 是当前出口节点的 IP。</span></p>
 <div class="cbi-value"><label class="cbi-value-title">开机自启</label><div class="cbi-value-field"><form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>" style="display:inline"><input type="hidden" name="action" value="autostart" /><input type="checkbox" name="enabled" value="1" <% if enabled == "1" then %>checked="checked"<% end %> onchange="this.form.submit()" /> <% if enabled == "1" then %>已开启<% else %>已关闭<% end %></form>（勾选即开启，取消即关闭；只改自启，不启停服务）</div></div>
 <details class="sb-details"><summary>详情（版本 / 监听 / 配置）</summary>
-<div class="cbi-value"><label class="cbi-value-title">版本</label><div class="cbi-value-field"><%=sb_version%></div></div>
+<div class="cbi-value"><label class="cbi-value-title">版本</label><div class="cbi-value-field"><% if sb_version ~= "" then %><%=sb_version%><% else %>—<% end %></div></div>
 <div class="cbi-value"><label class="cbi-value-title">运行用户</label><div class="cbi-value-field"><%=user%></div></div>
 <div class="cbi-value"><label class="cbi-value-title">SOCKS 监听</label><div class="cbi-value-field"><% if socks then %>127.0.0.1:1080 在监听<% else %>未监听<% end %></div></div>
 <div class="cbi-value"><label class="cbi-value-title">配置文件</label><div class="cbi-value-field"><%=conffile%></div></div>
 <div class="cbi-value"><label class="cbi-value-title">配置 MD5</label><div class="cbi-value-field"><%=md5%></div></div>
-<div class="cbi-value"><label class="cbi-value-title">配置校验</label><div class="cbi-value-field"><% if check_ok then %>通过<% else %>未通过<% end %></div></div>
+<div class="cbi-value"><label class="cbi-value-title">配置校验</label><div class="cbi-value-field"><% if check_ok == nil then %>未校验<% elseif check_ok then %>通过<% else %>未通过<% end %></div></div>
 <div class="cbi-value"><label class="cbi-value-title">出站数 / 规则数</label><div class="cbi-value-field"><%=n_out%> / <%=n_rules%></div></div>
 <div class="cbi-value"><label class="cbi-value-title">默认出口</label><div class="cbi-value-field"><% if default_out == "scheme" then %>方案（当前：<% if scheme == "a" then %><%=scheme_a_name%><% elseif scheme == "b" then %><%=scheme_b_name%><% elseif scheme == "q" then %><%=scheme_q_name%><% else %>未知<% end %>）<% elseif default_out == "manual" then %>手动锁定（当前：<%=pcdata(manual_now or "—")%>）<% else %><%=default_out%><% end %></div></div>
 </details>
-<p class="sb-note">“启动”会同时打开开机自启；“停止”会同时关闭开机自启。重启约需几秒。</p>
+<p class="sb-note">启动、停止、重启只启停服务，不改开机自启；开机自启用上方复选框单独控制。重启约需几秒。</p>
 <p class="sb-note">注意：隧道排除规则（102、VM、Tailscale）是保出口隧道的关键，详见“分流规则”页签里的保护规则，请勿删除。</p>
 
 <h3>分流方案</h3>
@@ -789,9 +822,9 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 <h3>配置文件（JSON）</h3>
 <form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>">
 	<input type="hidden" name="action" value="save_config" />
-	<textarea name="config" rows="25" style="width:100%; font-family:monospace"><%=config_text%></textarea>
+	<textarea id="sb-config-text" name="config" rows="25" style="width:100%; font-family:monospace">加载中…</textarea>
 	<br />
-	<input type="submit" class="cbi-button cbi-button-apply" value="保存并校验" onclick="return confirm('保存前会用 sing-box check 校验，校验不通过不写入；通过则直接替换配置文件。继续吗？')" />
+	<input id="sb-config-save" type="submit" class="cbi-button cbi-button-apply" value="保存并校验" disabled="disabled" onclick="return sbConfigSaveGuard()" />
 </form>
 <p>保存后如服务正在运行，请点“重启”使新配置生效。配置含 MASQUE 私钥与节点凭证，请勿外传。</p>
 <h3>备份与恢复</h3>
@@ -1399,7 +1432,7 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 			if (!hasRec) continue; // 无推荐的组整行不显示
 			// 订阅取推荐节点的归属（控制器 rec_sub，与节点页表同源）
 			var sub = g.rec_sub || '—';
-			var subCls = sub === 'fy' ? 'sb-sub-fy' : (sub === 'lj' ? 'sb-sub-lj' : '');
+			var subCls = sub === 'fy' ? 'sb-sub-fy' : (sub === 'lj' ? 'sb-sub-lj' : (sub === 'apro' ? 'sb-sub-apro' : (sub === 'manual' ? 'sb-sub-manual' : '')));
 			var subHtml = subCls ? '<span class="' + subCls + '">' + esc(sub) + '</span>' : esc(sub);
 			// 稳定曲线：推荐节点的延迟历史
 			var sparkHtml = '';
@@ -1596,7 +1629,7 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 		for (var k = 0; k < rows.length; k++) {
 			var r = rows[k];
 			var sub = r.sub || '—';
-			var subCls = sub === 'fy' ? 'sb-sub-fy' : (sub === 'lj' ? 'sb-sub-lj' : '');
+			var subCls = sub === 'fy' ? 'sb-sub-fy' : (sub === 'lj' ? 'sb-sub-lj' : (sub === 'apro' ? 'sb-sub-apro' : (sub === 'manual' ? 'sb-sub-manual' : '')));
 			var subHtml = subCls ? '<span class="' + subCls + '">' + esc(sub) + '</span>' : esc(sub);
 			// 节点延迟：该连接所走节点的 urltest 延迟（每 3 分钟测一轮）；
 			// direct 直连无延迟显 —，节点无数据是正在测速
@@ -1853,7 +1886,7 @@ local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or 
 		var names = { 'v6_baidu': 'IPv6 直连百度', 'v6_cf': 'IPv6 直连 Cloudflare', 'v4_proxy_cf': 'IPv4 经代理 Cloudflare', 'v4_baidu': 'IPv4 直连百度' };
 		var level, word, detail = '';
 		if (!sbRunning) {
-			level = 'bad'; word = '严重故障'; detail = '（服务未运行）';
+			level = 'wait'; word = '已停止'; detail = '（服务未运行）';
 		} else if (!sbTun0) {
 			level = 'bad'; word = '严重故障'; detail = '（TUN 未建立）';
 		} else if (!h || !h.ts) {
