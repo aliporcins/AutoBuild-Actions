@@ -2,7 +2,7 @@
 
 'use strict';
 
-import { readfile } from 'fs';
+import { readfile, glob } from 'fs';
 
 
 function readTrimmed(path) {
@@ -15,16 +15,40 @@ const methods = {
 	getTempFreq: {
 		call: function(request) {
 			const zones = [];
+			let cpu_temp = null;
 
 			for (let z = 0; z < 4; z++) {
 				let t = readTrimmed('/sys/class/thermal/thermal_zone' + z + '/temp');
 				let ty = readTrimmed('/sys/class/thermal/thermal_zone' + z + '/type');
-				if (t != null)
-					zones.push({ zone: z, type: ty, temp: t });
+				if (t != null) {
+					push(zones, { zone: z, type: ty, temp: t });
+					if (ty != null && substr(ty, 0, 3) == 'cpu')
+						cpu_temp = t;
+				}
+			}
+
+			/* WiFi temps: ath11k hwmon, e.g.
+			 * /sys/class/ieee80211/phy1/hwmon4/temp1_input.
+			 * phy0 (2.4G) has no sensor on this device; phy1/phy2 do.
+			 * NOTE: this image's ucode is trimmed -- array .push()
+			 * and JSON do not exist; use the global push()/length()
+			 * instead (2026-12-03: zones.push() threw TypeError and
+			 * broke the whole getTempFreq call). */
+			const wifi_temps = [];
+			let wpaths = glob('/sys/class/ieee80211/phy*/hwmon*/temp1_input');
+			if (wpaths != null) {
+				for (let i = 0; i < length(wpaths); i++) {
+					let wt = readTrimmed(wpaths[i]);
+					if (wt != null)
+						push(wifi_temps, wt);
+				}
 			}
 
 			return {
 				zones: zones,
+				cpu_temp: cpu_temp,
+				wifi_temps: wifi_temps,
+				cpu_stat: readTrimmed('/proc/stat'),
 				scaling_cur_freq: readTrimmed('/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq'),
 				cpuinfo_cur_freq: readTrimmed('/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_cur_freq')
 			};
