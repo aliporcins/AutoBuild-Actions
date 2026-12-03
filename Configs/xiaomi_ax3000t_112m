@@ -4,9 +4,16 @@
 # new device xiaomi_mi-router-ax3000t-112m-nmbm (single UBI 112MB @ 0x600000,
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 # Package set = oc48022 (ImageBuilder, ImmortalWrt 24.10.7, 246 entries)
-# MINUS luci-app-totp (TOTP second factor not built this round).
-# sing-box is NOT a feed package: the lx.41 arm64 binary is downloaded
-# hash-verified at build time by the DiyScript (same for the mihomo core).
+# luci-app-totp ADDED 2026-12-03 (user decision; vendored package in repo
+# under package/luci-app-totp/, Lua LuCI -- works on ImmortalWrt 24.10
+# natively; the DiyScript copies it into the tree when selected).
+# Tailscale + cloudflared ADDED 2026-12-03 (user decision; this box may
+# become the main router at the other house). Tailscale has NO LuCI panel
+# on 24.10 (no luci-app-tailscale* in the openwrt-24.10 / immortalwrt-24.10
+# feeds) -- daemon only, manage via `tailscale up` on SSH.
+# sing-box REMOVED 2026-12-03 (user decision: OpenClash only). Its binary,
+# panel, config and cron helper are gone from the image and the DiyScript.
+# The mihomo core is still downloaded hash-verified at build time.
 # luci-app-openclash / luci-app-autoreboot / luci-app-ramfree are NOT in the
 # official feeds either; the DiyScript clones them at pinned commits.
 CONFIG_TARGET_mediatek=y
@@ -25,6 +32,7 @@ CONFIG_PACKAGE_bridger=y
 CONFIG_PACKAGE_busybox=y
 CONFIG_PACKAGE_ca-bundle=y
 CONFIG_PACKAGE_cgi-io=y
+CONFIG_PACKAGE_cloudflared=y
 CONFIG_PACKAGE_curl=y
 CONFIG_PACKAGE_default-settings=y
 CONFIG_PACKAGE_default-settings-chn=y
@@ -170,17 +178,20 @@ CONFIG_PACKAGE_logd=y
 CONFIG_PACKAGE_lua=y
 CONFIG_PACKAGE_luci=y
 CONFIG_PACKAGE_luci-app-autoreboot=y
+CONFIG_PACKAGE_luci-app-cloudflared=y
 CONFIG_PACKAGE_luci-app-firewall=y
 CONFIG_PACKAGE_luci-app-nlbwmon=y
 CONFIG_PACKAGE_luci-app-openclash=y
 CONFIG_PACKAGE_luci-app-package-manager=y
 CONFIG_PACKAGE_luci-app-ramfree=y
+CONFIG_PACKAGE_luci-app-totp=y
 CONFIG_PACKAGE_luci-app-ttyd=y
 CONFIG_PACKAGE_luci-app-upnp=y
 CONFIG_PACKAGE_luci-app-wol=y
 CONFIG_PACKAGE_luci-base=y
 CONFIG_PACKAGE_luci-compat=y
 CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-cloudflared-zh-cn=y
 CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
 CONFIG_PACKAGE_luci-i18n-nlbwmon-zh-cn=y
 CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn=y
@@ -227,6 +238,7 @@ CONFIG_PACKAGE_rpcd-mod-luci=y
 CONFIG_PACKAGE_rpcd-mod-rrdns=y
 CONFIG_PACKAGE_rpcd-mod-ucode=y
 CONFIG_PACKAGE_shellsync=y
+CONFIG_PACKAGE_tailscale=y
 CONFIG_PACKAGE_terminfo=y
 CONFIG_PACKAGE_ttyd=y
 CONFIG_PACKAGE_ubi-utils=y
