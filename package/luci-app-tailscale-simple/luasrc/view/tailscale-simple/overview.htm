@@ -1,0 +1,120 @@
+<%+header%>
+<h2>Tailscale</h2>
+<p>只做四件事：看状态、启停服务、登录授权、看子网路由。节点管理、ACL、出口节点请去 Tailscale 后台。</p>
+<% if message and type(message) == "string" and message ~= "" then %><div class="alert-message success"><%=message%></div><% end %>
+<% if errmsg and type(errmsg) == "string" and errmsg ~= "" then %><div class="alert-message error"><%=errmsg%></div><% end %>
+
+<h3>状态</h3>
+<div class="cbi-value">
+	<label class="cbi-value-title">服务</label>
+	<div class="cbi-value-field"><% if running then %><span style="color:#16a34a">●</span> 运行中<% else %><span style="color:#9ca3af">●</span> 未运行<% end %></div>
+</div>
+<div class="cbi-value">
+	<label class="cbi-value-title">本机 Tailscale IP</label>
+	<div class="cbi-value-field"><% if ip4 then %><%=ip4%><% else %>—<% end %></div>
+</div>
+<div class="cbi-value">
+	<label class="cbi-value-title">登录状态</label>
+	<div class="cbi-value-field"><% if logged_in then %><span style="color:#16a34a">✓ 已登录</span><% else %>未登录<% end %></div>
+</div>
+<div class="cbi-value">
+	<label class="cbi-value-title">已连接节点</label>
+	<div class="cbi-value-field"><%=peers%> 台（不含本机）</div>
+</div>
+<div class="cbi-value">
+	<label class="cbi-value-title">子网路由 192.168.2.0/24</label>
+	<div class="cbi-value-field"><% if routes_advertised == true then %>广播中（<a href="https://login.tailscale.com/admin/machines" target="_blank">去 Tailscale 后台批准</a>后才生效）<% elseif routes_advertised == false then %>未广播<% else %>未知（服务未运行或查不到）<% end %></div>
+</div>
+
+<h3>操作</h3>
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "tailscale-simple", "action")%>">
+	<div class="cbi-value">
+		<label class="cbi-value-title">服务启停</label>
+		<div class="cbi-value-field">
+			<button type="submit" name="action" value="start" class="cbi-button cbi-button-apply"<% if running then %> disabled="disabled"<% end %>>启动</button>
+			<button type="submit" name="action" value="restart" class="cbi-button"<% if not running then %> disabled="disabled"<% end %>>重启</button>
+			<button type="submit" name="action" value="stop" class="cbi-button"<% if not running then %> disabled="disabled"<% end %>>停止</button>
+		</div>
+	</div>
+</form>
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "tailscale-simple", "action")%>">
+	<div class="cbi-value">
+		<label class="cbi-value-title">登录授权</label>
+		<div class="cbi-value-field">
+			<% if logged_in then %><span style="color:#16a34a">✓ 已登录，无需授权。</span><% else %><button type="submit" name="action" value="login" class="cbi-button cbi-button-apply">一键登录</button> 点后等几秒刷新页面，下方会出现授权链接。<% end %>
+		</div>
+	</div>
+</form>
+<% if login_url and not logged_in then %>
+<div class="cbi-value">
+	<label class="cbi-value-title">授权链接</label>
+	<div class="cbi-value-field"><a href="<%=login_url%>" target="_blank"><%=login_url%></a><p>点开链接登录你的 Tailscale 账号授权这台设备；授权后刷新本页，状态会变成已登录。</p></div>
+</div>
+<% end %>
+
+<div id="ts-progress" style="display:none; margin:12px 0;">
+	<div id="ts-progress-text" style="margin-bottom:6px;">正在处理，请稍候…</div>
+	<div style="height:8px; background:#e5e7eb; border-radius:4px; overflow:hidden;">
+		<div style="height:100%; width:0%; background:#16a34a; border-radius:4px; animation:ts-fill 10s linear forwards;"></div>
+	</div>
+</div>
+<style>
+@keyframes ts-fill {
+	0% { width: 0%; }
+	100% { width: 100%; }
+}
+</style>
+<script>
+(function() {
+	var msgs = {
+		start: '正在启动 Tailscale 服务，请稍候…',
+		stop: '正在停止 Tailscale 服务，请稍候（最长约 10 秒）…',
+		restart: '正在重启 Tailscale 服务，请稍候…',
+		login: '正在发起登录，请稍候…'
+	};
+	var btns = document.querySelectorAll('form[action*="tailscale-simple"] button[name="action"]');
+	btns.forEach(function(b) {
+		b.addEventListener('click', function() {
+			var box = document.getElementById('ts-progress');
+			var txt = document.getElementById('ts-progress-text');
+			if (box && txt) {
+				txt.textContent = msgs[b.value] || '正在处理，请稍候…';
+				box.style.display = 'block';
+			}
+			// 只禁用其他按钮，不禁用当前点击的按钮：被禁用的 submit 按钮
+			// 其 name/value 不会被提交，服务端收不到 action 参数就什么都不做。
+			// （2026-12-04 实锤：全禁导致点启动/停止均无效果。）
+			btns.forEach(function(x) { if (x !== b) x.disabled = true; });
+		});
+	});
+})();
+</script>
+
+<h3>节点列表</h3>
+<p>「允许访问局域网」取消勾选后，该设备的 Tailscale 地址会被防火墙挡住，进不了局域网 192.168.2.0/24；重新勾选即放行。默认全部勾选（与以前一样）。本机不需要经防火墙进自己的局域网，没有勾选框。</p>
+<% if nodes and #nodes > 0 then %>
+<table class="table">
+	<tr class="tr table-titles">
+		<th class="th">状态</th>
+		<th class="th">主机名</th>
+		<th class="th">Tailscale IP</th>
+		<th class="th">操作系统</th>
+		<th class="th">最后在线</th>
+		<th class="th">允许访问局域网</th>
+	</tr>
+	<% for _, nd in ipairs(nodes) do %>
+	<tr class="tr">
+		<td class="td"><% if nd.online then %><span style="color:#16a34a">●</span> 在线<% else %><span style="color:#9ca3af">○</span> 离线<% end %></td>
+		<td class="td"><%=pcdata(nd.hostname)%><% if nd.is_self then %>（本机）<% end %></td>
+		<td class="td"><%=pcdata(nd.ip)%></td>
+		<td class="td"><%=pcdata(nd.os)%></td>
+		<td class="td"><% if nd.online then %><span style="color:#16a34a">已连接</span><% if nd.exit_node then %>（出口节点）<% end %><% elseif nd.last_seen then %><%=pcdata(nd.last_seen)%><% else %>离线<% end %></td>
+		<td class="td"><% if nd.is_self then %>本机（不适用）<% else %><form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "tailscale-simple", "action")%>" style="display:inline; margin:0;"><input type="hidden" name="action" value="toggle_lan" /><input type="hidden" name="ip" value="<%=pcdata(nd.ip)%>" /><input type="hidden" name="allow" value="<% if nd.lan_allowed then %>0<% else %>1<% end %>" /><input type="checkbox" <% if nd.lan_allowed then %>checked="checked"<% end %> onchange="this.form.submit()" title="勾选允许访问局域网，取消勾选则禁止" /></form><% end %></td>
+	</tr>
+	<% end %>
+</table>
+<% else %>
+<p>暂无节点信息（服务未运行或未登录）。</p>
+<% end %>
+<p>登录不成功或链接刷不出来时，用 SSH 跑 <code>tailscale up --advertise-routes=192.168.2.0/24</code>，按提示打开链接授权。</p>
+<%+footer%>

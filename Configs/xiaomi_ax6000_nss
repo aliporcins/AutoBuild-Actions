@@ -105,13 +105,19 @@ CONFIG_PACKAGE_luci-i18n-nlbwmon-zh-cn=y
 # CONFIG_PACKAGE_luci-app-cloudflared is not set
 # CONFIG_PACKAGE_luci-i18n-cloudflared-zh-cn is not set
 # Tailscale ADDED 2026-12-03 (user decision; same reason as cloudflared).
-# Panel is luci-app-tailscale-community -- the official feed panel on
-# Master (verified via GitHub API). NOTE: luci-app-tailscale does NOT
-# exist in the official openwrt/luci feed (404 on both 24.10 and master);
-# do not "fix" the name back. The daemon alone is ~20-25MB.
+# Panel is luci-app-tailscale-simple -- the handwritten minimal panel
+# (vendored in repo under package/luci-app-tailscale-simple/), NOT the
+# feed's luci-app-tailscale-community. v6 (2026-12-04) swaps community
+# for simple 0.4.2: stop/start polling (no more false "failed to
+# start/stop"), fill-style progress bar, per-node "allow LAN access"
+# checkbox (nft filter), init script restores the filter at boot.
+# NOTE: luci-app-tailscale does NOT exist in the official openwrt/luci
+# feed (404 on both 24.10 and master); do not "fix" the name back.
+# The daemon alone is ~20-25MB.
 CONFIG_PACKAGE_tailscale=y
-CONFIG_PACKAGE_luci-app-tailscale-community=y
-CONFIG_PACKAGE_luci-i18n-tailscale-community-zh-cn=y
+CONFIG_PACKAGE_luci-app-tailscale-simple=y
+# CONFIG_PACKAGE_luci-app-tailscale-community is not set
+# CONFIG_PACKAGE_luci-i18n-tailscale-community-zh-cn is not set
 
 # mDNS responder (added 2026-11-18, user request: ax6000.local out of the box).
 # umdns ships its own default /etc/config/umdns (list network lan) which

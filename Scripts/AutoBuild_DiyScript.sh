@@ -414,6 +414,11 @@ PYEOF
 	# luci.sysinfo method; the file path grants are kept harmlessly.
 	mkdir -p files/www/luci-static/resources/view/status/include files/usr/share/rpcd/acl.d files/usr/share/rpcd/ucode
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/www/luci-static/resources/view/status/include/10_system.js" files/www/luci-static/resources/view/status/include/10_system.js
+	# Memory "Used" patch (2026-12-04 v6): upstream Used is total - free,
+	# which counts reclaimable page cache as used (~94% on this 512MB
+	# box). Patched to total - available (~62%). v5 MISSED this cp
+	# (only 10_system.js was copied), so v5 shipped upstream's file.
+	cp -a "$GITHUB_WORKSPACE/Files-ax6000/www/luci-static/resources/view/status/include/20_memory.js" files/www/luci-static/resources/view/status/include/20_memory.js
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json" files/usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/usr/share/rpcd/ucode/luci.sysinfo" files/usr/share/rpcd/ucode/luci.sysinfo
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/99-rpcd-acl-reload" files/etc/uci-defaults/99-rpcd-acl-reload
@@ -423,7 +428,7 @@ PYEOF
 	# WireGuard/pbr -- AX6000 is a pure AP now.)
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/config/wireless" files/etc/config/wireless
 	chmod 755 files/root/led-night.sh files/root/led-day.sh files/etc/uci-defaults/99-set-timezone files/etc/uci-defaults/99-firstboot-init files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/etc/uci-defaults/99-defaults-off files/etc/uci-defaults/99-rpcd-acl-reload
-	for f in root/led-night.sh root/led-day.sh etc/crontabs/root etc/uci-defaults/99-set-timezone etc/uci-defaults/99-firstboot-init etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-rpcd-acl-reload etc/config/usteer etc/config/wireless www/luci-static/resources/view/status/include/10_system.js usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json usr/share/rpcd/ucode/luci.sysinfo; do
+	for f in root/led-night.sh root/led-day.sh etc/crontabs/root etc/uci-defaults/99-set-timezone etc/uci-defaults/99-firstboot-init etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-rpcd-acl-reload etc/config/usteer etc/config/wireless www/luci-static/resources/view/status/include/10_system.js www/luci-static/resources/view/status/include/20_memory.js usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json usr/share/rpcd/ucode/luci.sysinfo; do
 		[ -f "files/$f" ] || { echo "ERROR: LED/timezone overlay missing from tree files/: $f"; exit 1; }
 	done
 	[ -x files/root/led-night.sh ] || { echo "ERROR: led-night.sh not executable in tree files/"; exit 1; }
@@ -479,6 +484,20 @@ PYEOF
 	grep -q "thermal_zone" files/www/luci-static/resources/view/status/include/10_system.js || { echo "ERROR: 10_system.js missing thermal_zone"; exit 1; }
 	grep -q "luci.sysinfo" files/www/luci-static/resources/view/status/include/10_system.js || { echo "ERROR: 10_system.js missing luci.sysinfo call"; exit 1; }
 	grep -q "getTempFreq" files/www/luci-static/resources/view/status/include/10_system.js || { echo "ERROR: 10_system.js missing getTempFreq call"; exit 1; }
+	# Memory patch gate (2026-12-04 v6): the patched file computes Used
+	# as mem.total-mem.available (minified, no spaces). Upstream has only
+	# mem.total-mem.free here. Grep the literal minified expression, NOT
+	# "total-available" (that string never appears in the file -- the
+	# 0.4.2 gate text was wrong about the spelling, v6 fixes it).
+	grep -q "mem.total-mem.available" files/www/luci-static/resources/view/status/include/20_memory.js || { echo "ERROR: 20_memory.js missing mem.total-mem.available patch (upstream file shipped?)"; exit 1; }
+	# Tailscale simple panel gate (2026-12-04 v6): the vendored package
+	# must carry all three 0.4.2 files, or the build would silently ship
+	# a panel with a missing controller/view/init (0.2.0 had no init).
+	for pf in luasrc/controller/tailscale-simple.lua luasrc/view/tailscale-simple/overview.htm root/etc/init.d/tailscale-lan-filter; do
+		[ -f "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/$pf" ] || { echo "ERROR: tailscale-simple package missing $pf"; exit 1; }
+	done
+	grep -q "0.4.2" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/Makefile" || { echo "ERROR: tailscale-simple Makefile is not 0.4.2"; exit 1; }
+	grep -q "ts_lan_filter" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/root/etc/init.d/tailscale-lan-filter" || { echo "ERROR: tailscale-lan-filter init missing ts_lan_filter table"; exit 1; }
 	python3 -c "import json; json.load(open('files/usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json'))" || { echo "ERROR: temp-cpufreq ACL is not valid JSON"; exit 1; }
 	grep -q "scaling_cur_freq" files/usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json || { echo "ERROR: temp-cpufreq ACL missing scaling_cur_freq"; exit 1; }
 	grep -q "luci.sysinfo" files/usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json || { echo "ERROR: temp-cpufreq ACL missing luci.sysinfo grant"; exit 1; }
