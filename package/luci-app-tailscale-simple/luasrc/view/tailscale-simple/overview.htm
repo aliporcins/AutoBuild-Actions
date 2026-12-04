@@ -1,5 +1,5 @@
 <%+header%>
-<h2>Tailscale（极简）</h2>
+<h2>Tailscale</h2>
 <p>只做四件事：看状态、启停服务、登录授权、看子网路由。节点管理、ACL、出口节点请去 Tailscale 后台。</p>
 <% if message and type(message) == "string" and message ~= "" then %><div class="alert-message success"><%=message%></div><% end %>
 <% if errmsg and type(errmsg) == "string" and errmsg ~= "" then %><div class="alert-message error"><%=errmsg%></div><% end %>
@@ -7,7 +7,7 @@
 <h3>状态</h3>
 <div class="cbi-value">
 	<label class="cbi-value-title">服务</label>
-	<div class="cbi-value-field"><% if running then %>运行中<% else %>未运行<% end %></div>
+	<div class="cbi-value-field"><% if running then %><span style="color:#16a34a">●</span> 运行中<% else %><span style="color:#9ca3af">●</span> 未运行<% end %></div>
 </div>
 <div class="cbi-value">
 	<label class="cbi-value-title">本机 Tailscale IP</label>
@@ -15,7 +15,7 @@
 </div>
 <div class="cbi-value">
 	<label class="cbi-value-title">登录状态</label>
-	<div class="cbi-value-field"><% if logged_in then %>已登录<% else %>未登录<% end %></div>
+	<div class="cbi-value-field"><% if logged_in then %><span style="color:#16a34a">✓ 已登录</span><% else %>未登录<% end %></div>
 </div>
 <div class="cbi-value">
 	<label class="cbi-value-title">已连接节点</label>
@@ -23,7 +23,7 @@
 </div>
 <div class="cbi-value">
 	<label class="cbi-value-title">子网路由 192.168.2.0/24</label>
-	<div class="cbi-value-field"><% if routes_advertised == true then %>广播中（需在 Tailscale 后台批准才生效）<% elseif routes_advertised == false then %>未广播<% else %>未知（服务未运行或查不到）<% end %></div>
+	<div class="cbi-value-field"><% if routes_advertised == true then %>广播中（<a href="https://login.tailscale.com/admin/machines" target="_blank">去 Tailscale 后台批准</a>后才生效）<% elseif routes_advertised == false then %>未广播<% else %>未知（服务未运行或查不到）<% end %></div>
 </div>
 
 <h3>操作</h3>
@@ -31,8 +31,9 @@
 	<div class="cbi-value">
 		<label class="cbi-value-title">服务启停</label>
 		<div class="cbi-value-field">
-			<button type="submit" name="action" value="start" class="cbi-button cbi-button-apply">启动</button>
-			<button type="submit" name="action" value="stop" class="cbi-button">停止</button>
+			<button type="submit" name="action" value="start" class="cbi-button cbi-button-apply"<% if running then %> disabled="disabled"<% end %>>启动</button>
+			<button type="submit" name="action" value="restart" class="cbi-button"<% if not running then %> disabled="disabled"<% end %>>重启</button>
+			<button type="submit" name="action" value="stop" class="cbi-button"<% if not running then %> disabled="disabled"<% end %>>停止</button>
 		</div>
 	</div>
 </form>
@@ -40,18 +41,39 @@
 	<div class="cbi-value">
 		<label class="cbi-value-title">登录授权</label>
 		<div class="cbi-value-field">
-			<% if logged_in then %>已登录，无需授权。<% else %><button type="submit" name="action" value="login" class="cbi-button cbi-button-apply">一键登录</button> 点后等几秒刷新页面，下方会出现授权链接。<% end %>
+			<% if logged_in then %><span style="color:#16a34a">✓ 已登录，无需授权。</span><% else %><button type="submit" name="action" value="login" class="cbi-button cbi-button-apply">一键登录</button> 点后等几秒刷新页面，下方会出现授权链接。<% end %>
 		</div>
 	</div>
 </form>
-<% if login_url then %>
+<% if login_url and not logged_in then %>
 <div class="cbi-value">
 	<label class="cbi-value-title">授权链接</label>
 	<div class="cbi-value-field"><a href="<%=login_url%>" target="_blank"><%=login_url%></a><p>点开链接登录你的 Tailscale 账号授权这台设备；授权后刷新本页，状态会变成已登录。</p></div>
 </div>
 <% end %>
 
-<h3>节点列表（tailscale status 原样输出）</h3>
-<pre><%=pcdata(status_text)%></pre>
+<h3>节点列表</h3>
+<% if nodes and #nodes > 0 then %>
+<table class="table">
+	<tr class="tr table-titles">
+		<th class="th">状态</th>
+		<th class="th">主机名</th>
+		<th class="th">Tailscale IP</th>
+		<th class="th">操作系统</th>
+		<th class="th">最后在线</th>
+	</tr>
+	<% for _, nd in ipairs(nodes) do %>
+	<tr class="tr">
+		<td class="td"><% if nd.online then %><span style="color:#16a34a">●</span> 在线<% else %><span style="color:#9ca3af">○</span> 离线<% end %></td>
+		<td class="td"><%=pcdata(nd.hostname)%><% if nd.is_self then %>（本机）<% end %></td>
+		<td class="td"><%=pcdata(nd.ip)%></td>
+		<td class="td"><%=pcdata(nd.os)%></td>
+		<td class="td"><% if nd.online then %><span style="color:#16a34a">已连接</span><% if nd.exit_node then %>（出口节点）<% end %><% elseif nd.last_seen then %><%=pcdata(nd.last_seen)%><% else %>离线<% end %></td>
+	</tr>
+	<% end %>
+</table>
+<% else %>
+<p>暂无节点信息（服务未运行或未登录）。</p>
+<% end %>
 <p>登录不成功或链接刷不出来时，用 SSH 跑 <code>tailscale up --advertise-routes=192.168.2.0/24</code>，按提示打开链接授权。</p>
 <%+footer%>
