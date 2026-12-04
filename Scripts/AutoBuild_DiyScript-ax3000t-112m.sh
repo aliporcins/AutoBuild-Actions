@@ -21,9 +21,13 @@
 #      NOT the FIT (fit_do_upgrade) branch.
 #   4. Copy the Files-ax3000t-112m/ overlay into the tree files/ and
 #      fail-fast on every key file.
-#   5. Download the two large binaries at build time (never vendored in
+#   5. Download the three large binaries at build time (never vendored in
 #      git) and verify tarball/.gz SHA256 + extracted size + SHA256 +
-#      aarch64 ELF: sing-box-lx 1.14.6-lx.41, mihomo alpha-faf5a5e.
+#      aarch64 ELF: sing-box-lx 1.14.6-lx.41, mihomo alpha-faf5a5e,
+#      tailscale 1.104.7 static (v4; the 24.10 feed ships 1.80.3 and its
+#      Go is 1.23, while 1.104.x needs Go 1.27, so the daemon cannot be
+#      built from source in this tree -- the official static binary is
+#      installed over the feed binary via files/, same pattern).
 set -eu
 set -o pipefail
 
@@ -298,6 +302,7 @@ python3 -c "import json; json.load(open('files/etc/sing-box/config.json'))" || {
 # bands (802.11r + usteer require the same SSID on every radio).
 grep -q "ieee80211r" files/etc/uci-defaults/99-roaming || { echo "ERROR: 99-roaming missing ieee80211r"; exit 1; }
 sh -n files/etc/uci-defaults/99-roaming || { echo "ERROR: 99-roaming fails shell syntax check"; exit 1; }
+sh -n files/etc/uci-defaults/zz-fix-openclash-keepd || { echo "ERROR: zz-fix-openclash-keepd fails shell syntax check"; exit 1; }
 # No-kick (2026-12-02): 10-year max_inactivity + disassoc_low_ack=0.
 # NEVER max_inactivity=0 (0-second timeout = instant kick, 2026-12-02 AX6000 outage).
 grep -q "max_inactivity=315360000" files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick missing max_inactivity=315360000"; exit 1; }
@@ -372,6 +377,36 @@ echo "b62d75282a78c2c7cf324c952ac3bc370f39e2be92f7ef1cca650eeca7086957  files/et
 file files/etc/openclash/core/clash_meta | grep -q "ARM aarch64" || { echo "ERROR: clash_meta is not ARM aarch64 ELF"; exit 1; }
 file files/etc/openclash/core/clash_meta | grep -q "ELF 64-bit" || { echo "ERROR: clash_meta is not 64-bit ELF"; exit 1; }
 echo "clash_meta OK: 57409662 B, aarch64 ELF, SHA256 verified"
+
+# Tailscale 1.104.7 arm64 static binaries (pkgs.tailscale.com, v4).
+# The 24.10 feed ships tailscale 1.80.3 and its Go is 1.23, while
+# 1.104.x needs Go 1.27 (go.mod: go 1.27.4), so the daemon cannot be
+# built from source in this tree. Same pattern as sing-box/mihomo:
+# fetch the official static tarball, verify SHA256, install tailscaled
+# over the feed binary via files/ (the files/ overlay wins over the
+# package file at image build time). The feed package still provides
+# /etc/init.d/tailscale + /etc/config/tailscale. Only tailscaled is
+# installed; tailscale is a symlink to it (same as the feed package
+# layout -- tailscaled detects argv[0] and runs CLI mode).
+mkdir -p files/usr/sbin
+TS_URL="https://pkgs.tailscale.com/stable/tailscale_1.104.7_arm64.tgz"
+TS_TGZ_SHA256="d6bed2720310b328b861f943d7b4016c5358a9bad60575eb51e8143b79068484"
+curl -fsSL -o tailscale_1.104.7_arm64.tgz "$TS_URL" || { echo "ERROR: tailscale download failed"; exit 1; }
+echo "$TS_TGZ_SHA256  tailscale_1.104.7_arm64.tgz" | sha256sum -c - || { echo "ERROR: tailscale .tgz SHA256 mismatch"; exit 1; }
+tar xzf tailscale_1.104.7_arm64.tgz tailscale_1.104.7_arm64/tailscaled || { echo "ERROR: tailscale tar extract failed"; exit 1; }
+mv tailscale_1.104.7_arm64/tailscaled files/usr/sbin/tailscaled || { echo "ERROR: tailscaled move to tree files/ failed"; exit 1; }
+rm -rf tailscale_1.104.7_arm64 tailscale_1.104.7_arm64.tgz
+chmod 755 files/usr/sbin/tailscaled
+ln -sf tailscaled files/usr/sbin/tailscale
+[ -x files/usr/sbin/tailscaled ] || { echo "ERROR: tailscaled not executable in tree files/"; exit 1; }
+[ -L files/usr/sbin/tailscale ] || { echo "ERROR: tailscale symlink missing in tree files/"; exit 1; }
+[ "$(stat -c%s files/usr/sbin/tailscaled)" -eq 40986698 ] || { echo "ERROR: tailscaled size changed (expected 40986698)"; exit 1; }
+echo "bd34e19b71fdbb11a6e603ac69af5e4d360ea983d0d9f93ff0a7210afff52ad5  files/usr/sbin/tailscaled" | sha256sum -c - || { echo "ERROR: tailscaled SHA256 mismatch"; exit 1; }
+grep -aq "1.104.7" files/usr/sbin/tailscaled || { echo "ERROR: tailscaled version string mismatch (expected 1.104.7)"; exit 1; }
+if command -v file >/dev/null 2>&1; then
+	file files/usr/sbin/tailscaled | grep -q "ARM aarch64" || { echo "ERROR: tailscaled is not ARM aarch64 ELF"; exit 1; }
+fi
+echo "tailscaled OK: 1.104.7 static binary 40986698 B, aarch64, SHA256 verified"
 
 # ---------------------------------------------------------------- 6. hostapd patch
 # BSS Max Idle Period floor (2026-12-03): hostapd adopts the

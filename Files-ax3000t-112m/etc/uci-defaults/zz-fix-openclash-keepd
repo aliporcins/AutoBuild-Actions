@@ -1,7 +1,8 @@
 #!/bin/sh
 # zz-fix-openclash-keepd -- re-apply the slim openclash keep.d after the
 # package's first-boot script overwrites it (AX3000T oc48019, same fix
-# as AX6000 v5).
+# as AX6000 v5). Also drops a stale overlay clash_meta so the ROM copy
+# baked into the image is used (v4, 2026-12-04).
 #
 # Background: the image bakes a slim
 # /lib/upgrade/keep.d/luci-app-openclash (small files only -- the 57MB
@@ -21,5 +22,16 @@
 # do nothing -- the package default stays, no harm.
 if [ -f /rom/lib/upgrade/keep.d/luci-app-openclash ]; then
 	cp -f /rom/lib/upgrade/keep.d/luci-app-openclash /lib/upgrade/keep.d/luci-app-openclash
+fi
+# v4 (2026-12-04): drop a stale overlay clash_meta so the ROM copy is
+# used and the overlay stays free. A pre-v3 sysupgrade restored the
+# 57MB core into /overlay (the old keep.d preserved the whole
+# /etc/openclash/), filling the 28MB overlay to 99% and making core
+# updates fail with "No space left on device". The core is baked into
+# the image (/rom/etc/openclash/core/clash_meta, latest Meta alpha);
+# the overlay copy only shadows it. Remove it only if the ROM copy
+# exists, so OpenClash never loses its core.
+if [ -f /overlay/upper/etc/openclash/core/clash_meta ] && [ -f /rom/etc/openclash/core/clash_meta ]; then
+	rm -f /overlay/upper/etc/openclash/core/clash_meta
 fi
 exit 0

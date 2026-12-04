@@ -5,6 +5,20 @@
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 # Package set = oc48022 (ImageBuilder, ImmortalWrt 24.10.7, 246 entries) + zram
 # (2 more, 2026-12-04) = 248 entries.
+# v4 CHANGES (2026-12-04, branch build/ax3000t-112m-20261204-v4):
+# - luci-app-tailscale-simple 0.2.0: restart button, title without
+#   "极简", node table, "最后在线" column (JSON last-seen), status dots,
+#   admin link for subnet routes, login link only when logged out.
+# - Tailscale daemon 1.80.3 -> 1.104.7 static binary (DiyScript §5
+#   downloads the official arm64 tarball; the 24.10 feed Go is 1.23
+#   but 1.104.x needs Go 1.27, so it cannot be built from source).
+# - Clash core stays Meta Prerelease-Alpha faf5a5e (2026-11-30, still
+#   the latest alpha; the stable v1.19.34 is older code). It is baked
+#   into the image (/rom) by the DiyScript; the slim keep.d + the
+#   zz-fix-openclash-keepd first-boot script keep it OUT of the
+#   sysupgrade backup and drop any stale overlay copy, so the 28MB
+#   overlay is no longer filled by the 57MB core (2026-12-04 user
+#   report: overlay 99% full, core update failed No space left).
 # zram ADDED 2026-12-04 (kmod-zram + zram-swap; 256MB box, memory was
 # critical -- ruby alloc rejected 2026-12-04; zram-swap defaults give
 # ~117MB compressed swap (ram/2048), lzo, no extra config needed).
