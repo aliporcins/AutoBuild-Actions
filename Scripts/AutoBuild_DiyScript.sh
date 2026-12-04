@@ -498,6 +498,19 @@ PYEOF
 	done
 	grep -q "0.4.2" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/Makefile" || { echo "ERROR: tailscale-simple Makefile is not 0.4.2"; exit 1; }
 	grep -q "ts_lan_filter" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/root/etc/init.d/tailscale-lan-filter" || { echo "ERROR: tailscale-lan-filter init missing ts_lan_filter table"; exit 1; }
+	# Tailscale simple panel copy (2026-12-04 v7, F-TS fix): v6 gated
+	# only the repo-side files and never copied the package into the
+	# openwrt build tree, so make defconfig silently dropped
+	# CONFIG_PACKAGE_luci-app-tailscale-simple and the image shipped
+	# with no Tailscale panel at all (community removed, simple never
+	# built). Copy it into the tree now (Firmware_Diy runs before the
+	# second make defconfig) and assert the three files landed in the
+	# tree, not just in the repo.
+	cp -a "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple" package/luci-app-tailscale-simple
+	for pf in luasrc/controller/tailscale-simple.lua luasrc/view/tailscale-simple/overview.htm root/etc/init.d/tailscale-lan-filter; do
+		[ -f "package/luci-app-tailscale-simple/$pf" ] || { echo "ERROR: tailscale-simple $pf missing from build tree"; exit 1; }
+	done
+	[ -f package/luci-app-tailscale-simple/Makefile ] || { echo "ERROR: tailscale-simple Makefile missing from build tree"; exit 1; }
 	python3 -c "import json; json.load(open('files/usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json'))" || { echo "ERROR: temp-cpufreq ACL is not valid JSON"; exit 1; }
 	grep -q "scaling_cur_freq" files/usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json || { echo "ERROR: temp-cpufreq ACL missing scaling_cur_freq"; exit 1; }
 	grep -q "luci.sysinfo" files/usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json || { echo "ERROR: temp-cpufreq ACL missing luci.sysinfo grant"; exit 1; }

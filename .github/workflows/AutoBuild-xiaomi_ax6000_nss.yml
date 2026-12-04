@@ -340,7 +340,12 @@ jobs:
         # NSS target defaults to wpad-basic-mbedtls (no 802.11k/v),
         # so a silent drop of wpad-openssl would ship radios that
         # cannot do 802.11k/v.
-        for pkg in luci-app-autoreboot luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn usteer wpad-openssl; do
+        # NOTE (2026-12-04 v7, F-TS fix): luci-app-tailscale-simple is
+        # in this list because v6 shipped with NO Tailscale panel at
+        # all -- the vendored package was never copied into the build
+        # tree, so defconfig silently dropped it (community was
+        # already removed). A silent drop here must fail the build.
+        for pkg in luci-app-autoreboot luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn usteer wpad-openssl luci-app-tailscale-simple; do
           grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || { echo "ERROR: CONFIG_PACKAGE_${pkg} dropped by defconfig"; exit 1; }
         done
         grep -q "^CONFIG_LUCI_LANG_zh_Hans=y" .config || { echo "ERROR: CONFIG_LUCI_LANG_zh_Hans dropped by defconfig"; exit 1; }
