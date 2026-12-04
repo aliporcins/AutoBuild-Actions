@@ -369,7 +369,7 @@ PYEOF
 	# sets timezone/zonename (the build default is now CST-8 too),
 	# and 99-firstboot-init is a safety net that fixes the LAN to
 	# 192.168.2.5 (AP mode) + hostname to ax6000 + LAN gateway/DNS +
-	# DHCP ignore + WAN to DHCP + sing-box off, only if they are
+	# DHCP ignore + WAN to DHCP, only if they are
 	# somehow still at router-mode defaults; it exits without
 	# touching anything when settings were preserved. x86_64
 	# (main router) has no such LED
@@ -401,8 +401,7 @@ PYEOF
 	# AX6000 outage); the script carries a fail-closed grep for it below.
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/99-wifi-no-kick" files/etc/uci-defaults/99-wifi-no-kick
 	# Defaults-off (2026-12-02): openclash/miniupnpd/etherwake autostart OFF
-	# at first boot (services the user closed on 2026-12-02); sing-box is
-	# NOT in that script, it keeps its S99 link + enabled gate instead.
+	# at first boot (services the user closed on 2026-12-02).
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/99-defaults-off" files/etc/uci-defaults/99-defaults-off
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/config/usteer" files/etc/config/usteer
 	# LuCI status patch (2026-12-03 v3): System table Temperature + CPU
@@ -437,7 +436,6 @@ PYEOF
 	[ "$(wc -l < files/etc/crontabs/root)" -eq 2 ] || { echo "ERROR: crontab line count changed (expected 2: LED night/day only, 04:00 sub-refresh removed 2026-12-02)"; exit 1; }
 	grep -Fq "0 22 * * * /root/led-night.sh" files/etc/crontabs/root || { echo "ERROR: crontab missing 22:00 night line"; exit 1; }
 	grep -Fq "0 7 * * * /root/led-day.sh" files/etc/crontabs/root || { echo "ERROR: crontab missing 07:00 day line"; exit 1; }
-	! grep -Fq "0 4 * * * lua /etc/sing-box/sub-refresh-cron.lua" files/etc/crontabs/root || { echo "ERROR: crontab must not contain 04:00 sub-refresh line (removed 2026-12-02)"; exit 1; }
 	grep -q "blue:power" files/root/led-night.sh || { echo "ERROR: led-night.sh missing blue:power"; exit 1; }
 	grep -q "blue:power" files/root/led-day.sh || { echo "ERROR: led-day.sh missing blue:power"; exit 1; }
 	grep -q "timezone='CST-8'" files/etc/uci-defaults/99-set-timezone || { echo "ERROR: timezone script missing CST-8"; exit 1; }
@@ -453,7 +451,6 @@ PYEOF
 	! grep -q "192.168.2.209" files/etc/uci-defaults/99-firstboot-init || { echo "ERROR: firstboot-init still contains old LAN 192.168.2.209"; exit 1; }
 	grep -q "hostname='ax6000'" files/etc/uci-defaults/99-firstboot-init || { echo "ERROR: firstboot-init missing hostname ax6000"; exit 1; }
 	grep -Fq '"$LAN_IP" = "192.168.2.1"' files/etc/uci-defaults/99-firstboot-init || { echo "ERROR: firstboot-init missing router-LAN guard (LAN 192.168.2.1)"; exit 1; }
-	grep -Fq "sing-box.main.enabled='0'" files/etc/uci-defaults/99-firstboot-init || { echo "ERROR: firstboot-init missing sing-box off safety net"; exit 1; }
 	grep -q "rm -f /overlay/sysupgrade.tgz" files/etc/uci-defaults/99-firstboot-init || { echo "ERROR: firstboot-init missing sysupgrade.tgz cleanup"; exit 1; }
 	grep -Fq "223.5.5.5" files/etc/uci-defaults/99-dns-fallback || { echo "ERROR: 99-dns-fallback missing 223.5.5.5"; exit 1; }
 	grep -Fq "223.6.6.6" files/etc/uci-defaults/99-dns-fallback || { echo "ERROR: 99-dns-fallback missing 223.6.6.6"; exit 1; }
@@ -584,8 +581,8 @@ PYEOF
 	# sysupgrade backup + leftover cleanup (2026-11-23 fixed firmware)
 	# -- AX6000 (qualcommax) ONLY. Two parts:
 	# (a) /etc/sysupgrade.conf + the OpenClash keep.d override: add
-	#     the user configs no keep.d entry or package conffile covers
-	#     (/etc/openclash/config/*.yaml + /etc/sing-box/config.json)
+	#     the user config no keep.d entry or package conffile covers
+	#     (/etc/openclash/config/*.yaml)
 	#     so "keep settings" preserves them. The 57MB clash_meta
 	#     binary + 10MB GeoSite.dat are baked into the image / are
 	#     re-downloaded and are NOT in the backup.
@@ -630,7 +627,6 @@ PYEOF
 	[ -L files/etc/rc.d/S99sysupgrade-cleanup ] || { echo "ERROR: S99sysupgrade-cleanup is not a symlink in tree files/"; exit 1; }
 	[ "$(readlink files/etc/rc.d/S99sysupgrade-cleanup)" = "../init.d/sysupgrade-cleanup" ] || { echo "ERROR: S99sysupgrade-cleanup symlink target wrong"; exit 1; }
 	grep -Fq '/etc/openclash/config/*.yaml' files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf missing /etc/openclash/config/*.yaml"; exit 1; }
-	grep -q "^/etc/sing-box/config.json$" files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf missing /etc/sing-box/config.json"; exit 1; }
 	! grep -q "^/etc/openclash/config/$" files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf must not list bare /etc/openclash/config/ dir (use the *.yaml glob)"; exit 1; }
 	! grep -q "^/etc/openclash/$" files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf must not list bare /etc/openclash/ (57MB binary)"; exit 1; }
 	[ -f files/lib/upgrade/keep.d/luci-app-openclash ] || { echo "ERROR: openclash keep.d override missing from tree files/"; exit 1; }
@@ -708,206 +704,6 @@ PYEOF
 	echo "libwebsockets pin OK: 4.3.3 (ABI 19) for ttyd 1.7.7"
 	fi # end AX6000-only libwebsockets 4.3.3 pin
 
-	# sing-box-lx (2026-11-22) -- AX6000 (qualcommax) ONLY: bake the
-	# sing-box-lx 1.14.4-lx.39 arm64 binary (Leadaxe/sing-box-lx fork;
-	# Updated 2026-11-30 from lx.36 to lx.39: tarball 28,395,886 B SHA
-	# 7393c4ce..., binary 77,453,480 B SHA b5cb4697...; lx.39 is pure
-	# additions, and lx.36->lx.39 also picks up the lx.38 #89 urltest
-	# fixes; lx.40 held one round (urltest mode rename + failover
-	# semantics change, released only ~21h ago).
-	# the "type": "masque" outbound for Cloudflare WARP exists only in
-	# this fork -- the feed sing-box-tiny lacks it, so it was removed
-	# from Configs/xiaomi_ax6000_nss) + the LuCI sing-box UI
-	# (controller/view, AX6000-only variant since 2026-11-25 v2: page
-	# load no longer runs a full sing-box check, warp-masque is optional;
-	# the main router still runs the unpatched UI) + the
-	# subscription auto-refresh cron + a starter config (direct
-	# + urltest skeleton, NO subscriptions -- the user adds
-	# those after flashing) + the geoip/geosite rule sets + the procd
-	# init script + UCI config (enabled=0: the AX6000 is an AP for
-	# now, so sing-box stays off -- no proxy/TUN on the AP; it is
-	# enabled when the box becomes the main router at Tongda).
-	# (2026-11-25 v5) WARP is injected into the starter at build time
-	# from GitHub Actions secrets (AX6000_WARP_PRIVATE_KEY / _IPV4 /
-	# _IPV6): a fresh WARP account registered 2026-11-25 for the AX6000
-	# only (ECDSA key, MASQUE protocol -- the old key leaked with the
-	# public v1 release and is refused by Cloudflare). The repo config
-	# stays keyless (no private_key in git); the injection happens here,
-	# AFTER the keyless checks below, so the repo never holds a key.
-	# The injected warp-masque outbound + a "warp" urltest fallback
-	# group ([warp-masque, direct]) become route.final and the non-CN
-	# rule target: WARP healthy -> traffic via WARP; WARP dead ->
-	# urltest falls back to direct, no whole-network black hole
-	# (2026-11-25 10:54 the dead-WARP + final=warp-masque black hole
-	# dropped the WiFi). The endpoint public_key (pin) is Cloudflare's
-	# server key -- verified 2026-11-25 to match the 162.159.198.2
-	# certificate -- and is NOT a secret; it is hardcoded in the
-	# injection below. If the secrets are absent (e.g. a fork build),
-	# the injection is skipped and the keyless starter ships as-is.
-	# The binary is NOT vendored in the repo (77,453,480 B is too large
-	# for the git-data API push, same as the mihomo core below; it is
-	# fetched here at build time from the pinned sing-box-lx release,
-	# hash-verified twice: the .tar.gz SHA256, then the extracted
-	# binary size + SHA256). Fail fast if the download, either hash,
-	# or the binary size does not match, or any vendored file is
-	# missing, the starter config is not valid JSON, or a secret
-	# leaked into the starter config.
-	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
-	mkdir -p files/usr/bin files/usr/lib/lua/luci/controller files/usr/lib/lua/luci/view/sing-box files/etc/sing-box files/etc/init.d files/etc/config
-	SINGBOX_URL="https://github.com/Leadaxe/sing-box-lx/releases/download/v1.14.4-lx.39/sing-box-1.14.4-lx.39-linux-arm64.tar.gz"
-	SINGBOX_TGZ_SHA256="7393c4cecca79325204dc0fbae573594047703f7c3dd40216b10a5fa4817184c"
-	curl -fsSL -o sing-box-1.14.4-lx.39-linux-arm64.tar.gz "$SINGBOX_URL" || { echo "ERROR: sing-box download failed"; exit 1; }
-	echo "$SINGBOX_TGZ_SHA256  sing-box-1.14.4-lx.39-linux-arm64.tar.gz" | sha256sum -c - || { echo "ERROR: sing-box .tar.gz SHA256 mismatch"; exit 1; }
-	tar xzf sing-box-1.14.4-lx.39-linux-arm64.tar.gz sing-box-1.14.4-lx.39-linux-arm64/sing-box || { echo "ERROR: sing-box tar extract failed"; exit 1; }
-	mv sing-box-1.14.4-lx.39-linux-arm64/sing-box files/usr/bin/sing-box || { echo "ERROR: sing-box move to tree files/ failed"; exit 1; }
-	rm -rf sing-box-1.14.4-lx.39-linux-arm64 sing-box-1.14.4-lx.39-linux-arm64.tar.gz
-	cp -a "$GITHUB_WORKSPACE/Files-ax6000/usr/lib/lua/luci/controller/sing-box.lua" files/usr/lib/lua/luci/controller/sing-box.lua
-	cp -a "$GITHUB_WORKSPACE/Files-ax6000/usr/lib/lua/luci/view/sing-box/sing-box.htm" files/usr/lib/lua/luci/view/sing-box/sing-box.htm
-	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/sing-box/sub-refresh-cron.lua" files/etc/sing-box/sub-refresh-cron.lua
-	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/sing-box/config.json" files/etc/sing-box/config.json
-	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/sing-box/geoip-cn.srs" files/etc/sing-box/geoip-cn.srs
-	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/sing-box/geosite-cn.srs" files/etc/sing-box/geosite-cn.srs
-	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/sing-box/geosite-nocn.srs" files/etc/sing-box/geosite-nocn.srs
-	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/init.d/sing-box" files/etc/init.d/sing-box
-	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/config/sing-box" files/etc/config/sing-box
-	chmod 755 files/usr/bin/sing-box files/etc/init.d/sing-box
-	for f in usr/bin/sing-box usr/lib/lua/luci/controller/sing-box.lua usr/lib/lua/luci/view/sing-box/sing-box.htm etc/sing-box/sub-refresh-cron.lua etc/sing-box/config.json etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/init.d/sing-box etc/config/sing-box; do
-		[ -f "files/$f" ] || { echo "ERROR: sing-box overlay missing from tree files/: $f"; exit 1; }
-	done
-	[ -x files/usr/bin/sing-box ] || { echo "ERROR: sing-box binary not executable in tree files/"; exit 1; }
-	[ -x files/etc/init.d/sing-box ] || { echo "ERROR: sing-box init not executable in tree files/"; exit 1; }
-	# sing-box content gates (moved here 2026-12-02, run 46874974638):
-	# the controller/view/init exist under files/ only AFTER the cp -a
-	# overlay copy above; the old position (before the copy) failed every
-	# run with grep ENOENT. Keep these gates AFTER the copy and BEFORE
-	# the WARP injection below (keyless checks stay first).
-	# AI button + apro green badge (2026-12-02): live controller/view sync.
-	grep -q "route-ai" files/usr/lib/lua/luci/controller/sing-box.lua || { echo "ERROR: sing-box controller missing route-ai (AI button sync)"; exit 1; }
-	grep -q "ai_ensure_selector" files/usr/lib/lua/luci/controller/sing-box.lua || { echo "ERROR: sing-box controller missing ai_ensure_selector"; exit 1; }
-	grep -q "sbSetAI" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing sbSetAI (AI button)"; exit 1; }
-	grep -q "66bb6a" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing apro green badge 66bb6a"; exit 1; }
-	# sing-box enabled gate (2026-12-02 R1 rework): the init must keep it,
-	# otherwise enabled=0 no longer blocks autostart (verify FAIL section 0).
-	grep -q 'config_get_bool enabled "main" "enabled" "0"' files/etc/init.d/sing-box || { echo "ERROR: sing-box init missing enabled gate"; exit 1; }
-	[ "$(stat -c%s files/usr/bin/sing-box)" -eq 77453480 ] || { echo "ERROR: sing-box binary size changed (expected 77453480)"; exit 1; }
-	[ "$(sha256sum files/usr/bin/sing-box | cut -d' ' -f1)" = "b5cb4697e7a73f822b0c3a8b1525a8e3101c1d35d8196e80b3714f9f84c4bfde" ] || { echo "ERROR: sing-box binary SHA256 mismatch"; exit 1; }
-	[ "$(md5sum files/usr/lib/lua/luci/controller/sing-box.lua | cut -d' ' -f1)" = "a79c0da10e4fa63a18e5b20bdcbe06b2" ] || { echo "ERROR: sing-box controller MD5 mismatch"; exit 1; }
-	[ "$(md5sum files/usr/lib/lua/luci/view/sing-box/sing-box.htm | cut -d' ' -f1)" = "36fc4b8a25a70c1ed1c21c531bb978d0" ] || { echo "ERROR: sing-box view MD5 mismatch"; exit 1; }
-	[ "$(md5sum files/etc/sing-box/sub-refresh-cron.lua | cut -d' ' -f1)" = "3c9be3940f2b15c2cfcdb56e7baf797b" ] || { echo "ERROR: sing-box cron MD5 mismatch"; exit 1; }
-	grep -q "option enabled '0'" files/etc/config/sing-box || { echo "ERROR: sing-box UCI config must be enabled=0 for AP mode"; exit 1; }
-	python3 -c "import json; json.load(open('files/etc/sing-box/config.json'))" || { echo "ERROR: sing-box starter config is not valid JSON"; exit 1; }
-	# Secret policy (2026-11-25 v2, revised v5): NO credentials in the
-	# REPO. The starter config in git must not contain private_key /
-	# subscription / vless / uuid / password / token strings at all.
-	# The AX6000's own WARP key leaked with the public 2026-11-24
-	# release (run 45433764272), so no key is ever committed to git.
-	# (v5) The key DOES enter the firmware image, but only via GitHub
-	# Actions secrets (AX6000_WARP_PRIVATE_KEY / _IPV4 / _IPV6), injected
-	# by the step below AFTER these keyless checks -- the secret value
-	# never touches the repo source, and the public release still
-	# distributes the image (as every firmware does). This is the
-	# parent-authorized exception for the AX6000's own WARP account.
-	# The controller guards (rebuild_outbounds / ensure_other_backup /
-	# scheme switch) handle a missing warp-masque, so a keyless starter
-	# still refreshes and starts normally after the user adds subscriptions.
-	! grep -qi "subscription\|vless\|uuid\|password\|token\|private_key" files/etc/sing-box/config.json || { echo "ERROR: sing-box starter config in git contains credentials (must never enter the repo)"; exit 1; }
-	# Structural check: every referenced outbound must exist (a dangling
-	# reference would make sing-box fail to start on first boot).
-	python3 - <<'PYEOF' || { echo "ERROR: sing-box starter config structure invalid"; exit 1; }
-import json
-c = json.load(open('files/etc/sing-box/config.json'))
-tags = {o['tag'] for o in c['outbounds']}
-assert c['route']['final'] in tags, 'final outbound missing'
-for r in c['route']['rules']:
-    if 'outbound' in r:
-        assert r['outbound'] in tags, 'rule outbound %s missing' % r['outbound']
-for s in c.get('dns', {}).get('servers', []):
-    assert 'detour' not in s, 'dns server still has a detour'
-for o in c['outbounds']:
-    if o['type'] == 'urltest':
-        assert o.get('outbounds'), 'urltest %s has no members' % o['tag']
-        for mm in o['outbounds']:
-            assert mm in tags, 'urltest member %s missing' % mm
-assert 'warp-masque' not in tags, 'starter must not contain warp-masque'
-print('starter structure OK: outbounds', sorted(tags))
-PYEOF
-	# WARP injection (2026-11-25 v5): add the warp-masque outbound +
-	# the "warp" urltest fallback group from GitHub Actions secrets.
-	# Runs AFTER the keyless checks above, so the repo config stays
-	# clean. If any secret is unset/empty the injection is skipped
-	# (keyless starter ships as-is). The endpoint public_key below is
-	# Cloudflare's server pin (verified 2026-11-25 to match the
-	# 162.159.198.2 certificate) -- a public value, not a secret.
-	# Fallback design: urltest group "warp" = [warp-masque, direct],
-	# probed every 3m via http://cp.cloudflare.com/generate_204.
-	# route.final and the non-CN rule both point at "warp": WARP
-	# healthy -> traffic via WARP; WARP dead -> urltest probe fails
-	# and the group falls back to direct, so the TUN never black-holes
-	# the whole network (2026-11-25 10:54 WiFi outage). Never prints
-	# the secret values (GitHub also masks registered secrets in logs).
-	if [ -n "$AX6000_WARP_PRIVATE_KEY" ] && [ -n "$AX6000_WARP_IPV4" ] && [ -n "$AX6000_WARP_IPV6" ]; then
-	python3 - <<'PYEOF' || { echo "ERROR: WARP injection into sing-box config failed"; exit 1; }
-import base64, json, os
-p = 'files/etc/sing-box/config.json'
-c = json.load(open(p))
-priv = os.environ['AX6000_WARP_PRIVATE_KEY'].strip()
-ipv4 = os.environ['AX6000_WARP_IPV4'].strip()
-ipv6 = os.environ['AX6000_WARP_IPV6'].strip()
-# The private_key must be a base64 DER EC private key (x509.ParseECPrivateKey).
-der = base64.b64decode(priv)
-assert der[:3] == b'\x30\x77\x02' and len(der) == 121, 'WARP private_key is not a P-256 EC DER key'
-assert ipv4.endswith('/32') and ipv6.endswith('/128'), 'WARP tunnel addresses need /32 and /128'
-warp = {
-    'ipv6': ipv6, 'mtu': 1280, 'server_port': 443, 'ip': ipv4,
-    'profile': 'cloudflare', 'private_key': priv, 'server': '162.159.198.2',
-    'type': 'masque',
-    'public_key': 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIaU7MToJm9NKp8YfGxR6r+/h4mcG7SxI8tsW8OR1A5tv/zCzVbCRRh2t87/kxnP6lAy0lkr7qYwu+ox+k3dr6w==',
-    'vhttp': 'auto', 'tag': 'warp-masque',
-}
-warpgroup = {
-    'type': 'urltest', 'tag': 'warp',
-    'outbounds': ['warp-masque', 'direct'],
-    'url': 'http://cp.cloudflare.com/generate_204',
-    'interval': '3m', 'tolerance': 50,
-}
-c['outbounds'].append(warp)
-c['outbounds'].append(warpgroup)
-c['route']['final'] = 'warp'
-n = 0
-for r in c['route']['rules']:
-    if r.get('rule_set') == 'geosite-geolocation-!cn':
-        r['outbound'] = 'warp'
-        n += 1
-assert n == 1, 'expected exactly one geosite-geolocation-!cn rule, found %d' % n
-tags = {o['tag'] for o in c['outbounds']}
-assert c['route']['final'] in tags, 'final outbound missing after injection'
-for r in c['route']['rules']:
-    if 'outbound' in r:
-        assert r['outbound'] in tags, 'rule outbound %s missing after injection' % r['outbound']
-for o in c['outbounds']:
-    if o['type'] == 'urltest':
-        assert o.get('outbounds'), 'urltest %s has no members' % o['tag']
-        for mm in o['outbounds']:
-            assert mm in tags, 'urltest member %s missing' % mm
-# (v5, item 6) no DNS server may carry a detour: a detour to an empty
-# direct outbound is FATAL at runtime ("detour to an empty direct
-# outbound makes no sense", 2026-11-25 live crash loop). The "remote"
-# DoH server must run without a detour (default route = direct).
-for s in c.get('dns', {}).get('servers', []):
-    assert 'detour' not in s, 'dns server %s still has a detour' % s.get('tag')
-assert 'warp-masque' in tags and 'warp' in tags, 'WARP outbounds missing after injection'
-json.dump(c, open(p, 'w'), indent=2)
-print('WARP injected: outbounds', sorted(tags), '| final =', c['route']['final'])
-PYEOF
-	# Re-validate the injected config parses as JSON (structure was
-	# asserted inside the injection step above).
-	python3 -c "import json; json.load(open('files/etc/sing-box/config.json'))" || { echo "ERROR: injected sing-box config is not valid JSON"; exit 1; }
-	echo "WARP injected into sing-box starter: warp-masque + warp fallback group, final=warp"
-	else
-	echo "WARP secrets absent: shipping keyless sing-box starter (no warp-masque, final=direct)"
-	fi
-	echo "sing-box overlay check OK: 10 files in tree files/, binary 77453480 B SHA256 verified, UI MD5s verified, starter config valid, repo config keyless"
-	fi # end AX6000-only sing-box overlay
 
 	# OpenClash Meta core (2026-11-19, user decision) -- AX6000
 	# (qualcommax) ONLY: bake the mihomo binary into the image so

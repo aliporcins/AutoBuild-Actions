@@ -5,7 +5,7 @@
 # Plaza, by a LuCI change -- NOT by this script).
 # Runs once via /etc/uci-defaults on first boot (factory state only).
 # AP mode: LAN 192.168.2.5, gateway/DNS 192.168.2.1 (the main
-# router), LAN DHCP off, WAN DHCP, sing-box off.
+# router), LAN DHCP off, WAN DHCP.
 # The build defaults are now production-correct (LAN 192.168.2.5 via
 # the workflow Tempoary_IP input, hostname ax6000, timezone CST-8 --
 # set in config_generate by the DiyScript), so this script is a SAFETY
@@ -92,13 +92,6 @@ if [ "$(uci get network.wan.proto 2>/dev/null)" = "pppoe" ]; then
 	uci delete network.wan.password 2>/dev/null
 	uci commit network
 	/etc/init.d/network reload 2>/dev/null
-fi
-
-# sing-box stays off in AP mode (safety net: a preserved
-# router-mode config may have enabled=1; the AP does not proxy).
-if [ "$(uci get sing-box.main.enabled 2>/dev/null)" = "1" ]; then
-	uci set sing-box.main.enabled='0'
-	uci commit sing-box
 fi
 
 # WiFi is NOT touched here (same as router mode): the static wireless
