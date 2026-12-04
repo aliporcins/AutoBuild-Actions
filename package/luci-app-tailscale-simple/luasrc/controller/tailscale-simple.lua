@@ -1,5 +1,6 @@
 -- LuCI 控制器：Tailscale 极简面板（手写，2026-12-03 用户定；2026-12-04 优化版）
--- 只做四件事：状态显示、启停、登录（显示授权链接）、子网路由显示。
+-- 只做五件事：状态显示、启停、登录（显示授权链接）、子网路由显示、
+-- 局域网访问勾选（0.4.0 新增）。
 -- 不管理节点、不碰 ACL、不做出口节点选择、不调任何外部接口。
 -- 不写任何密钥/令牌到页面或文件；授权链接只在运行时从 tailscale up
 -- 的输出里取，从不写死。
@@ -7,6 +8,20 @@
 --  1. 节点列表改结构化解析（get_state 返回 nodes 表），视图渲染成表格；
 --  2. Health check 噪音行（# 开头）在解析时丢弃，不再显示；
 --  3. 其余优化（按钮禁用、子网路由跳转、授权链接按登录态显示、状态绿灯）在视图层做。
+-- 0.4.0 改动（2026-12-04）：
+--  1. 节点表加「允许访问局域网」勾选：取消勾选后，防火墙挡掉该设备
+--     的 Tailscale IP（100.x.x.x）到局域网 192.168.2.0/24 的流量；
+--     重新勾选则放行。默认全部勾选（不改变现有行为）。
+--  2. 勾选状态存 /etc/tailscale-lan-blocked（一行一个被禁 IP），
+--     开机由 /etc/init.d/tailscale-lan-filter 按文件重建 nft 规则。
+--  3. 防火墙方案：独立 nft 表 inet ts_lan_filter，链 lan_filter
+--     挂 forward hook、优先级 filter - 10（在 fw4 之前），只 drop
+--     被禁 IP 到局域网的流量，其余 return 交回 fw4；不碰 fw4 规则。
+-- 0.4.3 改动（2026-12-04）：
+--  1. 子网路由显示批准状态：读 Self.AllowedIPs，有 192.168.2.0/24
+--     即「已批准并生效」，否则仍是「广播中待批准」；
+--  2. 状态区加 Tailscale 版本号（tailscale version 首行）；
+--  3. 操作区加「刷新状态」按钮（页面重载）。
 module("luci.controller.tailscale-simple", package.seeall)
 
 -- 与旧 CBI 页同理：新版 LuCI（ucode 桥）可能不提供全局 _，缺失时退回原串。
@@ -14,6 +29,10 @@ local _ = _ or function(s) return s end
 
 local UP_LOG = "/tmp/tailscale-simple-up.log"
 local LAN_ROUTE = "192.168.2.0/24"
+local BLOCKED_FILE = "/etc/tailscale-lan-blocked"
+local NFT_TABLE = "ts_lan_filter"
+local NFT_SET = "blocked_ips"
+local NFT_CHAIN = "lan_filter"
 
 local function trim(s)
 	return (s or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -42,6 +61,73 @@ end
 local function up_in_progress()
 	local sys = require("luci.sys")
 	return sys.call("pgrep -f 'tailscale up' >/dev/null 2>&1") == 0
+end
+
+-- 被禁局域网访问的 Tailscale IP 集合（读 /etc/tailscale-lan-blocked，
+-- 一行一个 IP；文件不存在或为空表示全部允许）。
+-- 只认 100.x.x.x 格式，其余行跳过。
+local function read_blocked()
+	local blocked = {}
+	local f = io.open(BLOCKED_FILE, "r")
+	if not f then return blocked end
+	for line in f:lines() do
+		local ip = trim(line)
+		if ip:match("^100%.%d+%.%d+%.%d+$") then
+			blocked[ip] = true
+		end
+	end
+	f:close()
+	return blocked
+end
+
+local function write_blocked(blocked)
+	local f = io.open(BLOCKED_FILE, "w")
+	if not f then return false end
+	local ips = {}
+	for ip, _ in pairs(blocked) do ips[#ips + 1] = ip end
+	table.sort(ips)
+	for _, ip in ipairs(ips) do
+		f:write(ip .. "\n")
+	end
+	f:close()
+	return true
+end
+
+-- 确保 nft 基础设施在位（表/链/set/规则）。表不存在时整套重建，
+-- 并把文件里的被禁 IP 重新加回 set；表已存在时不重复建规则。
+local function ensure_nft()
+	local sys = require("luci.sys")
+	if sys.call("nft list table inet " .. NFT_TABLE .. " >/dev/null 2>&1") == 0 then
+		return true
+	end
+	sys.call("nft add table inet " .. NFT_TABLE .. " 2>/dev/null")
+	sys.call("nft add chain inet " .. NFT_TABLE .. " " .. NFT_CHAIN .. " '{ type filter hook forward priority filter - 10; policy accept; }' 2>/dev/null")
+	sys.call("nft add set inet " .. NFT_TABLE .. " " .. NFT_SET .. " '{ type ipv4_addr; flags interval; }' 2>/dev/null")
+	sys.call("nft add rule inet " .. NFT_TABLE .. " " .. NFT_CHAIN .. " ip saddr @" .. NFT_SET .. " ip daddr 192.168.2.0/24 drop 2>/dev/null")
+	sys.call("nft add rule inet " .. NFT_TABLE .. " " .. NFT_CHAIN .. " return 2>/dev/null")
+	local blocked = read_blocked()
+	for ip, _ in pairs(blocked) do
+		sys.call("nft add element inet " .. NFT_TABLE .. " " .. NFT_SET .. " '{ " .. ip .. " }' 2>/dev/null")
+	end
+	return sys.call("nft list table inet " .. NFT_TABLE .. " >/dev/null 2>&1") == 0
+end
+
+-- 立即拦截某 IP 的局域网访问（加进 set）。返回 true 表示 set 里已有该 IP。
+local function nft_block(ip)
+	local sys = require("luci.sys")
+	if not ensure_nft() then return false end
+	sys.call("nft add element inet " .. NFT_TABLE .. " " .. NFT_SET .. " '{ " .. ip .. " }' 2>/dev/null")
+	local out = exec_out("nft list set inet " .. NFT_TABLE .. " " .. NFT_SET)
+	return out:find(ip, 1, true) ~= nil
+end
+
+-- 立即放行某 IP 的局域网访问（从 set 里删掉）。返回 true 表示 set 里已无该 IP。
+local function nft_unblock(ip)
+	local sys = require("luci.sys")
+	if not ensure_nft() then return false end
+	sys.call("nft delete element inet " .. NFT_TABLE .. " " .. NFT_SET .. " '{ " .. ip .. " }' 2>/dev/null")
+	local out = exec_out("nft list set inet " .. NFT_TABLE .. " " .. NFT_SET)
+	return out:find(ip, 1, true) == nil
 end
 
 -- 月份天数（fmt_last_seen 的日期进位用）
@@ -88,18 +174,31 @@ end
 -- 字段：TailscaleIPs[1]、DNSName 首段（显示名，iPhone 本地 HostName 是
 -- localhost，必须用 DNSName 才显示 iphone-12-mini）、OS、Online、
 -- LastSeen（离线节点才有真实时间，在线节点为零值）、ExitNodeOption。
+-- lan_allowed：该节点是否允许访问局域网（不在被禁列表里即允许；
+-- 本机 is_self 时为 nil，视图不显示勾选框）。
 -- 本机放最前，其余按主机名排序。
-local function parse_nodes()
+-- 第二返回值 route_approved：子网路由是否已获批（本机 AllowedIPs 里
+-- 有 192.168.2.0/24 即 true；有 AllowedIPs 但无该段即 false；
+-- 拿不到 JSON/无 Self/无 AllowedIPs 即 nil）。
+local function parse_nodes(blocked)
 	local nodes = {}
+	local route_approved = nil
 	local ok, jsonc = pcall(require, "luci.jsonc")
-	if not ok or not jsonc then return nodes end
+	if not ok or not jsonc then return nodes, nil end
 	local f = io.popen("tailscale status --json 2>/dev/null")
-	if not f then return nodes end
+	if not f then return nodes, nil end
 	local raw = f:read("*a")
 	f:close()
-	if not raw or raw == "" then return nodes end
+	if not raw or raw == "" then return nodes, nil end
 	local d = jsonc.parse(raw)
-	if type(d) ~= "table" then return nodes end
+	if type(d) ~= "table" then return nodes, nil end
+
+	if type(d.Self) == "table" and type(d.Self.AllowedIPs) == "table" then
+		route_approved = false
+		for _, cidr in ipairs(d.Self.AllowedIPs) do
+			if cidr == LAN_ROUTE then route_approved = true break end
+		end
+	end
 
 	local function add_peer(p, is_self)
 		if type(p) ~= "table" then return end
@@ -114,6 +213,10 @@ local function parse_nodes()
 		local online = p.Online == true
 		local last = nil
 		if not online then last = fmt_last_seen(p.LastSeen) end
+		local allowed = nil
+		if not is_self then
+			allowed = not (blocked and blocked[ip])
+		end
 		nodes[#nodes + 1] = {
 			ip = ip,
 			hostname = name,
@@ -122,6 +225,7 @@ local function parse_nodes()
 			last_seen = last,
 			exit_node = p.ExitNodeOption == true,
 			is_self = is_self or false,
+			lan_allowed = allowed,
 		}
 	end
 
@@ -133,7 +237,7 @@ local function parse_nodes()
 		if a.is_self ~= b.is_self then return a.is_self end
 		return a.hostname < b.hostname
 	end)
-	return nodes
+	return nodes, route_approved
 end
 
 -- 状态：只读展示。tailscale status 的输出本来就不含私钥/令牌，
@@ -147,8 +251,18 @@ local function get_state()
 	st.nodes = {}
 	st.peers = 0
 	st.routes_advertised = nil -- true/false/nil(未知)
+	st.routes_approved = nil -- true/false/nil(未知)
+	st.ts_version = nil
 	st.login_url = read_up_log_url()
 	st.up_running = up_in_progress()
+
+	-- Tailscale 版本（tailscale version 首行，与 daemon 状态无关）。
+	-- 字段名用 ts_version：模板里 version 是 LuCI 自带的版本表（table），会撞名。
+	local ver = exec_out("tailscale version")
+	if ver ~= "" then
+		st.ts_version = ver:match("^([^\n]+)")
+		if st.ts_version == "" then st.ts_version = nil end
+	end
 
 	if st.running then
 		local ip = exec_out("tailscale ip -4")
@@ -163,7 +277,9 @@ local function get_state()
 			st.logged_in = true
 		end
 		-- 节点表（JSON 解析，含本机，本机打 is_self 标记；peers 计数不含本机）。
-		st.nodes = parse_nodes()
+		-- lan_allowed 由被禁列表决定（本机为 nil，视图不显示勾选框）。
+		-- 第二返回值是子网路由批准状态（Self.AllowedIPs 里有本机 LAN 段即已批准）。
+		st.nodes, st.routes_approved = parse_nodes(read_blocked())
 		local n = 0
 		for _, nd in ipairs(st.nodes) do
 			if not nd.is_self then n = n + 1 end
@@ -201,17 +317,38 @@ function action()
 
 	if act == "start" then
 		local ok = sys.call("/etc/init.d/tailscale start >/dev/null 2>&1") == 0
+		-- tailscaled 启动需要几秒初始化，立即查状态会误报“未运行”（与 stop 的
+		-- 误报同理）。轮询等它真正起来，最多等 10 秒。
 		st = get_state()
+		for _ = 1, 10 do
+			if st.running then break end
+			os.execute("sleep 1")
+			st = get_state()
+		end
 		if ok and st.running then st.message = "Tailscale 服务已启动。"
 		else st.errmsg = "启动失败，请用 SSH 检查 /etc/init.d/tailscale status。" end
 	elseif act == "stop" then
 		local ok = sys.call("/etc/init.d/tailscale stop >/dev/null 2>&1") == 0
+		-- tailscaled 收到 SIGTERM 后要清 ip rule/路由，procd 约 5 秒后才补 SIGKILL；
+		-- 且 stop 还会跑一个短命的 tailscaled --cleanup（pidof 也会命中它），
+		-- 立即查状态会误报“还在运行”。轮询等它彻底退出，最多等 10 秒。
 		st = get_state()
+		for _ = 1, 10 do
+			if not st.running then break end
+			os.execute("sleep 1")
+			st = get_state()
+		end
 		if ok and not st.running then st.message = "Tailscale 服务已停止。"
 		else st.errmsg = "停止失败，请用 SSH 检查。" end
 	elseif act == "restart" then
 		local ok = sys.call("/etc/init.d/tailscale restart >/dev/null 2>&1") == 0
+		-- restart 是先停后启，启完也要等几秒才真正起来，同 start 加轮询。
 		st = get_state()
+		for _ = 1, 10 do
+			if st.running then break end
+			os.execute("sleep 1")
+			st = get_state()
+		end
 		if ok and st.running then st.message = "Tailscale 服务已重启。"
 		else st.errmsg = "重启失败，请用 SSH 检查 /etc/init.d/tailscale status。" end
 	elseif act == "login" then
@@ -227,6 +364,40 @@ function action()
 			sys.call("(/etc/init.d/tailscale start >/dev/null 2>&1; sleep 2; tailscale up --advertise-routes=" .. LAN_ROUTE .. " >" .. UP_LOG .. " 2>&1 &) ")
 			st = get_state()
 			st.message = "已发起登录，请等几秒后刷新页面，下方会显示授权链接，点开登录你的 Tailscale 账号即可。"
+		end
+	elseif act == "toggle_lan" then
+		-- 局域网访问勾选：ip 为节点 Tailscale IP（只认 100.x.x.x），
+		-- allow 为 "1" 放行 / "0" 禁止。先改状态文件，再立即应用
+		-- nft 规则，两步都成功才报成功；任一步失败则回滚文件并报错。
+		local ip = http.formvalue("ip") or ""
+		local allow = http.formvalue("allow") or ""
+		if not ip:match("^100%.%d+%.%d+%.%d+$") then
+			st.errmsg = "设备 IP 无效，操作未执行。"
+		elseif allow ~= "1" and allow ~= "0" then
+			st.errmsg = "目标状态无效，操作未执行。"
+		else
+			local blocked = read_blocked()
+			local before = blocked[ip] and true or false
+			if allow == "1" then blocked[ip] = nil else blocked[ip] = true end
+			if not write_blocked(blocked) then
+				st.errmsg = "状态文件写入失败，操作未执行。"
+			else
+				local ok = false
+				if allow == "1" then ok = nft_unblock(ip) else ok = nft_block(ip) end
+				if ok then
+					st = get_state()
+					if allow == "1" then
+						st.message = "已允许 " .. ip .. " 访问局域网。"
+					else
+						st.message = "已禁止 " .. ip .. " 访问局域网（防火墙已拦截）。"
+					end
+				else
+					-- nft 应用失败：把文件改回去，避免文件与规则不一致。
+					if before then blocked[ip] = true else blocked[ip] = nil end
+					write_blocked(blocked)
+					st.errmsg = "防火墙规则应用失败，操作已撤销，请用 SSH 检查 nft。"
+				end
+			end
 		end
 	end
 
