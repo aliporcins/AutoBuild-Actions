@@ -285,7 +285,8 @@ chmod 755 files/etc/init.d/sing-box files/etc/uci-defaults/99-ax3000t-addr files
 [ -L files/etc/rc.d/S99sing-box ] || { echo "ERROR: S99sing-box is not a symlink in tree files/"; exit 1; }
 [ "$(readlink files/etc/rc.d/S99sing-box)" = "../init.d/sing-box" ] || { echo "ERROR: S99sing-box symlink target wrong"; exit 1; }
 [ -x files/etc/init.d/sing-box ] || { echo "ERROR: sing-box init not executable in tree files/"; exit 1; }
-for f in usr/lib/lua/luci/controller/sing-box.lua usr/lib/lua/luci/view/sing-box/sing-box.htm etc/sing-box/config.json etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/sing-box/sub-refresh-cron.lua etc/config/sing-box etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-warp-handshake-route etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/config/usteer lib/upgrade/keep.d/luci-app-openclash lib/upgrade/keep.d/sing-box usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch etc/openclash/GeoSite.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
+[ -x files/etc/sing-box/sb-drift-watch.lua ] || { echo "ERROR: drift-watch not executable in tree files/"; exit 1; }
+for f in usr/lib/lua/luci/controller/sing-box.lua usr/lib/lua/luci/view/sing-box/sing-box.htm etc/sing-box/config.json etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/sing-box/sub-refresh-cron.lua etc/sing-box/sb-drift-watch.lua etc/config/sing-box etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-warp-handshake-route etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/config/usteer lib/upgrade/keep.d/luci-app-openclash lib/upgrade/keep.d/sing-box usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch etc/openclash/GeoSite.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay missing from tree files/: $f"; exit 1; }
 done
 for f in etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/openclash/GeoSite.dat etc/openclash/Country.mmdb; do
@@ -296,6 +297,10 @@ grep -q "192.168.2.6" files/etc/board.d/03_ax3000t_defaults || { echo "ERROR: bo
 # 04:00 sub-refresh cron removed by default (2026-12-02: no subscriptions on
 # this box to refresh). The .lua helper stays in the image for manual refresh.
 ! grep -Fq "0 4 * * * lua /etc/sing-box/sub-refresh-cron.lua" files/etc/crontabs/root || { echo "ERROR: crontab must not contain 04:00 sub-refresh line (removed 2026-12-02)"; exit 1; }
+# Drift watch (2026-12-05, v6): hourly drift check must be in crontab.
+# New gate: warning-only on first run (v6); promote to blocking in v7
+# after one successful build proves the check works.
+grep -Fq "17 * * * * lua /etc/sing-box/sb-drift-watch.lua" files/etc/crontabs/root || echo "WARNING: crontab missing drift-watch line (17 * * * * sb-drift-watch.lua)"
 python3 -c "import json; json.load(open('files/etc/sing-box/config.json'))" || { echo "ERROR: sing-box starter config is not valid JSON"; exit 1; }
 # Roaming (2026-12-02): 802.11r/k/v script + usteer config must be in the
 # image, and the factory WiFi must use one shared SSID 'AX3000T' on both

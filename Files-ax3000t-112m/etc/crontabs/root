@@ -1,2 +1,3 @@
 0 22 * * * /root/led-night.sh
 0 7 * * * /root/led-day.sh
+17 * * * * lua /etc/sing-box/sb-drift-watch.lua

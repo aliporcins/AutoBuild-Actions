@@ -303,7 +303,10 @@ local function clash_scheme_now()
 end
 
 -- clash_api：把 scheme 切换到指定出口（不重启），成功返回 true
+-- （2026-12-04 漂移自愈：先查目标在不在运行态成员里，不在就重启一次再切）
 local function clash_set_scheme(target)
+	local okm, errm = clash_ensure_member(SCHEME_TAG, target)
+	if not okm then return false, errm end
 	local sys = require("luci.sys")
 	local esc = target:gsub("\\", "\\\\"):gsub('"', '\\"')
 	local body = '{"name":"' .. esc .. '"}'
@@ -1988,7 +1991,10 @@ end
 
 -- Clash API：把一个 selector 切到指定出口（不重启），读回核对；
 -- PUT 或读回失败都重试一次（共 2 次），仍失败返回 false。
+-- （2026-12-04 漂移自愈：先查目标在不在运行态成员里，不在就重启一次再切）
 function clash_set_proxy(tag, target)
+	local okm, errm = clash_ensure_member(tag, target)
+	if not okm then return false, errm end
 	local sys = require("luci.sys")
 	local esc = target:gsub("\\", "\\\\"):gsub('"', '\\"')
 	local body = '{"name":"' .. esc .. '"}'
@@ -2921,6 +2927,54 @@ local function restart_preserve_autostart()
 	end
 	clash_proxies_invalidate()  -- 服务重启过，本请求内再读 clash_api 时重新抓（含 /proxies 文件缓存）
 	return ok and 0 or 1
+end
+
+-- ---------- 选择器成员漂移自愈（2026-12-04） ----------
+-- 根因：sing-box 只在启动时读 config.json，之后只认内存；面板操作改磁盘配置
+-- （route_switches_ensure）但不重启，运行态与磁盘态脱节。切选择器时目标若不在
+-- 运行态成员里，Clash API 报 HTTP 400（2026-12-04 23:40 恢复自动失败实证：
+-- 运行态三个开关全是 ["manual","scheme"]，磁盘上 route-us 是 ["manual","us"]、
+-- route-hk 是 ["manual","hk"]）。
+-- 自愈：切之前先查目标在不在运行态成员里；不在就重启 sing-box（重读磁盘配置）
+-- 再查一次。只重启一次，仍不在就报错，不循环。
+-- 全局函数（不加 local）：clash_set_scheme（306 行）与 clash_set_proxy（1991 行）
+-- 在 restart_preserve_autostart（2894 行）之前定义，local 前向声明会占 upvalue；
+-- 全局查找不占 upvalue（同 sub_ua_arg 的做法）。
+function clash_ensure_member(tag, target)
+	local doc = clash_proxies_doc()
+	if doc and doc.proxies and doc.proxies[tag] and doc.proxies[tag].all then
+		for _, m in ipairs(doc.proxies[tag].all) do
+			if m == target then return true, nil end
+		end
+	end
+	-- 目标不在运行态成员里：漂移。记一条日志，重启 sing-box 重读磁盘配置。
+	local f = io.open("/tmp/sb-drift.log", "a")
+	if f then
+		f:write(os.date("%Y-%m-%d %H:%M:%S") .. " drift: " .. tag .. " missing member " .. target .. ", restarting sing-box\n")
+		f:close()
+	end
+	local rc = restart_preserve_autostart()
+	if rc ~= 0 then
+		return false, "检测到配置漂移（" .. tag .. " 成员里无 " .. target .. "），重启 sing-box 失败（返回码 " .. tostring(rc) .. "）"
+	end
+	-- 等 Clash API 就绪（最多约 15 秒），再读一次成员
+	local sys = require("luci.sys")
+	local doc2 = nil
+	for _ = 1, 15 do
+		if sb_running() then
+			doc2 = clash_proxies_doc()
+			if doc2 and doc2.proxies and doc2.proxies[tag] then break end
+			if doc2 then clash_proxies_invalidate() end
+		end
+		sys.call("sleep 1")
+	end
+	if not doc2 or not doc2.proxies or not doc2.proxies[tag] or not doc2.proxies[tag].all then
+		return false, "检测到配置漂移（" .. tag .. " 成员里无 " .. target .. "），重启后 Clash API 仍无响应"
+	end
+	for _, m in ipairs(doc2.proxies[tag].all) do
+		if m == target then return true, nil end
+	end
+	return false, "检测到配置漂移（" .. tag .. " 成员里无 " .. target .. "），重启后仍不在成员里，请检查磁盘配置"
 end
 
 -- 启动服务但保留开机自启设置：与 restart_preserve_autostart() 同理，
