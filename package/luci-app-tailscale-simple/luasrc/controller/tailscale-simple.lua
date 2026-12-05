@@ -307,6 +307,26 @@ function page()
 	luci.template.render("tailscale-simple/overview", get_state())
 end
 
+-- 开机状态持久化（2026-12-05“默认上次状态”）：
+-- feed 的 /etc/init.d/tailscale 不认 UCI enabled，开机与否只看
+-- /etc/rc.d/S80tailscale 软链接；而 sysupgrade 不备份 rc.d，刷机后
+-- 软链接回到镜像默认值（开）。所以把用户的开关意图记在
+-- /etc/config/tailscale 的 settings.enabled 里（/etc/config 由
+-- keep.d 备份，升级不丢），再由开机脚本 99-tailscale-last-state
+-- 在首次启动时把记录的状态应用到 rc.d。
+-- Start/Restart/Login 成功后记 enabled=1 并 enable；Stop 成功后
+-- 记 enabled=0 并 disable。只改动作，不改按钮显示与版本栏。
+local function persist_boot_state(on)
+	local sys = require("luci.sys")
+	local v = on and "1" or "0"
+	sys.call("uci set tailscale.settings.enabled='" .. v .. "' 2>/dev/null; uci commit tailscale 2>/dev/null")
+	if on then
+		sys.call("/etc/init.d/tailscale enable >/dev/null 2>&1")
+	else
+		sys.call("/etc/init.d/tailscale disable >/dev/null 2>&1")
+	end
+end
+
 -- 表单提交：start / stop / restart / login。只在完整 LuCI 会话内可达
 -- （admin/* 树由 dispatcher 要求登录），与旧 CBI 页的安全姿态一致。
 function action()
@@ -325,7 +345,9 @@ function action()
 			os.execute("sleep 1")
 			st = get_state()
 		end
-		if ok and st.running then st.message = "Tailscale 服务已启动。"
+		if ok and st.running then
+			persist_boot_state(true)
+			st.message = "Tailscale 服务已启动。"
 		else st.errmsg = "启动失败，请用 SSH 检查 /etc/init.d/tailscale status。" end
 	elseif act == "stop" then
 		local ok = sys.call("/etc/init.d/tailscale stop >/dev/null 2>&1") == 0
@@ -338,7 +360,9 @@ function action()
 			os.execute("sleep 1")
 			st = get_state()
 		end
-		if ok and not st.running then st.message = "Tailscale 服务已停止。"
+		if ok and not st.running then
+			persist_boot_state(false)
+			st.message = "Tailscale 服务已停止。"
 		else st.errmsg = "停止失败，请用 SSH 检查。" end
 	elseif act == "restart" then
 		local ok = sys.call("/etc/init.d/tailscale restart >/dev/null 2>&1") == 0
@@ -349,7 +373,9 @@ function action()
 			os.execute("sleep 1")
 			st = get_state()
 		end
-		if ok and st.running then st.message = "Tailscale 服务已重启。"
+		if ok and st.running then
+			persist_boot_state(true)
+			st.message = "Tailscale 服务已重启。"
 		else st.errmsg = "重启失败，请用 SSH 检查 /etc/init.d/tailscale status。" end
 	elseif act == "login" then
 		if st.logged_in then
@@ -361,6 +387,7 @@ function action()
 			-- 授权链接从日志里取，页面刷新后显示。外层命令立即返回，
 			-- 不阻塞页面。路由广播与主路由一致：192.168.2.0/24。
 			os.remove(UP_LOG)
+			persist_boot_state(true)
 			sys.call("(/etc/init.d/tailscale start >/dev/null 2>&1; sleep 2; tailscale up --advertise-routes=" .. LAN_ROUTE .. " >" .. UP_LOG .. " 2>&1 &) ")
 			st = get_state()
 			st.message = "已发起登录，请等几秒后刷新页面，下方会显示授权链接，点开登录你的 Tailscale 账号即可。"
