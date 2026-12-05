@@ -647,6 +647,13 @@ PYEOF
 	mkdir -p files/etc/uci-defaults
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/zz-fix-openclash-keepd" files/etc/uci-defaults/zz-fix-openclash-keepd
 	chmod 755 files/etc/uci-defaults/zz-fix-openclash-keepd
+	# (2026-12-05 v8) zz-openclash-tmpcore: first-boot script that sets
+	# small_flash_memory=1 (no openclash config is vendored for AX6000;
+	# the package generates it) and installs the /tmp core hook in
+	# rc.local so manual core updates work (57MB core cannot fit the
+	# 24.1MB overlay; with small_flash_memory=1 the core lives in /tmp).
+	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/zz-openclash-tmpcore" files/etc/uci-defaults/zz-openclash-tmpcore
+	chmod 755 files/etc/uci-defaults/zz-openclash-tmpcore
 	# The rc.d symlink is GENERATED here, not vendored in the repo:
 	# the git-data API push used for this repo cannot carry symlinks,
 	# so there is no Files-ax6000/etc/rc.d/ in git. ln -sf creates
@@ -672,6 +679,15 @@ PYEOF
 	[ -x files/etc/uci-defaults/zz-fix-openclash-keepd ] || { echo "ERROR: zz-fix-openclash-keepd not executable in tree files/"; exit 1; }
 	grep -Fq '/rom/lib/upgrade/keep.d/luci-app-openclash' files/etc/uci-defaults/zz-fix-openclash-keepd || { echo "ERROR: zz-fix-openclash-keepd must restore keep.d from /rom"; exit 1; }
 	sh -n files/etc/uci-defaults/zz-fix-openclash-keepd || { echo "ERROR: zz-fix-openclash-keepd fails shell syntax check"; exit 1; }
+	[ -f files/etc/uci-defaults/zz-openclash-tmpcore ] || { echo "ERROR: zz-openclash-tmpcore missing from tree files/"; exit 1; }
+	[ -x files/etc/uci-defaults/zz-openclash-tmpcore ] || { echo "ERROR: zz-openclash-tmpcore not executable in tree files/"; exit 1; }
+	# OpenClash tmpcore (2026-12-05, v8): first-boot script must set
+	# small_flash_memory=1 and install the /tmp core hook in rc.local.
+	# New gate: warning-only on first run (v8); promote to blocking in
+	# v9 after one successful build proves the check works.
+	grep -q "small_flash_memory" files/etc/uci-defaults/zz-openclash-tmpcore || echo "WARNING: zz-openclash-tmpcore missing small_flash_memory uci set"
+	grep -q "OpenClash small-flash core in tmp" files/etc/uci-defaults/zz-openclash-tmpcore || echo "WARNING: zz-openclash-tmpcore missing rc.local hook marker"
+	sh -n files/etc/uci-defaults/zz-openclash-tmpcore || { echo "ERROR: zz-openclash-tmpcore fails shell syntax check"; exit 1; }
 	grep -q "rm -f /overlay/sysupgrade.tgz" files/etc/init.d/sysupgrade-cleanup || { echo "ERROR: sysupgrade-cleanup missing rm /overlay/sysupgrade.tgz"; exit 1; }
 	grep -q "^START=99$" files/etc/init.d/sysupgrade-cleanup || { echo "ERROR: sysupgrade-cleanup missing START=99"; exit 1; }
 	sh -n files/etc/init.d/sysupgrade-cleanup || { echo "ERROR: sysupgrade-cleanup fails shell syntax check"; exit 1; }

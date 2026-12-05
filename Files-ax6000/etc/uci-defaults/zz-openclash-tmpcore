@@ -1,0 +1,36 @@
+#!/bin/sh
+# zz-openclash-tmpcore -- OpenClash small-flash core in /tmp (2026-12-05).
+#
+# Background: the 57MB clash_meta binary cannot live on the 17.9MB
+# (3000T) / 24.1MB (AX6000) overlay, so OpenClash manual core updates
+# fail with "No space left on device". With small_flash_memory=1 the
+# core lives in /tmp (tmpfs, 100MB+ free) instead; updates download
+# to /tmp and install there. The firmware kernel in /rom is copied
+# to /tmp on every boot (rc.local hook below) so OpenClash always
+# has a working core after reboot; a manually updated core is lost
+# on reboot and falls back to the firmware version.
+#
+# This script runs once on first boot (uci-defaults). It is idempotent:
+# re-running it adds nothing twice.
+#
+# 1. small_flash_memory=1 (the package default is 0). The config file
+#    is baked into the image on 3000T; on AX6000 the package generates
+#    it on first boot, so set it here to cover both.
+if [ -f /etc/config/openclash ]; then
+	uci set openclash.config.small_flash_memory='1' 2>/dev/null
+	uci commit openclash 2>/dev/null
+fi
+#
+# 2. rc.local hook: copy the firmware kernel to /tmp on every boot.
+#    Guarded by a marker grep so re-runs do not duplicate the lines.
+if [ -f /etc/rc.local ] && ! grep -q "OpenClash small-flash core in tmp" /etc/rc.local; then
+	# Remove the trailing "exit 0", append the hook, re-add "exit 0".
+	sed -i '/^exit 0$/d' /etc/rc.local
+	{
+		echo "# OpenClash small-flash core in tmp"
+		echo "mkdir -p /tmp/etc/openclash/core"
+		echo "[ -f /rom/etc/openclash/core/clash_meta ] && cp -f /rom/etc/openclash/core/clash_meta /tmp/etc/openclash/core/clash_meta"
+		echo "exit 0"
+	} >> /etc/rc.local
+fi
+exit 0
