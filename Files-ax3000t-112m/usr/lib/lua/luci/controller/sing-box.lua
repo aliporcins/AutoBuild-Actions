@@ -2383,10 +2383,246 @@ local function parse_hysteria2(link)
 	return ob
 end
 
+-- ---------- Clash YAML 订阅解析 ----------
+-- Clash YAML 的 proxies: 段可能是流式（单行花括号）或块式（多行缩进）。
+-- 只解析 proxies: 段内的条目；proxy-groups / rules 等忽略。
+-- 流式条目用花括号/引号感知的顶层逗号切分；块式按缩进收集 key: value。
+
+-- 去掉标量值两侧空白与单/双引号；"null"/"~"/"" 返回 nil
+local function yaml_scalar(v)
+	if v == nil then return nil end
+	v = v:gsub("^%s+", ""):gsub("%s+$", "")
+	if v == "" or v == "null" or v == "~" then return nil end
+	local q1, inner = v:match("^(['\"])(.*)%1$")
+	if q1 and inner ~= nil then return inner end
+	return v
+end
+
+-- 在花括号/方括号/引号感知下，按顶层逗号切分流式映射体
+local function split_flow_top(s)
+	local parts = {}
+	local depth = 0
+	local q = nil
+	local start = 1
+	local i = 1
+	while i <= #s do
+		local c = s:sub(i, i)
+		if q then
+			if c == q then q = nil end
+		elseif c == "'" or c == '"' then
+			q = c
+		elseif c == "{" or c == "[" then
+			depth = depth + 1
+		elseif c == "}" or c == "]" then
+			depth = depth - 1
+		elseif c == "," and depth == 0 then
+			parts[#parts + 1] = s:sub(start, i - 1)
+			start = i + 1
+		end
+		i = i + 1
+	end
+	if start <= #s then parts[#parts + 1] = s:sub(start) end
+	return parts
+end
+
+-- 解析一段流式映射体 "k1: v1, k2: { ... }, k3: v3" 为表；嵌套花括号递归解析
+local function parse_flow_map(body)
+	local m = {}
+	for _, part in ipairs(split_flow_top(body)) do
+		local k, v = part:match("^%s*([^:,%s][^:]*):%s*(.-)%s*$")
+		if k and v then
+			k = yaml_scalar(k)
+			v = v:gsub("^%s+", ""):gsub("%s+$", "")
+			if v:sub(1, 1) == "{" and v:sub(-1) == "}" then
+				m[k] = parse_flow_map(v:sub(2, -2))
+			elseif v:sub(1, 1) == "[" and v:sub(-1) == "]" then
+				m[k] = v -- 列表值原样保留（本解析器暂不用）
+			else
+				m[k] = yaml_scalar(v)
+			end
+		end
+	end
+	return m
+end
+
+-- 从 Clash proxy 条目表取 ws transport（与 parse_vless 的 ws 结构一致）
+local function clash_ws_transport(m, server)
+	local path = "/"
+	local host = server
+	if type(m["ws-opts"]) == "table" then
+		if m["ws-opts"].path then path = m["ws-opts"].path end
+		if type(m["ws-opts"].headers) == "table" and m["ws-opts"].headers.Host then
+			host = m["ws-opts"].headers.Host
+		end
+	end
+	return {type = "ws", path = path, headers = {Host = host}}
+end
+
+-- 从 Clash proxy 条目表取 grpc transport
+local function clash_grpc_transport(m)
+	local svc = ""
+	if type(m["grpc-opts"]) == "table" and m["grpc-opts"]["grpc-service-name"] then
+		svc = m["grpc-opts"]["grpc-service-name"]
+	end
+	return {type = "grpc", service_name = svc}
+end
+
+-- 把一个 Clash proxy 条目（表）转成 sing-box outbound（结构与 parse_* 一致）；
+-- 不支持的类型返回 nil（调用方跳过计数）
+local function clash_proxy_to_ob(m)
+	local t = m.type
+	if not t or not m.name or not m.server or not m.port then return nil end
+	local port = tonumber(m.port)
+	if not port then return nil end
+	local name = m.name
+	local server = m.server
+	if t == "vless" then
+		local uuid = m.uuid
+		if not uuid then return nil end
+		local ob = {type = "vless", tag = name, server = server, server_port = port, uuid = uuid}
+		if m.flow and m.flow ~= "" then ob.flow = m.flow end
+		if m.tls == "true" or m.tls == true then
+			local sni = m.servername or ""
+			local fp = m["client-fingerprint"] or "chrome"
+			if type(m["reality-opts"]) == "table" then
+				ob.tls = {
+					enabled = true, server_name = sni,
+					utls = {enabled = true, fingerprint = fp},
+					reality = {
+						enabled = true,
+						public_key = m["reality-opts"]["public-key"] or "",
+						short_id = m["reality-opts"]["short-id"] or "",
+					},
+				}
+			else
+				ob.tls = {
+					enabled = true, server_name = sni,
+					utls = {enabled = true, fingerprint = fp},
+				}
+			end
+			if m["skip-cert-verify"] == "true" or m["skip-cert-verify"] == true then
+				ob.tls.insecure = true
+			end
+		end
+		if m.network == "ws" then
+			ob.transport = clash_ws_transport(m, server)
+		elseif m.network == "grpc" then
+			ob.transport = clash_grpc_transport(m)
+		end
+		return ob
+	elseif t == "trojan" then
+		local password = m.password
+		if not password then return nil end
+		local ob = {type = "trojan", tag = name, server = server, server_port = port, password = password}
+		local sni = m.sni or m.servername or ""
+		local fp = m["client-fingerprint"] or "chrome"
+		local tls = {enabled = true, server_name = sni, utls = {enabled = true, fingerprint = fp}}
+		if m["skip-cert-verify"] == "true" or m["skip-cert-verify"] == true then tls.insecure = true end
+		ob.tls = tls
+		if m.network == "ws" then
+			ob.transport = clash_ws_transport(m, server)
+		elseif m.network == "grpc" then
+			ob.transport = clash_grpc_transport(m)
+		end
+		return ob
+	elseif t == "vmess" then
+		local uuid = m.uuid
+		if not uuid then return nil end
+		local ob = {type = "vmess", tag = name, server = server, server_port = port, uuid = uuid,
+			security = m.cipher or "auto", alter_id = tonumber(m.alterId) or 0}
+		if m.tls == "true" or m.tls == true then
+			local sni = m.servername or ""
+			local fp = m["client-fingerprint"] or "chrome"
+			ob.tls = {enabled = true, server_name = sni, utls = {enabled = true, fingerprint = fp}}
+			if m["skip-cert-verify"] == "true" or m["skip-cert-verify"] == true then
+				ob.tls.insecure = true
+			end
+		end
+		if m.network == "ws" then
+			ob.transport = clash_ws_transport(m, server)
+		elseif m.network == "grpc" then
+			ob.transport = clash_grpc_transport(m)
+		end
+		return ob
+	elseif t == "ss" or t == "shadowsocks" then
+		local password = m.password
+		local method = m.cipher
+		if not password or not method then return nil end
+		return {type = "shadowsocks", tag = name, server = server, server_port = port,
+			method = method, password = password}
+	elseif t == "hysteria2" then
+		local password = m.password
+		if not password then return nil end
+		local ob = {type = "hysteria2", tag = name, server = server, server_port = port, password = password}
+		local sni = m.sni or m.servername or ""
+		local tls = {enabled = true, server_name = sni}
+		if m["skip-cert-verify"] == "true" or m["skip-cert-verify"] == true then tls.insecure = true end
+		ob.tls = tls
+		return ob
+	end
+	return nil
+end
+
+-- 解析 Clash YAML 文本的 proxies: 段，返回 outbound 列表与跳过数（不支持的类型跳过计数）
+local function parse_clash_yaml(text)
+	local nodes = {}
+	local skipped = 0
+	local in_proxies = false
+	local block = nil -- 块式进行中的条目表
+	local function flush_block()
+		if block and block.name then
+			local ob = clash_proxy_to_ob(block)
+			if ob then nodes[#nodes + 1] = ob else skipped = skipped + 1 end
+		end
+		block = nil
+	end
+	for line in (text or ""):gmatch("[^\r\n]+") do
+		if not in_proxies then
+			if line:match("^proxies:%s*$") then in_proxies = true end
+		else
+			-- 行首顶级 key（非空白开头）即段结束
+			if line:match("^[A-Za-z0-9_%-]+:%s*") then
+				flush_block()
+				break
+			end
+			-- 流式条目：缩进 + "- { ... }"
+			local flow = line:match("^%s*-%s*{(.*)}%s*$")
+			if flow then
+				flush_block()
+				local m = parse_flow_map(flow)
+				if m and m.name and m.type then
+					local ob = clash_proxy_to_ob(m)
+					if ob then nodes[#nodes + 1] = ob else skipped = skipped + 1 end
+				end
+			else
+				-- 块式条目起始："- name: xxx"
+				local nm = line:match("^%s*-%s+name:%s*(.+)$")
+				if nm then
+					flush_block()
+					block = {name = yaml_scalar(nm)}
+				elseif block then
+					-- 块式后续行："key: value"（缩进）
+					local k, v = line:match("^%s+([^:%s][^:]*):%s*(.-)%s*$")
+					if k and v ~= nil then
+						block[yaml_scalar(k)] = yaml_scalar(v)
+					end
+				end
+			end
+		end
+	end
+	flush_block()
+	return nodes, skipped
+end
+
 -- 从订阅文本（base64 或明文）解析出 outbound 列表
 local function parse_subscription_text(text)
 	local nodes = {}
-	-- 若整段是 base64，先解码
+	-- Clash YAML：含行首 proxies: 段时按 YAML 解析（优先于 base64/链接逻辑）
+	if text:find("\nproxies:%s*\n") or text:find("^proxies:%s*\n") then
+		local ynodes = parse_clash_yaml(text)
+		if #ynodes > 0 then return ynodes end
+		-- YAML 解析出 0 节点时继续走原有逻辑（可能混有链接）
+	end
 	local decoded = text
 	if not (text:find("vless://", 1, true) or text:find("trojan://", 1, true) or text:find("anytls://", 1, true) or text:find("hysteria2://", 1, true)) then
 		local sys = require("luci.sys")
