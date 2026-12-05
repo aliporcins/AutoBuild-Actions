@@ -23,7 +23,7 @@
 #      fail-fast on every key file.
 #   5. Download the three large binaries at build time (never vendored in
 #      git) and verify tarball/.gz SHA256 + extracted size + SHA256 +
-#      aarch64 ELF: sing-box-lx 1.14.6-lx.41, mihomo alpha-faf5a5e,
+#      aarch64 ELF: sing-box-lx 1.14.6-lx.41, mihomo alpha-8800161,
 #      tailscale 1.104.7 static (v4; the 24.10 feed ships 1.80.3 and its
 #      Go is 1.23, while 1.104.x needs Go 1.27, so the daemon cannot be
 #      built from source in this tree -- the official static binary is
@@ -371,26 +371,30 @@ if command -v file >/dev/null 2>&1; then
 fi
 echo "sing-box OK: lx.41 binary 77556296 B, aarch64, SHA256 verified"
 
-# OpenClash Meta core (mihomo Prerelease-Alpha faf5a5e arm64). Same pattern:
+# OpenClash Meta core (mihomo Prerelease-Alpha 8800161 arm64). Same pattern:
 # fetched here, .gz SHA256 verified, then binary size + SHA256 + ELF arch.
 # The Prerelease-Alpha release prunes old assets, so this pin 404s once a
 # newer alpha lands -- if so, re-pin to the current alpha (verified locally
 # first) instead of chasing it daily.
+# (Updated 2026-12-05 from alpha-faf5a5e: same pruning, faf5a5e 404s
+# on 2026-12-05 (runs 47453600589 + 47453610713); 8800161 is the current
+# alpha, verified locally: .gz 20,690,875 B SHA256 50c55b37...,
+# binary 57,344,126 B SHA256 8ba2cf98....)
 mkdir -p files/etc/openclash/core
-MIHOMO_URL="https://github.com/MetaCubeX/mihomo/releases/download/Prerelease-Alpha/mihomo-linux-arm64-alpha-faf5a5e.gz"
-MIHOMO_GZ_SHA256="23c0e18e57010c0e47761ee90fb047e2d9ceab4597ce5d889dd7c314beb81b1a"
-curl -fsSL -o mihomo-linux-arm64-alpha-faf5a5e.gz "$MIHOMO_URL" || { echo "ERROR: mihomo download failed"; exit 1; }
-echo "$MIHOMO_GZ_SHA256  mihomo-linux-arm64-alpha-faf5a5e.gz" | sha256sum -c - || { echo "ERROR: mihomo .gz SHA256 mismatch"; exit 1; }
-gzip -dc mihomo-linux-arm64-alpha-faf5a5e.gz > files/etc/openclash/core/clash_meta || { echo "ERROR: mihomo gunzip failed"; exit 1; }
+MIHOMO_URL="https://github.com/MetaCubeX/mihomo/releases/download/Prerelease-Alpha/mihomo-linux-arm64-alpha-8800161.gz"
+MIHOMO_GZ_SHA256="50c55b3774d49a87d417416835de668edc52f12c33bf2452bb267da438ab7ae1"
+curl -fsSL -o mihomo-linux-arm64-alpha-8800161.gz "$MIHOMO_URL" || { echo "ERROR: mihomo download failed"; exit 1; }
+echo "$MIHOMO_GZ_SHA256  mihomo-linux-arm64-alpha-8800161.gz" | sha256sum -c - || { echo "ERROR: mihomo .gz SHA256 mismatch"; exit 1; }
+gzip -dc mihomo-linux-arm64-alpha-8800161.gz > files/etc/openclash/core/clash_meta || { echo "ERROR: mihomo gunzip failed"; exit 1; }
 chmod 755 files/etc/openclash/core/clash_meta
-rm -f mihomo-linux-arm64-alpha-faf5a5e.gz
+rm -f mihomo-linux-arm64-alpha-8800161.gz
 [ -f files/etc/openclash/core/clash_meta ] || { echo "ERROR: clash_meta missing from tree files/"; exit 1; }
 [ -x files/etc/openclash/core/clash_meta ] || { echo "ERROR: clash_meta not executable in tree files/"; exit 1; }
-[ "$(wc -c < files/etc/openclash/core/clash_meta)" -eq 57409662 ] || { echo "ERROR: clash_meta size changed (expected 57409662)"; exit 1; }
-echo "b62d75282a78c2c7cf324c952ac3bc370f39e2be92f7ef1cca650eeca7086957  files/etc/openclash/core/clash_meta" | sha256sum -c - || { echo "ERROR: clash_meta SHA256 mismatch"; exit 1; }
+[ "$(wc -c < files/etc/openclash/core/clash_meta)" -eq 57344126 ] || { echo "ERROR: clash_meta size changed (expected 57344126)"; exit 1; }
+echo "8ba2cf98d966a10e811e9acd7896086a3eb065d9d5643d04aa66f8bdbf10dac9  files/etc/openclash/core/clash_meta" | sha256sum -c - || { echo "ERROR: clash_meta SHA256 mismatch"; exit 1; }
 file files/etc/openclash/core/clash_meta | grep -q "ARM aarch64" || { echo "ERROR: clash_meta is not ARM aarch64 ELF"; exit 1; }
 file files/etc/openclash/core/clash_meta | grep -q "ELF 64-bit" || { echo "ERROR: clash_meta is not 64-bit ELF"; exit 1; }
-echo "clash_meta OK: 57409662 B, aarch64 ELF, SHA256 verified"
+echo "clash_meta OK: 57344126 B, aarch64 ELF, SHA256 verified"
 
 # Tailscale 1.104.7 arm64 static binaries (pkgs.tailscale.com, v4).
 # The 24.10 feed ships tailscale 1.80.3 and its Go is 1.23, while
