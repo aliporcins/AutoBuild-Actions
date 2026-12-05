@@ -1,0 +1,24 @@
+#!/bin/sh
+# 99-tailscale-last-state: restore Tailscale boot state from the
+# pre-upgrade setting (2026-12-05 "default last state").
+# The feed /etc/init.d/tailscale does not read any UCI 'enabled'
+# option -- boot state is only the /etc/rc.d/S80tailscale symlink,
+# which sysupgrade does NOT preserve (it comes from the image,
+# enabled by default). The user's on/off choice is recorded in
+# /etc/config/tailscale settings.enabled (written by the panel
+# Start/Stop actions; /etc/config is preserved by sysupgrade via
+# keep.d, and sysupgrade.conf lists it explicitly). On first boot
+# after an upgrade, apply the recorded state to the symlink.
+# Runs once (uci-defaults scripts are deleted after execution).
+# If the option is absent (upgrades from before this change),
+# default to enabled = image default.
+. /lib/functions.sh
+config_load tailscale
+config_get_bool enabled settings enabled 1
+if [ "$enabled" = "1" ]; then
+	/etc/init.d/tailscale enable >/dev/null 2>&1
+else
+	/etc/init.d/tailscale disable >/dev/null 2>&1
+	/etc/init.d/tailscale stop >/dev/null 2>&1
+fi
+exit 0

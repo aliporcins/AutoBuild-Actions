@@ -403,6 +403,10 @@ PYEOF
 	# Defaults-off (2026-12-02): openclash/miniupnpd/etherwake autostart OFF
 	# at first boot (services the user closed on 2026-12-02).
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/99-defaults-off" files/etc/uci-defaults/99-defaults-off
+	# Tailscale last state (2026-12-05): first-boot script that restores
+	# the Tailscale boot state from /etc/config/tailscale
+	# settings.enabled (recorded by the panel Start/Stop actions).
+	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/99-tailscale-last-state" files/etc/uci-defaults/99-tailscale-last-state
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/config/usteer" files/etc/config/usteer
 	# LuCI status patch (2026-12-03 v3): System table Temperature + CPU
 	# frequency rows (upstream Master has neither; the 24.10 rows came
@@ -427,8 +431,8 @@ PYEOF
 	# pbr split-tunnel config + China-list user file were removed with
 	# WireGuard/pbr -- AX6000 is a pure AP now.)
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/config/wireless" files/etc/config/wireless
-	chmod 755 files/root/led-night.sh files/root/led-day.sh files/etc/uci-defaults/99-set-timezone files/etc/uci-defaults/99-firstboot-init files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/etc/uci-defaults/99-defaults-off files/etc/uci-defaults/99-rpcd-acl-reload
-	for f in root/led-night.sh root/led-day.sh etc/crontabs/root etc/uci-defaults/99-set-timezone etc/uci-defaults/99-firstboot-init etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-rpcd-acl-reload etc/config/usteer etc/config/wireless www/luci-static/resources/view/status/include/10_system.js www/luci-static/resources/view/status/include/20_memory.js usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json usr/share/rpcd/ucode/luci.sysinfo; do
+	chmod 755 files/root/led-night.sh files/root/led-day.sh files/etc/uci-defaults/99-set-timezone files/etc/uci-defaults/99-firstboot-init files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/etc/uci-defaults/99-defaults-off files/etc/uci-defaults/99-tailscale-last-state files/etc/uci-defaults/99-rpcd-acl-reload
+	for f in root/led-night.sh root/led-day.sh etc/crontabs/root etc/uci-defaults/99-set-timezone etc/uci-defaults/99-firstboot-init etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-tailscale-last-state etc/uci-defaults/99-rpcd-acl-reload etc/config/usteer etc/config/wireless www/luci-static/resources/view/status/include/10_system.js www/luci-static/resources/view/status/include/20_memory.js usr/share/rpcd/acl.d/luci-mod-status-temp-cpufreq.json usr/share/rpcd/ucode/luci.sysinfo; do
 		[ -f "files/$f" ] || { echo "ERROR: LED/timezone overlay missing from tree files/: $f"; exit 1; }
 	done
 	[ -x files/root/led-night.sh ] || { echo "ERROR: led-night.sh not executable in tree files/"; exit 1; }
@@ -436,6 +440,10 @@ PYEOF
 	[ -x files/etc/uci-defaults/99-set-timezone ] || { echo "ERROR: 99-set-timezone not executable in tree files/"; exit 1; }
 	[ -x files/etc/uci-defaults/99-firstboot-init ] || { echo "ERROR: 99-firstboot-init not executable in tree files/"; exit 1; }
 	[ -x files/etc/uci-defaults/99-dns-fallback ] || { echo "ERROR: 99-dns-fallback not executable in tree files/"; exit 1; }
+	[ -x files/etc/uci-defaults/99-tailscale-last-state ] || { echo "ERROR: 99-tailscale-last-state not executable in tree files/"; exit 1; }
+	sh -n files/etc/uci-defaults/99-tailscale-last-state || { echo "ERROR: 99-tailscale-last-state fails shell syntax check"; exit 1; }
+	grep -q "settings.enabled" files/etc/uci-defaults/99-tailscale-last-state || { echo "ERROR: 99-tailscale-last-state missing settings.enabled read"; exit 1; }
+	grep -q "/etc/init.d/tailscale disable" files/etc/uci-defaults/99-tailscale-last-state || { echo "ERROR: 99-tailscale-last-state missing disable path"; exit 1; }
 	[ "$(wc -l < files/root/led-night.sh)" -eq 7 ] || { echo "ERROR: led-night.sh line count changed (expected 7)"; exit 1; }
 	[ "$(wc -l < files/root/led-day.sh)" -eq 2 ] || { echo "ERROR: led-day.sh line count changed (expected 2)"; exit 1; }
 	[ "$(wc -l < files/etc/crontabs/root)" -eq 2 ] || { echo "ERROR: crontab line count changed (expected 2: LED night/day only, 04:00 sub-refresh removed 2026-12-02)"; exit 1; }
@@ -666,6 +674,9 @@ PYEOF
 	[ -L files/etc/rc.d/S99sysupgrade-cleanup ] || { echo "ERROR: S99sysupgrade-cleanup is not a symlink in tree files/"; exit 1; }
 	[ "$(readlink files/etc/rc.d/S99sysupgrade-cleanup)" = "../init.d/sysupgrade-cleanup" ] || { echo "ERROR: S99sysupgrade-cleanup symlink target wrong"; exit 1; }
 	grep -Fq '/etc/openclash/config/*.yaml' files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf missing /etc/openclash/config/*.yaml"; exit 1; }
+	# Tailscale last state (2026-12-05): sysupgrade.conf must list the
+	# tailscale config (carries settings.enabled).
+	grep -q "^/etc/config/tailscale$" files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf missing /etc/config/tailscale"; exit 1; }
 	! grep -q "^/etc/openclash/config/$" files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf must not list bare /etc/openclash/config/ dir (use the *.yaml glob)"; exit 1; }
 	! grep -q "^/etc/openclash/$" files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf must not list bare /etc/openclash/ (57MB binary)"; exit 1; }
 	[ -f files/lib/upgrade/keep.d/luci-app-openclash ] || { echo "ERROR: openclash keep.d override missing from tree files/"; exit 1; }
