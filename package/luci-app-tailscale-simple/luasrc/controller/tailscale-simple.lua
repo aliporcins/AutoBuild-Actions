@@ -256,9 +256,12 @@ local function get_state()
 	st.login_url = read_up_log_url()
 	st.up_running = up_in_progress()
 
-	-- Tailscale 版本（tailscale version 首行，与 daemon 状态无关）。
+	-- Tailscale 版本（tailscaled --version 首行，与 daemon 状态无关）。
+	-- tailscale version 走本地 socket 问 daemon，daemon 未运行时报错，
+	-- 报错文本会被当成版本号显示；tailscaled --version 只读二进制自身
+	-- 版本，不依赖 daemon。3000T 实测首行即 1.104.7。
 	-- 字段名用 ts_version：模板里 version 是 LuCI 自带的版本表（table），会撞名。
-	local ver = exec_out("tailscale version")
+	local ver = exec_out("tailscaled --version")
 	if ver ~= "" then
 		st.ts_version = ver:match("^([^\n]+)")
 		if st.ts_version == "" then st.ts_version = nil end

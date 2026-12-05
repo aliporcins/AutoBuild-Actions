@@ -35,9 +35,9 @@
 	<div class="cbi-value">
 		<label class="cbi-value-title">服务启停</label>
 		<div class="cbi-value-field">
-			<button type="submit" name="action" value="start" class="cbi-button cbi-button-apply"<% if running then %> disabled="disabled"<% end %>>启动</button>
-			<button type="submit" name="action" value="restart" class="cbi-button"<% if not running then %> disabled="disabled"<% end %>>重启</button>
-			<button type="submit" name="action" value="stop" class="cbi-button"<% if not running then %> disabled="disabled"<% end %>>停止</button>
+			<% if not running then %><button type="submit" name="action" value="start" class="cbi-button cbi-button-apply">启动</button><% end %>
+			<% if running then %><button type="submit" name="action" value="restart" class="cbi-button">重启</button>
+			<button type="submit" name="action" value="stop" class="cbi-button">停止</button><% end %>
 		</div>
 	</div>
 </form>
