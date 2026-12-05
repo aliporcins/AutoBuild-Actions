@@ -376,10 +376,6 @@ echo "sing-box OK: lx.41 binary 77556296 B, aarch64, SHA256 verified"
 # The Prerelease-Alpha release prunes old assets, so this pin 404s once a
 # newer alpha lands -- if so, re-pin to the current alpha (verified locally
 # first) instead of chasing it daily.
-# (Updated 2026-12-05 from alpha-faf5a5e: same pruning, faf5a5e 404s
-# on 2026-12-05 (runs 47453600589 + 47453610713); 8800161 is the current
-# alpha, verified locally: .gz 20,690,875 B SHA256 50c55b37...,
-# binary 57,344,126 B SHA256 8ba2cf98....)
 mkdir -p files/etc/openclash/core
 MIHOMO_URL="https://github.com/MetaCubeX/mihomo/releases/download/Prerelease-Alpha/mihomo-linux-arm64-alpha-8800161.gz"
 MIHOMO_GZ_SHA256="50c55b3774d49a87d417416835de668edc52f12c33bf2452bb267da438ab7ae1"
