@@ -822,7 +822,7 @@ PYEOF
 	# instead of downloading the core on first run (the current
 	# production firmware has alpha-gbc76c13, 16,021,484 B, fetched by
 	# the panel; this build moves to the latest Prerelease-Alpha).
-	# Source: MetaCubeX/mihomo Prerelease-Alpha 100ff73 linux-amd64.
+	# Source: MetaCubeX/mihomo Prerelease-Alpha 8800161 linux-amd64.
 	# The binary is NOT vendored in the repo (62M is too large for the
 	# git-data API push; it is fetched here like the other externals).
 	# Fail fast if the download, the .gz hash, the size, the arch, or
@@ -832,19 +832,19 @@ PYEOF
 	# no ARM target gets an amd64 binary by mistake).
 	if grep -q "^CONFIG_TARGET_x86_64=y" .config 2>/dev/null; then
 	mkdir -p files/etc/openclash/core
-	MIHOMO_URL="https://github.com/MetaCubeX/mihomo/releases/download/Prerelease-Alpha/mihomo-linux-amd64-alpha-100ff73.gz"
-	MIHOMO_GZ_SHA256="a7b29487a5c68404e3e89e8d9634700d24415c0f0381eda6aa53363600aa2d32"
-	curl -fsSL -o mihomo-linux-amd64-alpha-100ff73.gz "$MIHOMO_URL" || { echo "ERROR: mihomo amd64 download failed"; exit 1; }
-	echo "$MIHOMO_GZ_SHA256  mihomo-linux-amd64-alpha-100ff73.gz" | sha256sum -c - || { echo "ERROR: mihomo amd64 .gz SHA256 mismatch"; exit 1; }
-	gzip -dc mihomo-linux-amd64-alpha-100ff73.gz > files/etc/openclash/core/clash_meta || { echo "ERROR: mihomo amd64 gunzip failed"; exit 1; }
+	MIHOMO_URL="https://github.com/MetaCubeX/mihomo/releases/download/Prerelease-Alpha/mihomo-linux-amd64-alpha-8800161.gz"
+	MIHOMO_GZ_SHA256="6873094e8f00049a5d36f55ffce267edfd69068ceda36f630c3b82b5097c4596"
+	curl -fsSL -o mihomo-linux-amd64-alpha-8800161.gz "$MIHOMO_URL" || { echo "ERROR: mihomo amd64 download failed"; exit 1; }
+	echo "$MIHOMO_GZ_SHA256  mihomo-linux-amd64-alpha-8800161.gz" | sha256sum -c - || { echo "ERROR: mihomo amd64 .gz SHA256 mismatch"; exit 1; }
+	gzip -dc mihomo-linux-amd64-alpha-8800161.gz > files/etc/openclash/core/clash_meta || { echo "ERROR: mihomo amd64 gunzip failed"; exit 1; }
 	chmod 755 files/etc/openclash/core/clash_meta
-	rm -f mihomo-linux-amd64-alpha-100ff73.gz
+	rm -f mihomo-linux-amd64-alpha-8800161.gz
 	[ -f files/etc/openclash/core/clash_meta ] || { echo "ERROR: clash_meta amd64 missing from tree files/"; exit 1; }
 	[ -x files/etc/openclash/core/clash_meta ] || { echo "ERROR: clash_meta amd64 not executable in tree files/"; exit 1; }
-	[ "$(wc -c < files/etc/openclash/core/clash_meta)" -eq 61890686 ] || { echo "ERROR: clash_meta amd64 size changed (expected 61890686)"; exit 1; }
-	echo "ffc9faaf465d2a6ce4c2672bc782de7c1be87bb0bf5836d167c28c163d4dcca8  files/etc/openclash/core/clash_meta" | sha256sum -c - || { echo "ERROR: clash_meta amd64 SHA256 mismatch"; exit 1; }
+	[ "$(wc -c < files/etc/openclash/core/clash_meta)" -eq 61915262 ] || { echo "ERROR: clash_meta amd64 size changed (expected 61915262)"; exit 1; }
+	echo "4aeb633c7cd62f270474d9636b0efaa77e67a520e1663f93ac0a4d970d95abc8  files/etc/openclash/core/clash_meta" | sha256sum -c - || { echo "ERROR: clash_meta amd64 SHA256 mismatch"; exit 1; }
 	file files/etc/openclash/core/clash_meta | grep -q "x86-64" || { echo "ERROR: clash_meta amd64 is not x86-64 ELF"; exit 1; }
 	file files/etc/openclash/core/clash_meta | grep -q "ELF 64-bit" || { echo "ERROR: clash_meta amd64 is not 64-bit ELF"; exit 1; }
-	echo "Meta core amd64 check OK: clash_meta 61890686 B, x86-64 ELF, SHA256 verified"
+	echo "Meta core amd64 check OK: clash_meta 61915262 B, x86-64 ELF, SHA256 verified"
 	fi # end x86_64-only mihomo amd64 core
 }
