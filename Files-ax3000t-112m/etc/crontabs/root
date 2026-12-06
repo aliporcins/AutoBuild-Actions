@@ -1,5 +1,5 @@
 0 22 * * * /root/led-night.sh
 0 7 * * * /root/led-day.sh
-# v11.4-clash: sing-box drift-watch cron is gone with sing-box.
+17 * * * * lua /etc/sing-box/sb-drift-watch.lua
 # Tailscale DNS guard (v11): Tailscale 接管 resolv.conf 为 MagicDNS 后定期恢复为上级 DNS。
 */5 * * * * grep -q 100.100.100.100 /etc/resolv.conf && printf 'nameserver 223.5.5.5\nnameserver 114.114.114.114\n' > /etc/resolv.conf

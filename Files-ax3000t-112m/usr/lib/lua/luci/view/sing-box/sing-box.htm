@@ -1,0 +1,1987 @@
+<%+header%>
+<h2>sing-box</h2>
+<p>sing-box（MASQUE）管理：状态、节点、订阅、分流规则、高级。配置文件保存前会用 sing-box check 校验，校验不通过不写入。</p>
+<% if message and type(message) == "string" and message ~= "" then %><div class="alert-message success"><%=message%></div><% end %>
+<% if errmsg and type(errmsg) == "string" and errmsg ~= "" then %><div class="alert-message error"><%=errmsg%></div><% end %>
+<% if check_output and check_output ~= "" then %><div class="alert-message"><pre><%=pcdata(check_output)%></pre></div><% end %>
+
+<style>
+.sb-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 12px 0; }
+.sb-tabs button { padding: 6px 14px; margin-right: 0; cursor: pointer; background: #2f2f2f; border: 1px solid #444; border-radius: 6px; color: #ccc; }
+.sb-tabs button:hover { background: #3a3a3a; color: #fff; }
+.sb-tabs button.active { font-weight: bold; border-color: #0069d6; background: rgba(0,105,214,.20); color: #fff; }
+.sb-tab { display: none; }
+.sb-tab.active { display: block; }
+.sb-table { border-collapse: collapse; width: 100%; margin: 8px 0; table-layout: fixed; }
+.sb-table th, .sb-table td { border: none; border-bottom: 1px solid #3a3a3a; padding: 6px 8px; text-align: left; vertical-align: top; overflow-wrap: break-word; word-break: break-word; }
+.sb-table th { background: #2f2f2f; color: #e8e8e8; border-bottom: 1px solid #555; }
+.sb-table tbody tr:hover { background: rgba(0, 105, 214, 0.12); }
+.sb-table .sb-col-num { width: 36px; }
+.sb-table .sb-col-out { width: 110px; }
+.sb-table .sb-col-act { width: 150px; text-align: center; }
+.sb-table td:last-child .cbi-button { padding: 2px 6px; margin: 1px; }
+.sb-table .sb-col-sub { width: 70px; }
+.sb-table .sb-col-delay { width: 120px; }
+.sb-table .sb-col-src { width: 22%; }
+.sb-table .sb-col-dst { width: 34%; }
+.sb-table .sb-col-proxy { width: 20%; }
+.sb-table .sb-col-bytes { width: 12%; }
+.sb-protect { color: #ff6b6b; font-weight: bold; }
+.sb-note { color: #999; font-size: 90%; }
+/* 状态页摘要（合并后，自动模式）：方案出口实际节点 + AI 行，紧凑小字，每行一条 */
+.sb-group-now { font-size: 13px; line-height: 1.7; }
+.sb-group-now .sb-gn-row { padding: 1px 0; }
+.sb-group-now .sb-gn-name { display: inline-block; min-width: 52px; color: #bbb; }
+.sb-group-now .sb-gn-click { cursor: pointer; }
+.sb-group-now .sb-gn-click:hover { background: rgba(255,255,255,0.04); }
+.sb-group-now .sb-ai-domains { padding-left: 52px; word-break: break-all; }
+.sb-ai-chip { display: inline-block; background: #333; border: 1px solid #555; border-radius: 3px; padding: 1px 6px; margin: 2px 2px 2px 0; font-size: 12px; }
+.sb-ai-chip a { color: #f66; text-decoration: none; font-weight: bold; }
+.sb-ai-chip a:hover { color: #f99; }
+.sb-ai-add { padding-left: 52px; }
+.sb-ai-add input { background: #222; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 3px 6px; }
+/* 自定义组（分流规则页） */
+.sb-cg-block { border: 1px solid #444; border-radius: 4px; padding: 8px 10px; margin: 8px 0; }
+.sb-cg-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sb-cg-name { font-weight: bold; font-size: 14px; }
+.sb-cg-head select { background: #222; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 3px 4px; }
+.sb-cg-domains { margin-top: 6px; word-break: break-all; }
+.sb-cg-add { margin-top: 6px; }
+.sb-cg-add input { background: #222; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 3px 6px; }
+.sb-cg-new { margin-top: 10px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sb-cg-new input, .sb-cg-new select { background: #222; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 3px 6px; }
+/* 延迟配色：学 LuCI 接口状态盒（绿=好、橙=一般、红=差/不通） */
+.sb-lat-ok { color: #66bb6a; font-weight: bold; }
+.sb-lat-mid { color: #ffa726; font-weight: bold; }
+.sb-lat-bad { color: #ef5350; font-weight: bold; }
+/* 延迟值永不折行（推荐表“219 ms（平均）”曾在 80px 列里折成两行） */
+.sb-lat-ok, .sb-lat-mid, .sb-lat-bad { white-space: nowrap; }
+/* ping 兜底值：灰色小字，仅供参考（节点代理测速超时才显示，不代表节点可用） */
+.sb-ping { color: #90a4ae; font-weight: normal; white-space: nowrap; }
+/* 订阅徽章 */
+.sb-sub-fy { color: #64b5f6; font-weight: bold; background: rgba(100,181,246,.15); padding: 1px 6px; border-radius: 3px; }
+.sb-sub-lj { color: #ba68c8; font-weight: bold; background: rgba(186,104,200,.15); padding: 1px 6px; border-radius: 3px; }
+.sb-sub-apro { color: #66bb6a; font-weight: bold; background: rgba(102,187,106,.15); padding: 1px 6px; border-radius: 3px; }
+.sb-sub-manual { color: #ffb74d; font-weight: bold; background: rgba(255,183,77,.15); padding: 1px 6px; border-radius: 3px; }
+/* 订阅流量进度条（与 Clash 面板同款：按剩余%画条） */
+.sb-ui-bar { height: 8px; background: #2f2f2f; border-radius: 4px; overflow: hidden; margin: 2px 0 4px; }
+.sb-ui-fill { height: 100%; border-radius: 4px; }
+.sb-ui-ok { background: #66bb6a; }
+.sb-ui-mid { background: #ffa726; }
+.sb-ui-bad { background: #ef5350; }
+.sb-ui-text { font-size: 90%; color: #ccc; }
+/* 运行数据与 IP 网格（学 Clash 面板：小方格） */
+.sb-rt-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0; }
+.sb-rt-cell { background: #2f2f2f; border-radius: 4px; padding: 8px 6px; text-align: center; }
+.sb-rt-label { color: #999; font-size: 90%; }
+.sb-rt-val { font-size: 17px; font-weight: bold; color: #66bb6a; margin-top: 2px; overflow-wrap: break-word; word-break: break-word; }
+.sb-rt-spark { margin-top: 2px; min-height: 20px; }
+.sb-rt-spark svg { vertical-align: middle; }
+.sb-ip-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 8px 0; }
+.sb-ip-cell { background: #2f2f2f; border-radius: 4px; padding: 8px 10px; }
+.sb-ip-cell .sb-rt-label { text-align: left; }
+.sb-ip-cell .sb-rt-val { text-align: left; font-size: 15px; }
+@media (max-width: 640px) {
+	.sb-rt-grid { grid-template-columns: repeat(2, 1fr); }
+	.sb-ip-grid { grid-template-columns: 1fr; }
+}
+/* 订阅表流量列 */
+.sb-subs-table col.sb-col-ui { width: 300px; }
+/* 操作列按钮组：单行、不换行、居中 */
+.sb-act-btns { display: flex; gap: 4px; justify-content: center; align-items: center; flex-wrap: nowrap; }
+.sb-act-btns form { display: inline; margin: 0; }
+.sb-act-btns .cbi-button { white-space: nowrap; }
+/* 内联编辑表单（订阅/手动节点）：标签独占一行、输入框整宽，手机上 16px 字号防 iOS 聚焦放大 */
+.sb-edit-form { margin-top: 6px; text-align: left; }
+.sb-edit-form label { display: block; font-size: 13px; color: #999; margin: 6px 0 2px; }
+.sb-edit-form input[type=text], .sb-edit-form textarea, .sb-edit-form select { display: block; width: 100%; box-sizing: border-box; font-size: 16px; padding: 6px 8px; }
+.sb-edit-form textarea { resize: vertical; }
+/* 手动锁定横幅与锁定行 */
+.sb-lock-banner { background: rgba(0,105,214,.12); border: 1px solid #0069d6; padding: 8px 12px; margin: 8px 0; border-radius: 4px; }
+.sb-lock-banner b { color: #64b5f6; }
+tr.sb-locked-row td { background: rgba(0,105,214,.18); }
+#tab-nodes tr.sb-node-now { border-color: #3a7; background: #1d3329; }
+#tab-nodes tr.sb-node-now td[data-label="节点"]::after { content: " ● 在用"; color: #5c9; font-size: 12px; }
+/* 状态块分节间距 */
+.sb-tab h3 { margin: 16px 0 8px; }
+.sb-tab h3:first-child { margin-top: 0; }
+.sb-tab h4 { margin: 16px 0 6px; font-size: 15px; }
+/* 卡片：把同类信息收进一张卡片（状态页 服务/出口/延迟、订阅页各表单区、分流规则添加区） */
+.sb-card { background: #262626; border: 1px solid #3a3a3a; border-radius: 6px; padding: 10px 14px; margin: 10px 0; }
+.sb-card .cbi-value { padding: 3px 0; }
+.sb-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.sb-card-head .cbi-button { min-height: 30px; padding: 4px 12px; }
+.sb-card-title { font-size: 13px; font-weight: bold; color: #e0e0e0; border-left: 3px solid #0069d6; padding-left: 8px; }
+.sb-card p.sb-note { margin: 6px 0 0; }
+/* 延迟格里的延迟色：.sb-rt-val 自带绿色，须用更高特异性覆盖 */
+.sb-rt-val.sb-lat-ok { color: #66bb6a; }
+.sb-rt-val.sb-lat-mid { color: #ffa726; }
+.sb-rt-val.sb-lat-bad { color: #ef5350; }
+/* 网络健康格：通绿、不通红、检测中灰（.sb-rt-val 自带绿色，须用更高特异性覆盖） */
+.sb-rt-val.sb-health-ok { color: #66bb6a; }
+.sb-rt-val.sb-health-bad { color: #ef5350; }
+.sb-rt-val.sb-health-wait { color: #999; }
+/* 总状态灯：圆点 + 状态词 + 括号小字（仅异常时显示），颜色复用健康色板，黄用延迟中档色 */
+.sb-status-light { display: flex; align-items: center; gap: 8px; padding: 8px 12px; margin: 10px 0; background: #262626; border: 1px solid #3a3a3a; border-radius: 6px; font-size: 15px; }
+.sb-status-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.sb-status-dot.sb-status-ok { background: #66bb6a; }
+.sb-status-dot.sb-status-warn { background: #ffa726; }
+.sb-status-dot.sb-status-bad { background: #ef5350; }
+.sb-status-dot.sb-status-wait { background: #999; }
+.sb-status-text { font-weight: bold; }
+.sb-status-text.sb-status-ok { color: #66bb6a; }
+.sb-status-text.sb-status-warn { color: #ffa726; }
+.sb-status-text.sb-status-bad { color: #ef5350; }
+.sb-status-text.sb-status-wait { color: #999; }
+.sb-status-detail { color: #999; font-size: 13px; }
+/* 节点分组标题条 */
+.sb-node-group h4 { background: #2f2f2f; border-left: 3px solid #0069d6; border-radius: 4px; padding: 6px 10px; margin: 14px 0 8px; font-size: 14px; }
+/* 诊断详情折叠区（默认收起） */
+.sb-details { margin: 10px 0; border: 1px solid #555; border-radius: 4px; padding: 4px 12px 8px; }
+.sb-details summary { cursor: pointer; font-weight: bold; padding: 6px 0; }
+/* 统一操作进度条（细条、无限循环）与结果行 */
+.sb-progress { display: none; height: 4px; background: rgba(0,105,214,.20); border-radius: 2px; overflow: hidden; margin: 8px 0 4px; }
+.sb-progress.on { display: block; }
+.sb-progress-bar { height: 100%; width: 40%; background: #0069d6; border-radius: 2px; animation: sb-progress-slide 1.1s ease-in-out infinite; }
+@keyframes sb-progress-slide { 0% { margin-left: 0; } 50% { margin-left: 60%; } 100% { margin-left: 0; } }
+.sb-op-status { margin: 2px 0 8px; }
+.sb-op-ok { color: #66bb6a; font-weight: bold; }
+.sb-op-err { color: #ef5350; font-weight: bold; }
+/* 按钮组与点按尺寸（手机优先） */
+.sb-tabs button { min-height: 36px; }
+.sb-tab .cbi-button { min-height: 34px; padding: 6px 14px; }
+.sb-table td:last-child .cbi-button { min-height: 30px; padding: 4px 10px; }
+.sb-btn-group { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+.sb-btn-group .cbi-button { margin: 0; }
+/* 节点搜索与分组筛选（2026-11-30）：搜索框全宽、chip 可换行，手机优先 */
+.sb-node-search { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+.sb-node-search input[type="search"] { flex: 1 1 220px; min-width: 0; box-sizing: border-box; font-size: 16px; padding: 6px 8px; }
+.sb-node-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 4px 0 8px; }
+.sb-node-chips .sb-chip { margin: 0; }
+#sb-nodes-empty { margin: 8px 0; }
+/* 实时连接工具条与窄屏表格 */
+.sb-conn-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+.sb-conn-bar input[type="text"] { flex: 1 1 160px; min-width: 160px; max-width: 280px; }
+#sb-conns { overflow-x: auto; }
+.sb-conns-table { min-width: 560px; }
+@media (max-width: 640px) {
+	.sb-conns-table { font-size: 13px; min-width: 460px; }
+	.sb-conns-table col:nth-child(4), .sb-conns-table col:nth-child(7),
+	.sb-conns-table th:nth-child(4), .sb-conns-table td:nth-child(4),
+	.sb-conns-table th:nth-child(7), .sb-conns-table td:nth-child(7) { display: none; }
+}
+/* 推荐表窄屏卡片化（≤640px，手机）：固定列宽之和（72+70+120+76+150=488px）超过手机视口，
+   table-layout:fixed 会把推荐节点列挤到 0 宽致节点名逐字竖排、操作列被切出屏。
+   窄屏下改卡片堆叠：每组一张卡片，每格一行带小标签，节点名独占整行不断字，按钮整宽可点。
+   卡片须撑满视口：tbody 也须 display:block（浏览器自动生成的 tbody 仍是 table-row-group，
+   会套一层匿名 shrink-to-fit 表把卡片收窄到约 2/3 宽），tr 显式 width:100% + box-sizing:border-box。
+   只在窄屏生效，桌面端布局与列顺序一律不动。 */
+@media (max-width: 640px) {
+	#sb-groups .sb-table { display: block; width: 100%; table-layout: auto; }
+	#sb-groups .sb-table tbody { display: block; width: 100%; }
+	#sb-groups .sb-table colgroup, #sb-groups .sb-table col { display: none; }
+	#sb-groups .sb-table tr:first-of-type { display: none; }
+	#sb-groups .sb-table tr { display: block; width: 100%; box-sizing: border-box; border: 1px solid #555; border-radius: 4px; margin: 0 0 10px; padding: 6px 10px; background: #262626; }
+	#sb-groups .sb-table td { display: block; border-bottom: none; padding: 2px 0; text-align: left; word-break: normal; }
+	#sb-groups .sb-table td::before { content: attr(data-label); display: inline-block; min-width: 64px; color: #999; font-size: 13px; margin-right: 8px; }
+	#sb-groups .sb-table td[data-label="操作"]::before { display: none; }
+	#sb-groups .sb-table td[data-label="操作"] .cbi-button { display: block; width: 100%; box-sizing: border-box; }
+}
+/* 节点表窄屏卡片化（≤640px，手机）：节点表 8 列、无 colgroup，table-layout:fixed 下各列均分挤压到约 48px，
+   节点名/服务器地址逐字竖排、端口/传输/安全折行、表头竖排、延迟被切。
+   窄屏下改卡片堆叠：每节点一张卡片，每格一行带小标签；服务器长地址用 word-break:normal +
+   overflow-wrap:break-word（只在长串溢出时断行，绝不用 break-all）；操作按钮整宽可点。
+   tbody 同样须 display:block（与推荐表同根因）；展开/收起（sb-node-extra）不动。
+   只在窄屏生效，桌面端节点表布局一律不动。 */
+@media (max-width: 640px) {
+	#tab-nodes .sb-table { display: block; width: 100%; table-layout: auto; }
+	#tab-nodes .sb-table tbody { display: block; width: 100%; }
+	#tab-nodes .sb-table tr:first-of-type { display: none; }
+	#tab-nodes .sb-table tr { display: block; width: 100%; box-sizing: border-box; border: 1px solid #555; border-radius: 4px; margin: 0 0 10px; padding: 6px 10px; background: #262626; }
+	#tab-nodes .sb-table td { display: block; border-bottom: none; padding: 2px 0; text-align: left; word-break: normal; overflow-wrap: break-word; }
+	#tab-nodes .sb-table td::before { content: attr(data-label); display: inline-block; min-width: 64px; color: #999; font-size: 13px; margin-right: 8px; }
+	#tab-nodes .sb-table td[data-label="操作"]::before { display: none; }
+	#tab-nodes .sb-table td[data-label="操作"] .cbi-button { display: block; width: 100%; box-sizing: border-box; }
+}
+/* 订阅表窄屏卡片化（≤640px，手机）：5 列固定宽合计 710px（80+60+120+300+150），手机内容区约 360px，
+   操作列（测通/删除）被切出屏，须横向滚约 320px 才点得到。
+   窄屏下改卡片堆叠：每订阅一张卡片，每格一行带小标签；流量列的进度条＋文字独占整行；
+   操作两按钮上下堆叠整宽（.sb-act-btns 的 flex nowrap 在卡片里会把按钮挤出，改 block 堆叠）。
+   tbody 同样须 display:block（与推荐表/节点表同根因）。
+   只在窄屏生效，桌面端订阅表布局一律不动。 */
+@media (max-width: 640px) {
+	#tab-subs .sb-subs-table { display: block; width: 100%; table-layout: auto; }
+	#tab-subs .sb-subs-table tbody { display: block; width: 100%; }
+	#tab-subs .sb-subs-table colgroup, #tab-subs .sb-subs-table col { display: none; }
+	#tab-subs .sb-subs-table tr:first-of-type { display: none; }
+	#tab-subs .sb-subs-table tr { display: block; width: 100%; box-sizing: border-box; border: 1px solid #555; border-radius: 4px; margin: 0 0 10px; padding: 6px 10px; background: #262626; }
+	#tab-subs .sb-subs-table td { display: block; border-bottom: none; padding: 2px 0; text-align: left; word-break: normal; overflow-wrap: break-word; }
+	#tab-subs .sb-subs-table td::before { content: attr(data-label); display: inline-block; min-width: 64px; color: #999; font-size: 13px; margin-right: 8px; }
+	#tab-subs .sb-subs-table td[data-label="操作"]::before { display: none; }
+	#tab-subs .sb-subs-table td[data-label="操作"] .sb-act-btns { display: block; }
+	#tab-subs .sb-subs-table td[data-label="操作"] .sb-act-btns form { display: block; margin: 2px 0; }
+	#tab-subs .sb-subs-table td[data-label="操作"] .cbi-button { display: block; width: 100%; box-sizing: border-box; }
+}
+/* 手动节点表窄屏卡片化（≤640px，手机）：4 列无 colgroup、无 data-label，table-layout:fixed 下窄屏均分约 90px，
+   节点名/服务器地址会逐字竖排（与节点表同款问题）；当前手动节点 0 个未渲染，是潜伏问题。
+   窄屏下改卡片堆叠：每节点一张卡片，每格一行带小标签；服务器长地址用 word-break:normal +
+   overflow-wrap:break-word（只在长串溢出时断行，绝不用 break-all）；操作按钮整宽可点。
+   注意：它在订阅页签内、不在 #tab-nodes 下，节点表卡片 CSS 覆盖不到，须另写规则（表自身带 id="sb-manual-nodes"）。
+   只在窄屏生效，桌面端布局一律不动。 */
+@media (max-width: 640px) {
+	#sb-manual-nodes { display: block; width: 100%; table-layout: auto; }
+	#sb-manual-nodes tbody { display: block; width: 100%; }
+	#sb-manual-nodes tr:first-of-type { display: none; }
+	#sb-manual-nodes tr { display: block; width: 100%; box-sizing: border-box; border: 1px solid #555; border-radius: 4px; margin: 0 0 10px; padding: 6px 10px; background: #262626; }
+	#sb-manual-nodes td { display: block; border-bottom: none; padding: 2px 0; text-align: left; word-break: normal; overflow-wrap: break-word; }
+	#sb-manual-nodes td::before { content: attr(data-label); display: inline-block; min-width: 64px; color: #999; font-size: 13px; margin-right: 8px; }
+	#sb-manual-nodes td[data-label="操作"]::before { display: none; }
+	#sb-manual-nodes td[data-label="操作"] .cbi-button { display: block; width: 100%; box-sizing: border-box; }
+	#sb-manual-nodes td[data-label="操作"] .sb-act-btns { display: block; }
+	#sb-manual-nodes td[data-label="操作"] .sb-act-btns .cbi-button { margin: 2px 0; }
+}
+/* 分流规则表窄屏卡片化（≤640px，手机）：列宽 36（#）＋auto（匹配）＋110（出口）＋150（操作），
+   手机内容区约 360px 时匹配列仅剩约 64px、匹配文字折约 10 行；操作三按钮约 150px 挤进约 134px 内容框溢出约 16px。
+   窄屏下改卡片堆叠：每规则一张卡片，匹配/出口/操作各一行，匹配文字整行显示不断字；
+   操作三按钮并排居中（复用 .sb-act-btns 的 flex，不改整宽堆叠），溢出由 F6 紧凑内边距一并修掉。
+   只在窄屏生效，桌面端规则表布局一律不动。 */
+@media (max-width: 640px) {
+	#tab-rules .sb-table { display: block; width: 100%; table-layout: auto; }
+	#tab-rules .sb-table tbody { display: block; width: 100%; }
+	#tab-rules .sb-table colgroup, #tab-rules .sb-table col { display: none; }
+	#tab-rules .sb-table tr:first-of-type { display: none; }
+	#tab-rules .sb-table tr { display: block; width: 100%; box-sizing: border-box; border: 1px solid #555; border-radius: 4px; margin: 0 0 10px; padding: 6px 10px; background: #262626; }
+	#tab-rules .sb-table td { display: block; border-bottom: none; padding: 2px 0; text-align: left; word-break: normal; overflow-wrap: break-word; }
+	#tab-rules .sb-table td::before { content: attr(data-label); display: inline-block; min-width: 64px; color: #999; font-size: 13px; margin-right: 8px; }
+	#tab-rules .sb-table td[data-label="操作"]::before { display: none; }
+}
+/* Top 10 窄屏卡片化（≤640px，手机）：6 列只有占比固定 30%，其余 5 列均分 70%，站点列窄屏仅约 50px，
+   长域名逐字竖排（与节点表同款问题）。
+   窄屏下改卡片堆叠：每站点一张卡片，站点名独占整行不断字，其余 5 项各一行带小标签；
+   站点长地址用 word-break:normal + overflow-wrap:break-word（只在长串溢出时断行，绝不用 break-all）。
+   只在窄屏生效，桌面端 Top 10 布局一律不动。 */
+@media (max-width: 640px) {
+	#sb-top-hosts .sb-table { display: block; width: 100%; table-layout: auto; }
+	#sb-top-hosts .sb-table tbody { display: block; width: 100%; }
+	#sb-top-hosts .sb-table tr:first-of-type { display: none; }
+	#sb-top-hosts .sb-table tr { display: block; width: 100%; box-sizing: border-box; border: 1px solid #555; border-radius: 4px; margin: 0 0 10px; padding: 6px 10px; background: #262626; }
+	#sb-top-hosts .sb-table td { display: block; border-bottom: none; padding: 2px 0; text-align: left; word-break: normal; overflow-wrap: break-word; }
+	#sb-top-hosts .sb-table td::before { content: attr(data-label); display: inline-block; min-width: 64px; color: #999; font-size: 13px; margin-right: 8px; }
+}
+/* 换节点历史表窄屏卡片化（≤640px，手机）：三列均分，手机上每列约 120px，时间与“旧 → 新”各折约 3 行、行高臃肿。
+   窄屏下改卡片堆叠：每条记录一张卡片，组/时间/旧 → 新各一行带小标签，时间与节点名各占整行、不再折行。
+   只在窄屏生效，桌面端布局一律不动。 */
+@media (max-width: 640px) {
+	#sb-switches .sb-table { display: block; width: 100%; table-layout: auto; }
+	#sb-switches .sb-table tbody { display: block; width: 100%; }
+	#sb-switches .sb-table tr:first-of-type { display: none; }
+	#sb-switches .sb-table tr { display: block; width: 100%; box-sizing: border-box; border: 1px solid #555; border-radius: 4px; margin: 0 0 10px; padding: 6px 10px; background: #262626; }
+	#sb-switches .sb-table td { display: block; border-bottom: none; padding: 2px 0; text-align: left; word-break: normal; overflow-wrap: break-word; }
+	#sb-switches .sb-table td::before { content: attr(data-label); display: inline-block; min-width: 64px; color: #999; font-size: 13px; margin-right: 8px; }
+}
+/* 诊断：迷你折线与 Top 10 条形 */
+.sb-spark { display: inline-block; vertical-align: middle; margin-left: 4px; }
+.sb-spark svg { display: block; }
+.sb-topbar { height: 8px; background: #2f2f2f; border-radius: 4px; overflow: hidden; }
+.sb-topfill { height: 100%; background: #64b5f6; border-radius: 4px; }
+.sb-trace-table td:first-child { width: 90px; color: #999; }
+.sb-trace-input { flex: 1 1 200px; min-width: 200px; max-width: 420px; }
+</style>
+<script>
+function sbTab(id) {
+	var tabs = document.querySelectorAll('.sb-tab');
+	for (var i = 0; i < tabs.length; i++) tabs[i].classList.remove('active');
+	document.getElementById('tab-' + id).classList.add('active');
+	var btns = document.querySelectorAll('.sb-tabs button');
+	for (var j = 0; j < btns.length; j++) btns[j].classList.remove('active');
+	document.getElementById('btn-' + id).classList.add('active');
+	if (id === 'advanced' && typeof sbLoadConfigText === 'function') sbLoadConfigText();
+}
+/* 2026-12-04 优化：配置全文不再随首屏下发（主路由 123KB），首次切到“高级（JSON）”
+ * 页签时才异步取；取到前保存按钮禁用，提交前再守卫一次，防空配置覆盖真配置。 */
+var sbConfigLoaded = false, sbConfigLoading = false;
+function sbLoadConfigText() {
+	if (sbConfigLoaded || sbConfigLoading) return;
+	sbConfigLoading = true;
+	var ta = document.getElementById('sb-config-text');
+	var btn = document.getElementById('sb-config-save');
+	var x = new XMLHttpRequest();
+	x.open('GET', '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>?action=config_text', true);
+	x.onreadystatechange = function() {
+		if (x.readyState !== 4) return;
+		sbConfigLoading = false;
+		try {
+			var r = JSON.parse(x.responseText);
+			if (r && r.ok && typeof r.text === 'string') {
+				ta.value = r.text;
+				sbConfigLoaded = true;
+				if (btn) btn.disabled = false;
+			} else {
+				ta.value = '加载失败，请刷新页面重试。';
+			}
+		} catch (e) {
+			ta.value = '加载失败，请刷新页面重试。';
+		}
+	};
+	x.send();
+}
+function sbConfigSaveGuard() {
+	if (!sbConfigLoaded) { alert('配置还在加载中，请稍等片刻再保存。'); return false; }
+	return confirm('保存前会用 sing-box check 校验，校验不通过不写入；通过则直接替换配置文件。继续吗？');
+}
+</script>
+
+<div class="sb-tabs">
+	<button id="btn-status" class="active" onclick="sbTab('status')">状态</button>
+	<button id="btn-nodes" onclick="sbTab('nodes')">节点</button>
+	<button id="btn-subs" onclick="sbTab('subs')">订阅</button>
+	<button id="btn-rules" onclick="sbTab('rules')">分流规则</button>
+	<button id="btn-advanced" onclick="sbTab('advanced')">高级（JSON）</button>
+	<button id="btn-diag" onclick="sbTab('diag')">诊断</button>
+</div>
+
+<div class="sb-progress" id="sb-progress"><div class="sb-progress-bar"></div></div>
+<div id="sb-op-status" class="sb-note sb-op-status"></div>
+
+<!-- 状态 -->
+<div id="tab-status" class="sb-tab active">
+<h3>状态</h3>
+<div class="sb-status-light" id="sb-status-light"><span class="sb-status-dot sb-status-wait" id="sb-status-dot"></span><span class="sb-status-text sb-status-wait" id="sb-status-text">检测中…</span><span class="sb-status-detail" id="sb-status-detail"></span></div>
+<div class="sb-card">
+<div class="sb-card-head"><span class="sb-card-title">服务</span></div>
+<div class="cbi-value"><label class="cbi-value-title">运行状态</label><div class="cbi-value-field"><% if running then %><span class="sb-op-ok">● 运行中</span>（进程号 <%=pid%><% if uptime ~= "" then %>，已运行 <%=uptime%><% end %>）<% else %><span class="sb-op-err">● 已停止</span><% end %>
+<% if running then %>
+<span class="sb-btn-group">
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>" style="display:inline" onsubmit="return sbSvcOp(this, '正在停止 sing-box…')">
+	<input type="hidden" name="action" value="stop" />
+	<input type="submit" class="cbi-button" value="停止" />
+</form>
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>" style="display:inline" onsubmit="return sbSvcOp(this, '正在重启 sing-box…')">
+	<input type="hidden" name="action" value="restart" />
+	<input type="submit" class="cbi-button" value="重启" />
+</form>
+<button type="button" class="cbi-button" id="sb-clear-dns" onclick="sbClearDns(this)" title="清理路由器本地 DNS（dnsmasq）缓存，不中断流量；sing-box 内部缓存要清请重启">清理 DNS 缓存</button>
+</span>
+<% else %>
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>" style="display:inline" onsubmit="return sbSvcOp(this, '正在启动 sing-box…')">
+	<input type="hidden" name="action" value="start" />
+	<input type="submit" class="cbi-button cbi-button-apply" value="启动" />
+</form>
+<% end %>
+</div></div>
+<div class="cbi-value"><label class="cbi-value-title">TUN</label><div class="cbi-value-field"><% if tun0 then %>tun0 已建立<% else %>未建立<% end %></div></div>
+</div>
+<div class="sb-card">
+<div class="sb-card-head"><span class="sb-card-title">出口</span></div>
+<div class="cbi-value"><label class="cbi-value-title">当前模式</label><div class="cbi-value-field"><span id="sb-mode-now"><% if scheme == "b" then %><b><%=scheme_b_name%></b><% elseif scheme == "a" then %><b><%=scheme_a_name%></b><% elseif scheme == "q" then %><b><%=scheme_q_name%></b><% elseif scheme == "manual" then %><b>已锁定代理出口<% if manual_now and manual_now ~= "" then %>：<%=pcdata(manual_now)%><% end %></b><% if manual_now and manual_now ~= "" then %><% if manual_sub and manual_sub ~= "" then %> · <span id="sb-mode-sub" class="<% if manual_sub == "fy" then %>sb-sub-fy<% elseif manual_sub == "lj" then %>sb-sub-lj<% elseif manual_sub == "apro" then %>sb-sub-apro<% elseif manual_sub == "手动" then %>sb-sub-manual<% end %>"><%=pcdata(manual_sub)%></span><% end %> · <span id="sb-mode-delay" class="<% if manual_delay and manual_delay < 150 then %>sb-lat-ok<% elseif manual_delay and manual_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><% if manual_delay then %><%=manual_delay%>ms<% else %>—<% end %></span><% end %><% else %>未知<% end %></span> <button type="button" class="cbi-button<% if scheme == "b" or scheme == "q" then %> cbi-button-apply<% end %>" id="sb-scheme-btn-a" onclick="sbSetScheme('a', this)" <% if scheme == "a" or scheme == "manual" then %>disabled="disabled"<% end %>>切换到<%=scheme_a_name%>（隐蔽稳妥）</button> <button type="button" class="cbi-button<% if scheme == "a" or scheme == "q" then %> cbi-button-apply<% end %>" id="sb-scheme-btn-b" onclick="sbSetScheme('b', this)" <% if scheme == "b" or scheme == "manual" then %>disabled="disabled"<% end %>>切换到<%=scheme_b_name%></button> <button type="button" class="cbi-button<% if scheme == "a" or scheme == "b" then %> cbi-button-apply<% end %>" id="sb-scheme-btn-q" onclick="sbSetScheme('q', this)" <% if scheme == "q" or scheme == "manual" then %>disabled="disabled"<% end %>>切换到<%=scheme_q_name%>（速度快）</button></div></div>
+<p class="sb-note">H2 走 TCP 443，看着像普通 HTTPS，不易被识别，UDP 被禁也能用；H3 走 QUIC，握手快、丢包下更快。日常用 H3，打不开网站或 UDP 受限时切回 H2。</p>
+<% if scheme == "a" or scheme == "b" or scheme == "q" then %>
+<div class="cbi-value" id="sb-group-now-row"><label class="cbi-value-title">当前出口</label><div class="cbi-value-field"><div id="sb-group-now" class="sb-group-now"><% if summary then %><div class="sb-gn-row"><span class="sb-gn-name">方案出口</span><%=pcdata(summary.scheme_label)%><% if summary.scheme_kind == "group" then %> → <%=pcdata(summary.scheme_node or "—")%><% if summary.scheme_sub and summary.scheme_sub ~= "" then %> · <span class="<% if summary.scheme_sub == "fy" then %>sb-sub-fy<% elseif summary.scheme_sub == "lj" then %>sb-sub-lj<% elseif summary.scheme_sub == "apro" then %>sb-sub-apro<% elseif summary.scheme_sub == "手动" then %>sb-sub-manual<% end %>"><%=pcdata(summary.scheme_sub)%></span><% end %><% if summary.scheme_delay then %> · <span class="<% if summary.scheme_delay < 150 then %>sb-lat-ok<% elseif summary.scheme_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><%=summary.scheme_delay%>ms</span><% else %> · <span>测速中…</span><% end %><% end %></div><div class="sb-gn-row"><span class="sb-gn-name">AI</span><%=pcdata(summary.ai_label)%> → <%=pcdata(summary.ai_node or "—")%><% if summary.ai_sub and summary.ai_sub ~= "" then %> · <span class="<% if summary.ai_sub == "fy" then %>sb-sub-fy<% elseif summary.ai_sub == "lj" then %>sb-sub-lj<% elseif summary.ai_sub == "apro" then %>sb-sub-apro<% elseif summary.ai_sub == "手动" then %>sb-sub-manual<% end %>"><%=pcdata(summary.ai_sub)%></span><% end %><% if summary.ai_delay then %> · <span class="<% if summary.ai_delay < 150 then %>sb-lat-ok<% elseif summary.ai_delay <= 300 then %>sb-lat-mid<% else %>sb-lat-bad<% end %>"><%=summary.ai_delay%>ms</span><% else %> · <span>测速中…</span><% end %> <button type="button" class="cbi-button<% if summary.ai_mode ~= "follow" then %> cbi-button-apply<% end %>" id="sb-ai-btn-follow" onclick="event.stopPropagation(); sbSetAI('follow', this)" <% if summary.ai_mode == "follow" then %>disabled="disabled"<% end %>>跟随方案</button> <button type="button" class="cbi-button<% if summary.ai_mode ~= "us" then %> cbi-button-apply<% end %>" id="sb-ai-btn-us" onclick="event.stopPropagation(); sbSetAI('us', this)" <% if summary.ai_mode == "us" then %>disabled="disabled"<% end %>>固定美国</button></div><div class="sb-gn-row"><span class="sb-note">各组详情见 <a href="#" onclick="sbTab('nodes'); return false;">节点页</a></span></div><% else %><span class="sb-note">暂无数据</span><% end %></div></div></div>
+<% end %>
+</div>
+<div class="sb-card">
+<div class="sb-card-head"><span class="sb-card-title">延迟</span><button type="button" class="cbi-button" id="sb-retest-lat" onclick="sbRetestLatency()">重新测速</button></div>
+<div class="sb-rt-grid">
+<div class="sb-rt-cell"><div class="sb-rt-label">Google</div><div class="sb-rt-val" id="lat-google" data-base="sb-rt-val"><% if not running then %>—<% elseif lat_google ~= "" then %><%=math.floor(tonumber(lat_google)*1000+0.5)%>ms<% else %>测速中…<% end %></div></div>
+<div class="sb-rt-cell"><div class="sb-rt-label">YouTube</div><div class="sb-rt-val" id="lat-yt" data-base="sb-rt-val"><% if not running then %>—<% elseif lat_yt ~= "" then %><%=math.floor(tonumber(lat_yt)*1000+0.5)%>ms<% else %>测速中…<% end %></div></div>
+<div class="sb-rt-cell"><div class="sb-rt-label">国内</div><div class="sb-rt-val" id="lat-baidu" data-base="sb-rt-val"><% if not running then %>—<% elseif lat_baidu ~= "" then %><%=math.floor(tonumber(lat_baidu)*1000+0.5)%>ms<% else %>测速中…<% end %></div></div>
+<div class="sb-rt-cell"><div class="sb-rt-label">GitHub</div><div class="sb-rt-val" id="lat-github" data-base="sb-rt-val"><% if not running then %>—<% elseif lat_github ~= "" then %><%=math.floor(tonumber(lat_github)*1000+0.5)%>ms<% else %>测速中…<% end %></div></div>
+</div>
+<p class="sb-note">重新测 Google / YouTube / 国内（百度）/ GitHub 延迟（约几秒到十几秒，测速时按钮不可点）。</p>
+</div>
+<div class="sb-card">
+<div class="sb-card-head"><span class="sb-card-title">网络健康</span></div>
+<div class="sb-rt-grid">
+<div class="sb-rt-cell"><div class="sb-rt-label">IPv6 直连百度</div><div class="sb-rt-val sb-health-wait" id="sb-health-v6-baidu">检测中…</div></div>
+<div class="sb-rt-cell"><div class="sb-rt-label">IPv6 直连 Cloudflare</div><div class="sb-rt-val sb-health-wait" id="sb-health-v6-cf">检测中…</div></div>
+<div class="sb-rt-cell"><div class="sb-rt-label">IPv4 经代理 Cloudflare</div><div class="sb-rt-val sb-health-wait" id="sb-health-v4-proxy-cf">检测中…</div></div>
+<div class="sb-rt-cell"><div class="sb-rt-label">IPv4 直连百度</div><div class="sb-rt-val sb-health-wait" id="sb-health-v4-baidu">检测中…</div></div>
+</div>
+<p class="sb-note">通绿、不通红：IPv6 不走代理，要看代理通不通只看“IPv4 经代理 Cloudflare”那一路。约 60 秒重测一次。</p>
+</div>
+<h3>运行数据</h3>
+<div class="sb-rt-grid">
+<div class="sb-rt-cell"><div class="sb-rt-label">上传</div><div class="sb-rt-val" id="sb-rt-up">—</div><div class="sb-rt-spark" id="sb-rt-up-spark"></div></div>
+<div class="sb-rt-cell"><div class="sb-rt-label">下载</div><div class="sb-rt-val" id="sb-rt-down">—</div><div class="sb-rt-spark" id="sb-rt-down-spark"></div></div>
+<div class="sb-rt-cell"><div class="sb-rt-label">上传总量</div><div class="sb-rt-val" id="sb-rt-up-total">—</div></div>
+<div class="sb-rt-cell"><div class="sb-rt-label">下载总量</div><div class="sb-rt-val" id="sb-rt-down-total">—</div></div>
+<div class="sb-rt-cell"><div class="sb-rt-label">连接</div><div class="sb-rt-val" id="sb-rt-conns">—</div></div>
+<div class="sb-rt-cell"><div class="sb-rt-label">内存</div><div class="sb-rt-val" id="sb-rt-mem">—</div></div>
+<div class="sb-rt-cell"><div class="sb-rt-label">CPU</div><div class="sb-rt-val" id="sb-rt-cpu">—</div></div>
+<div class="sb-rt-cell"><div class="sb-rt-label">负载</div><div class="sb-rt-val" id="sb-rt-load">—</div></div>
+</div>
+<p class="sb-note">每 5 秒自动刷新；上下行速度由总量差值算出，首次刷新后才有速度。总量自 sing-box 启动起累计。</p>
+<h3>IP 地址</h3>
+<div class="sb-ip-grid">
+<div class="sb-ip-cell"><div class="sb-rt-label">直连 IP（宽带）</div><div class="sb-rt-val" id="sb-ip-direct">查询中…</div></div>
+<div class="sb-ip-cell"><div class="sb-rt-label">代理 IP（出口）</div><div class="sb-rt-val" id="sb-ip-proxy">查询中…</div></div>
+</div>
+<p><button type="button" class="cbi-button" onclick="sbLoadIP(true)">刷新 IP</button> <span class="sb-note">IP 每 5 分钟才重新查一次（查多了会被限流）；点“刷新 IP”立即重查；查不到时显示上一次的结果并标“上次”。直连 IP 是宽带公网 IP，代理 IP 是当前出口节点的 IP。</span></p>
+<div class="cbi-value"><label class="cbi-value-title">开机自启</label><div class="cbi-value-field"><form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>" style="display:inline"><input type="hidden" name="action" value="autostart" /><input type="checkbox" name="enabled" value="1" <% if enabled == "1" then %>checked="checked"<% end %> onchange="this.form.submit()" /> <% if enabled == "1" then %>已开启<% else %>已关闭<% end %></form>（勾选即开启，取消即关闭；只改自启，不启停服务）</div></div>
+<details class="sb-details"><summary>详情（版本 / 监听 / 配置）</summary>
+<div class="cbi-value"><label class="cbi-value-title">版本</label><div class="cbi-value-field"><% if sb_version ~= "" then %><%=sb_version%><% else %>—<% end %></div></div>
+<div class="cbi-value"><label class="cbi-value-title">运行用户</label><div class="cbi-value-field"><%=user%></div></div>
+<div class="cbi-value"><label class="cbi-value-title">SOCKS 监听</label><div class="cbi-value-field"><% if socks then %>127.0.0.1:1080 在监听<% else %>未监听<% end %></div></div>
+<div class="cbi-value"><label class="cbi-value-title">配置文件</label><div class="cbi-value-field"><%=conffile%></div></div>
+<div class="cbi-value"><label class="cbi-value-title">配置 MD5</label><div class="cbi-value-field"><%=md5%></div></div>
+<div class="cbi-value"><label class="cbi-value-title">配置校验</label><div class="cbi-value-field"><% if check_ok == nil then %>未校验<% elseif check_ok then %>通过<% else %>未通过<% end %></div></div>
+<div class="cbi-value"><label class="cbi-value-title">出站数 / 规则数</label><div class="cbi-value-field"><%=n_out%> / <%=n_rules%></div></div>
+<div class="cbi-value"><label class="cbi-value-title">默认出口</label><div class="cbi-value-field"><% if default_out == "scheme" then %>方案（当前：<% if scheme == "a" then %><%=scheme_a_name%><% elseif scheme == "b" then %><%=scheme_b_name%><% elseif scheme == "q" then %><%=scheme_q_name%><% else %>未知<% end %>）<% elseif default_out == "manual" then %>手动锁定（当前：<%=pcdata(manual_now or "—")%>）<% else %><%=default_out%><% end %></div></div>
+</details>
+<p class="sb-note">启动、停止、重启只启停服务，不改开机自启；开机自启用上方复选框单独控制。重启约需几秒。</p>
+<p class="sb-note">注意：隧道排除规则（102、VM、Tailscale）是保出口隧道的关键，详见“分流规则”页签里的保护规则，请勿删除。</p>
+
+<h3>分流方案</h3>
+<p class="sb-note">“<%=scheme_a_name%>”：国外流量走 warp-masque（H2，稳定，不依赖订阅）。“<%=scheme_b_name%>”：国外流量走订阅节点（other 组自动选最快），warp-masque 兜底。“<%=scheme_q_name%>”：国外流量走 warp-quic（H3）。AI 域名始终走 us 组，国内始终直连，切换只改国外流量这一条。切换按钮在上方“当前模式”一行。</p>
+<div id="sb-scheme-status" class="sb-note"><% if not running then %>服务未运行，点切换会直接启动并切换到该方案。<% end %></div>
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>" style="margin-top:8px">
+	<input type="hidden" name="action" value="scheme_rename" />
+	<label>改名：</label>
+	<input type="text" name="scheme_a_name" value="<%=scheme_a_name%>" size="24" />
+	<input type="text" name="scheme_b_name" value="<%=scheme_b_name%>" size="24" />
+	<input type="submit" class="cbi-button" value="保存名称" />
+</form>
+<p class="sb-note">切换不重启、即时生效（只调 clash_api 切选择器）。订阅节点组一直在后台测速，切换后立即走当前最快节点。改名只改显示，不动规则。</p>
+
+<h3>推荐节点（平均延迟低且稳定）</h3>
+<p class="sb-note">us 组供 AI 域名用，<span id="sb-scheme-desc"><% if scheme == "b" then %>其他国外流量走订阅节点（other 组），warp-masque 兜底<% elseif scheme == "q" then %>其他国外流量走 warp-quic（H3）<% elseif scheme == "manual" then %>已锁定代理出口，全部代理流量走该节点（切换不重启）<% else %>其他国外流量走 warp-masque（H2，默认出口）<% end %></span>。下表按各组节点的平均延迟推荐：平均延迟最低、且最近测速稳定的节点；测不出来的组不显示推荐。</p>
+<div id="sb-groups">加载中…</div>
+
+<h3>实时连接（按流量倒序，最多 30 条）</h3>
+<p class="sb-note">每条连接的来源 → 目标，以及它走的代理。102（192.168.2.4）应显示 直连。</p>
+<div class="sb-conn-bar">
+	<input type="text" id="sb-conn-q" placeholder="搜索：来源 / 目标 / 代理…" oninput="sbFilterConns()" />
+	<button type="button" class="cbi-button" onclick="sbRefreshTraffic()">刷新</button>
+	<label><input type="checkbox" id="sb-conn-auto" checked="checked" onchange="sbAutoConns(this.checked)" /> 自动刷新（10 秒）</label>
+	<span id="sb-conn-count" class="sb-note"></span>
+</div>
+<div id="sb-conns">加载中…</div>
+</div>
+
+<!-- 节点 -->
+<div id="tab-nodes" class="sb-tab">
+<h3>节点</h3>
+<div class="sb-lock-banner" id="sb-manual-banner">
+<span id="sb-manual-locked"<% if not manual_locked then %> style="display:none"<% end %>>当前已锁定：<b id="sb-manual-now"><%=pcdata(manual_now or "—")%></b>（手动选择，切换不重启）。<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>" style="display:inline"><input type="hidden" name="action" value="restore_auto" /><input type="submit" class="cbi-button" value="恢复自动选择" onclick="return confirm('恢复自动选择将改回 urltest 各组（不重启，即时生效），继续吗？')" /></form><% if manual_now == "warp-masque" then %><button type="button" class="cbi-button" data-manual-node="warp-masque" data-label="切到 warp" disabled="disabled">已锁定</button><% else %><button type="button" class="cbi-button" data-manual-node="warp-masque" data-label="切到 warp" onclick="sbSetManual(this.getAttribute('data-manual-node'), this)">切到 warp</button><% end %></span>
+<span id="sb-manual-auto"<% if manual_locked then %> style="display:none"<% end %>>当前为自动选择（urltest 各组自动选最快）。点下面任意节点的“设为代理出口”可锁定到该节点，切换不重启。</span>
+</div>
+<div id="sb-manual-status" class="sb-note"></div>
+
+<% if nodes and nodes.nodes then %>
+<p>共 <%=table.getn(nodes.nodes)%> 个节点（<% if nodes.generated_at then %>生成于 <%=nodes.generated_at%><% end %>）。延迟来自 clash_api（服务运行时）或为空。</p>
+<% local sb_gnames = {us="美国",hk="香港",jp="日本",tw="台湾",sg="新加坡",other="其他",apro="apro"} %>
+<% local sb_gcounts = {} %>
+<% for _, sb_g in ipairs({"us","hk","jp","tw","sg","other","apro"}) do sb_gcounts[sb_g] = 0 end %>
+<% for _, sb_n in ipairs(nodes.nodes) do if sb_gcounts[sb_n.group] ~= nil then sb_gcounts[sb_n.group] = sb_gcounts[sb_n.group] + 1 end end %>
+<div class="sb-node-search">
+<input type="search" id="sb-node-search" placeholder="搜索节点名 / 服务器 / 订阅 / 分组…" autocomplete="off" oninput="sbFilterNodes()" />
+<span id="sb-node-filter-count" class="sb-note" style="display:none"></span>
+</div>
+<div class="sb-node-chips" id="sb-node-chips">
+<button type="button" class="cbi-button sb-chip cbi-button-apply" data-group="" onclick="sbNodeChip(this)">全部 <%=table.getn(nodes.nodes)%></button>
+<% for _, sb_g in ipairs({"us","hk","jp","tw","sg","other","apro"}) do %><% if sb_gcounts[sb_g] > 0 then %><button type="button" class="cbi-button sb-chip" data-group="<%=sb_gnames[sb_g]%>" onclick="sbNodeChip(this)"><%=sb_gnames[sb_g]%> <%=sb_gcounts[sb_g]%></button><% end %><% end %>
+</div>
+<p id="sb-nodes-empty" class="sb-note" style="display:none">无匹配节点</p>
+<% for _, g in ipairs({"us","hk","jp","tw","sg","other","apro"}) do %>
+<% local gname = ({us="美国",hk="香港",jp="日本",tw="台湾",sg="新加坡",other="其他",apro="apro"})[g] %>
+<% local glist = {} %>
+<% for _, n in ipairs(nodes.nodes) do if n.group == g then glist[#glist + 1] = n end end %>
+<% local gcount = table.getn(glist) %>
+<% if gcount > 0 then %>
+<div class="sb-node-group" data-group="<%=gname%>">
+<% if clash_lat then table.sort(glist, function(a, b) local la = (clash_lat[a.tag]) or 999999 local lb = (clash_lat[b.tag]) or 999999 return la < lb end) end %>
+<h4><%=gname%>（<%=gcount%>）</h4>
+<table class="sb-table" id="sb-nodes-<%=g%>">
+<tr><th>节点</th><th>服务器</th><th>端口</th><th>传输</th><th>安全</th><th>订阅</th><th>延迟</th><th class="sb-col-act">操作</th></tr>
+<% for idx, n in ipairs(glist) do %>
+<tr data-group="<%=gname%>" data-name="<%=pcdata(n.tag)%>" data-server="<%=pcdata(n.server)%>" data-sub="<%=pcdata(n.sub or "")%>"<% if idx > 5 then %> class="sb-node-extra" style="display:none"<% end %>>
+<td data-label="节点"><%=pcdata(n.tag)%></td>
+<td data-label="服务器"><%=pcdata(n.server)%></td>
+<td data-label="端口"><%=n.port%></td>
+<td data-label="传输"><%=pcdata(n.transport or "")%></td>
+<td data-label="安全"><%=pcdata(n.security or "")%></td>
+<td data-label="订阅"><%=pcdata(n.sub or "")%></td>
+<td data-label="延迟"><% if running then %><span>测速中…</span><% else %><span class="sb-lat-bad">—</span><% end %> <span class="sb-spark" data-tag="<%=pcdata(n.tag)%>"></span></td>
+<td data-label="操作"><button type="button" class="cbi-button" data-manual-node="<%=pcdata(n.tag)%>" onclick="sbSetManual(this.getAttribute('data-manual-node'), this)"<% if manual_locked and manual_now and manual_now == n.tag then %> disabled="disabled"<% end %>><% if manual_locked and manual_now and manual_now == n.tag then %>已锁定<% else %>设为代理出口<% end %></button></td>
+</tr>
+<% end %>
+</table>
+<% if gcount > 5 then %>
+<button type="button" class="cbi-button" onclick="sbToggleNodes('<%=g%>', this)">展开全部（还有 <%=gcount - 5%> 个）</button>
+<% end %>
+</div>
+<% end %>
+<% end %>
+<% else %>
+<p>暂无节点数据。请先在“订阅”页签添加订阅并点“刷新订阅”。</p>
+<% end %>
+<p class="sb-note">节点按名称里的地区词分组（美国／香港／日本／台湾／新加坡／其他）。分组用作分流规则的出口（urltest 组名即 us、hk、jp、tw、sg、other）。</p>
+</div>
+
+<!-- 订阅 -->
+<div id="tab-subs" class="sb-tab">
+<h3>订阅</h3>
+<% if subs and table.getn(subs) > 0 then %>
+<table class="sb-table sb-subs-table">
+<colgroup><col style="width:80px" /><col style="width:60px" /><col style="width:120px" /><col class="sb-col-ui" /><col style="width:200px" /></colgroup>
+<tr><th>订阅名</th><th>节点数</th><th>最后刷新</th><th>流量 / 有效期</th><th>操作</th></tr>
+<% for _, s in ipairs(subs) do %>
+<% local nc = "—" %>
+<% if nodes and nodes.subscriptions then for _, sc in ipairs(nodes.subscriptions) do if sc.tag == s.tag then nc = tostring(sc.node_count or "—") end end end %>
+<tr>
+<td data-label="订阅名"><%=pcdata(s.tag)%></td>
+<td data-label="节点数"><%=nc%></td>
+<td data-label="最后刷新"><% if nodes and nodes.generated_at then %><%=pcdata(nodes.generated_at)%><% else %>—<% end %></td>
+<td data-label="流量 / 有效期"><% local u = sub_ui and sub_ui[s.tag] %><% if u then %><div class="sb-ui-bar"><div class="sb-ui-fill <%=u.cls%>" style="width:<%=u.pct%>%"></div></div><div class="sb-ui-text"><%=pcdata(u.text)%></div><% else %>—<% end %></td>
+<td data-label="操作">
+<div class="sb-act-btns">
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>">
+<input type="hidden" name="action" value="sub_test" />
+<input type="hidden" name="tag" value="<%=pcdata(s.tag)%>" />
+<input type="submit" class="cbi-button" value="测通" title="测试订阅 URL 是否能拉到节点（只测不保存）" />
+</form>
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>" onsubmit="return confirm('删除订阅“<%=pcdata(s.tag)%>”？节点仍会保留在配置里。')">
+<input type="hidden" name="action" value="sub_del" />
+<input type="hidden" name="tag" value="<%=pcdata(s.tag)%>" />
+<input type="submit" class="cbi-button" value="删除" />
+</form>
+<input type="button" class="cbi-button" value="编辑" onclick="sbToggleEdit(this)" />
+</div>
+<div class="sb-edit-form" style="display:none">
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>">
+<input type="hidden" name="action" value="sub_edit" />
+<input type="hidden" name="old_tag" value="<%=pcdata(s.tag)%>" />
+<label>订阅名</label>
+<input type="text" name="new_tag" value="<%=pcdata(s.tag)%>" />
+<label>订阅 URL</label>
+<input type="text" name="new_url" value="<%=pcdata(s.url or "")%>" />
+<label>UA</label>
+<select name="ua_mode" onchange="sbUaMode(this)">
+<option value="default"<% if s.ua == nil then %> selected<% end %>>默认（Clash UA）</option>
+<option value="none"<% if s.ua == "" then %> selected<% end %>>不传 -A（curl 默认 UA）</option>
+<option value="custom"<% if s.ua ~= nil and s.ua ~= "" then %> selected<% end %>>自定义</option>
+</select>
+<input type="text" name="new_ua" value="<%=pcdata(s.ua or "")%>" placeholder="自定义 UA"<% if s.ua == nil or s.ua == "" then %> style="display:none"<% end %> />
+<div class="sb-act-btns">
+<input type="submit" class="cbi-button cbi-button-apply" value="保存" onclick="return sbConfirmSubEdit(this)" />
+<input type="button" class="cbi-button" value="取消" onclick="sbToggleEdit(this)" />
+</div>
+</form>
+<p class="sb-note">改名会同步更新节点归属与流量显示，不重启；改 URL/UA 会重新拉取订阅并重启 sing-box 生效。</p>
+</div>
+</td>
+</tr>
+<% end %>
+</table>
+<% else %>
+<p>暂无订阅。</p>
+<% end %>
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>">
+	<input type="hidden" name="action" value="sub_refresh" />
+	<input type="submit" class="cbi-button cbi-button-apply" value="刷新全部订阅" onclick="return confirm('将拉取全部订阅并重新生成节点与分组，配置校验通过后才保存。继续吗？')" />
+</form>
+<div class="sb-card">
+<div class="sb-card-head"><span class="sb-card-title">自动更新</span></div>
+<p class="sb-note">每天凌晨 04:00 自动拉取全部订阅并重建节点；拉取失败或 0 个节点时不更新、保留旧配置；成功后自动重启 sing-box 生效。</p>
+<div class="cbi-value"><label class="cbi-value-title">自动更新</label><div class="cbi-value-field"><% if sub_auto then %>已开启（每天 04:00）<% else %>已关闭<% end %></div></div>
+<% if sub_log and sub_log ~= "" then %>
+<div class="cbi-value"><label class="cbi-value-title">上次自动刷新</label><div class="cbi-value-field"><%=pcdata(sub_log)%></div></div>
+<% end %>
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>">
+	<input type="hidden" name="action" value="sub_autorefresh" />
+	<input type="hidden" name="enabled" value="<% if sub_auto then %>0<% else %>1<% end %>" />
+	<input type="submit" class="cbi-button cbi-button-apply" value="<% if sub_auto then %>关闭自动更新<% else %>开启自动更新<% end %>" />
+</form>
+</div>
+<div class="sb-card">
+<div class="sb-card-head"><span class="sb-card-title">添加订阅</span></div>
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>">
+	<input type="hidden" name="action" value="sub_add" />
+	<div class="cbi-value"><label class="cbi-value-title">订阅名</label><div class="cbi-value-field"><input type="text" name="tag" size="20" placeholder="如 lj" /></div></div>
+	<div class="cbi-value"><label class="cbi-value-title">订阅 URL</label><div class="cbi-value-field"><input type="text" name="url" size="60" placeholder="https://..." /></div></div>
+	<input type="submit" class="cbi-button cbi-button-apply" value="添加订阅" />
+</form>
+<p class="sb-note">订阅 URL 含凭证，只保存在路由器 /etc/sing-box/subscriptions.json（600 权限），页面上不显示。添加后请点“刷新全部订阅”导入节点。</p>
+</div>
+<div class="sb-card">
+<div class="sb-card-head"><span class="sb-card-title">添加节点</span></div>
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>">
+	<input type="hidden" name="action" value="node_add" />
+	<div class="cbi-value"><label class="cbi-value-title">节点链接</label><div class="cbi-value-field"><textarea name="links" rows="4" cols="60" placeholder="粘贴节点链接，一行一条（支持 vless://、trojan://、anytls://、hysteria2://）"></textarea></div></div>
+	<input type="submit" class="cbi-button cbi-button-apply" value="添加节点" />
+</form>
+<p class="sb-note">手动添加的节点单独保存，订阅刷新不会清除；添加后配置校验通过即保存，服务正在运行时请点“重启”生效。只支持 vless / trojan / anytls / hysteria2 链接，非法链接与重复链接会自动跳过。</p>
+</div>
+<% if manual_nodes and table.getn(manual_nodes) > 0 then %>
+<table class="sb-table" id="sb-manual-nodes">
+<tr><th>节点</th><th>服务器</th><th>端口</th><th class="sb-col-act">操作</th></tr>
+<% for _, n in ipairs(manual_nodes) do %>
+<tr>
+<td data-label="节点"><%=pcdata(n.tag)%></td>
+<td data-label="服务器"><%=pcdata(n.server)%></td>
+<td data-label="端口"><%=n.port%></td>
+<td data-label="操作">
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>" onsubmit="return confirm('删除手动节点“<%=pcdata(n.tag)%>”？')">
+<input type="hidden" name="action" value="node_del" />
+<input type="hidden" name="tag" value="<%=pcdata(n.tag)%>" />
+<input type="submit" class="cbi-button" value="删除" />
+</form>
+<input type="button" class="cbi-button" value="编辑" onclick="sbToggleEdit(this)" />
+<div class="sb-edit-form" style="display:none">
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>">
+<input type="hidden" name="action" value="node_edit" />
+<input type="hidden" name="old_link" value="<%=pcdata(n.link)%>" />
+<label>节点链接</label>
+<textarea name="new_link" rows="3"><%=pcdata(n.link)%></textarea>
+<div class="sb-act-btns">
+<input type="submit" class="cbi-button cbi-button-apply" value="保存" />
+<input type="button" class="cbi-button" value="取消" onclick="sbToggleEdit(this)" />
+</div>
+</form>
+<p class="sb-note">保存后替换原链接并重建配置；服务正在运行时请点“重启”生效。只支持 vless / trojan / anytls / hysteria2 链接。</p>
+</div>
+</td>
+</tr>
+<% end %>
+</table>
+<% end %>
+</div>
+
+<!-- 分流规则 -->
+<div id="tab-rules" class="sb-tab">
+<h3>分流规则</h3>
+<p class="sb-note">规则按顺序匹配，先命中先生效。标红的是保护规则：102 排除（第 1 条，不可删、不可移）、VM 排除与 Tailscale 排除（保出口隧道，不可删）。</p>
+<!-- 自定义组 -->
+<div class="sb-card">
+<div class="sb-card-head"><span class="sb-card-title">自定义组</span></div>
+<p class="sb-note">新建一个组、选出口、加域名，这些域名就走选定的出口。改动后自动保存并重启 sing-box（断流几秒）。域名不能同时在两个组里（先匹配的先生效）。AI 组不在这里管，在状态页的 AI 行里管。</p>
+<% if custom_groups and table.getn(custom_groups) > 0 then %>
+<% for cg_i, cg in ipairs(custom_groups) do %>
+<div class="sb-cg-block">
+<div class="sb-cg-head">
+<span class="sb-cg-name"><%=pcdata(cg.name)%></span>
+<span class="sb-note">出口：</span>
+<select data-name="<%=pcdata(cg.name)%>" onchange="sbCgOutbound(this.getAttribute('data-name'), this.value)">
+<% local CG_OUTS = {["route-us"]="美国组", ["route-hk"]="香港组", ["route-jp"]="日本组", ["route-tw"]="台湾组", ["route-sg"]="新加坡组", ["route-other"]="其他组", ["warp-masque"]="warp-masque（MASQUE）", ["direct"]="direct（直连）"} %>
+<% for _, tag in ipairs({"route-us", "route-hk", "route-jp", "route-tw", "route-sg", "route-other", "warp-masque", "direct"}) do %>
+<option value="<%=tag%>"<% if cg.outbound == tag then %> selected="selected"<% end %>><%=CG_OUTS[tag]%></option>
+<% end %>
+<% if nodes and nodes.nodes then %>
+<% local cg_groups = {} %>
+<% for _, n in ipairs(nodes.nodes) do if not cg_groups[n.group] then cg_groups[n.group] = {} end cg_groups[n.group][#cg_groups[n.group] + 1] = n end %>
+<% local CG_GNAME = {us="美国", hk="香港", jp="日本", tw="台湾", sg="新加坡", other="其他"} %>
+<% for _, g in ipairs({"us", "hk", "jp", "tw", "sg", "other"}) do if cg_groups[g] then %>
+<optgroup label="<%=CG_GNAME[g] or g%>节点">
+<% for _, n in ipairs(cg_groups[g]) do %>
+<option value="<%=pcdata(n.tag)%>"<% if cg.outbound == n.tag then %> selected="selected"<% end %>><%=pcdata(n.tag)%></option>
+<% end %>
+</optgroup>
+<% end end %>
+<% end %>
+</select>
+<button type="button" class="cbi-button" data-name="<%=pcdata(cg.name)%>" onclick="sbCgDel(this.getAttribute('data-name'))">删除组</button>
+</div>
+<div class="sb-cg-domains">
+<% if cg.domains and table.getn(cg.domains) > 0 then %>
+<% for _, d in ipairs(cg.domains) do %>
+<span class="sb-ai-chip"><%=pcdata(d)%> <a href="#" data-name="<%=pcdata(cg.name)%>" data-domain="<%=pcdata(d)%>" onclick="sbCgDelDomain(this.getAttribute('data-name'), this.getAttribute('data-domain')); return false;" title="从组删除">×</a></span>
+<% end %>
+<% else %>
+<span class="sb-note">暂无域名。</span>
+<% end %>
+</div>
+<div class="sb-cg-add">
+<input type="text" id="sb-cg-new-<%=cg_i%>" data-name="<%=pcdata(cg.name)%>" size="22" placeholder="输入域名，如 example.com" />
+<button type="button" class="cbi-button" data-idx="<%=cg_i%>" onclick="sbCgAddDomain(this.getAttribute('data-idx'))">添加</button>
+</div>
+</div>
+<% end %>
+<% else %>
+<p class="sb-note">暂无自定义组。</p>
+<% end %>
+<div class="sb-cg-new">
+<input type="text" id="sb-cg-name" size="12" placeholder="组名，如 视频" />
+<select id="sb-cg-outbound">
+<option value="route-us">美国组</option>
+<option value="route-hk">香港组</option>
+<option value="route-jp">日本组</option>
+<option value="route-tw">台湾组</option>
+<option value="route-sg">新加坡组</option>
+<option value="route-other">其他组</option>
+<option value="warp-masque">warp-masque（MASQUE）</option>
+<option value="direct">direct（直连）</option>
+</select>
+<input type="text" id="sb-cg-domains" size="30" placeholder="域名，逗号分隔，如 a.com,b.com" />
+<button type="button" class="cbi-button cbi-button-apply" onclick="sbCgCreate()">新建组</button>
+</div>
+</div>
+<% if rules and table.getn(rules) > 0 then %>
+<table class="sb-table">
+<colgroup><col class="sb-col-num" /><col /><col class="sb-col-out" /><col class="sb-col-act" /></colgroup>
+<tr><th>#</th><th>匹配</th><th>出口</th><th>操作</th></tr>
+<% local OUT_LABEL = {us="us（美国组）", hk="hk（香港组）", jp="jp（日本组）", tw="tw（台湾组）", sg="sg（新加坡组）", other="other（其他组）", ["warp-masque"]="warp-masque（MASQUE）", direct="direct（直连）", block="block（拦截）", manual="manual（手动锁定）", scheme="scheme（方案）"} %>
+<% for i, r in ipairs(rules) do %>
+<tr>
+<td data-label="#"><%=i%></td>
+<td data-label="匹配">
+<% if r.source_ip_cidr and r.source_ip_cidr[1] == "192.168.2.4/32" then %><span class="sb-protect">保护：102 直连排除</span><br />
+<% elseif r.source_ip_cidr and r.source_ip_cidr[1] == "192.168.2.100/32" then %><span class="sb-protect">保护：VM 直连排除（保隧道）</span><br />
+<% elseif r.domain_suffix and table.getn(r.domain_suffix) == 1 and r.domain_suffix[1] == "tailscale.com" then %><span class="sb-protect">保护：Tailscale 直连（保隧道）</span><br />
+<% end %>
+<%
+-- 长域名列表只显示前 5 个，其余折叠进 title（鼠标悬停可见），避免单行撑宽表格
+local function short_list(prefix, list, max_n)
+  if not list or table.getn(list) == 0 then return nil end
+  local full = table.concat(list, ",")
+  if table.getn(list) <= max_n then return prefix .. " " .. full end
+  local shown = {}
+  for k = 1, max_n do shown[#shown + 1] = list[k] end
+  return prefix .. " " .. table.concat(shown, ",") .. " 等 " .. table.getn(list) .. " 个"
+end
+local match_text = short_list("来源", r.source_ip_cidr, 5)
+  or short_list("目标 IP", r.ip_cidr, 5)
+  or short_list("域名后缀", r.domain_suffix, 5)
+  or short_list("域名", r.domain, 5)
+  or short_list("域名关键词", r.domain_keyword, 5)
+  or (r.port and ("端口 " .. tostring(r.port)))
+  or short_list("geosite", r.geosite, 5)
+  or short_list("geoip", r.geoip, 5)
+  or (r.rule_set and ("规则集 " .. r.rule_set))
+  or (r.action == "sniff" and "嗅探（sniff）")
+  or (r.inbound and ("入站 " .. tostring(r.inbound)))
+  or "(其他)"
+local full_text = (r.source_ip_cidr and table.concat(r.source_ip_cidr, ",")) or (r.ip_cidr and table.concat(r.ip_cidr, ",")) or (r.domain_suffix and table.concat(r.domain_suffix, ",")) or (r.domain and table.concat(r.domain, ",")) or (r.domain_keyword and table.concat(r.domain_keyword, ",")) or ""
+%>
+<span title="<%=pcdata(full_text)%>"><%=pcdata(match_text)%></span>
+</td>
+<td data-label="出口"><%=pcdata(OUT_LABEL[r.outbound or (r.action or "")] or (r.outbound or (r.action or "")))%></td>
+<td data-label="操作">
+<div class="sb-act-btns">
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>">
+<input type="hidden" name="action" value="rule_move" />
+<input type="hidden" name="idx" value="<%=i%>" />
+<input type="hidden" name="dir" value="up" />
+<input type="submit" class="cbi-button" value="↑" title="上移" />
+</form>
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>">
+<input type="hidden" name="action" value="rule_move" />
+<input type="hidden" name="idx" value="<%=i%>" />
+<input type="hidden" name="dir" value="down" />
+<input type="submit" class="cbi-button" value="↓" title="下移" />
+</form>
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>" onsubmit="return confirm('删除第 <%=i%> 条规则？')">
+<input type="hidden" name="action" value="rule_del" />
+<input type="hidden" name="idx" value="<%=i%>" />
+<input type="submit" class="cbi-button" value="删除" />
+</form>
+</div>
+</td>
+</tr>
+<% end %>
+</table>
+<% else %>
+<p>暂无规则。</p>
+<% end %>
+<div class="sb-card">
+<div class="sb-card-head"><span class="sb-card-title">添加规则</span></div>
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>">
+	<input type="hidden" name="action" value="rule_add" />
+	<div class="cbi-value"><label class="cbi-value-title">匹配类型</label><div class="cbi-value-field">
+	<select name="kind">
+	<option value="domain_suffix">域名后缀（多个用逗号分隔）</option>
+	<option value="domain_keyword">域名关键词（多个用逗号分隔）</option>
+	<option value="source_ip_cidr">来源 IP/CIDR</option>
+	<option value="ip_cidr">目标 IP/CIDR</option>
+	<option value="port">端口</option>
+	<option value="geosite">geosite（域名规则集）</option>
+	<option value="geoip">geoip（IP 规则集）</option>
+	</select>
+	</div></div>
+	<div class="cbi-value"><label class="cbi-value-title">匹配值</label><div class="cbi-value-field"><input type="text" name="value" size="50" placeholder="如 openai.com,claude.ai" /></div></div>
+	<div class="cbi-value"><label class="cbi-value-title">出口</label><div class="cbi-value-field">
+	<select name="outbound">
+	<option value="warp-masque">warp-masque（MASQUE）</option>
+	<option value="us">us（美国组）</option>
+	<option value="hk">hk（香港组）</option>
+	<option value="jp">jp（日本组）</option>
+	<option value="tw">tw（台湾组）</option>
+	<option value="sg">sg（新加坡组）</option>
+	<option value="other">other（其他组）</option>
+	<option value="direct">direct（直连）</option>
+	<option value="block">block（拦截）</option>
+	</select>
+	</div></div>
+	<input type="submit" class="cbi-button cbi-button-apply" value="添加规则" />
+</form>
+<p class="sb-note">新规则会插到最后一条（国外 → warp-masque）之前。如需更靠前，请用 ↑ 按钮上移。默认已有：AI 域名 → us 组；国外 → warp-masque；国内（geosite-cn / geoip-cn）→ 直连。</p>
+</div>
+</div>
+
+<!-- 高级（JSON） -->
+<div id="tab-advanced" class="sb-tab">
+<h3>配置文件（JSON）</h3>
+<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>">
+	<input type="hidden" name="action" value="save_config" />
+	<textarea id="sb-config-text" name="config" rows="25" style="width:100%; font-family:monospace">加载中…</textarea>
+	<br />
+	<input id="sb-config-save" type="submit" class="cbi-button cbi-button-apply" value="保存并校验" disabled="disabled" onclick="return sbConfigSaveGuard()" />
+</form>
+<p>保存后如服务正在运行，请点“重启”使新配置生效。配置含 MASQUE 私钥与节点凭证，请勿外传。</p>
+<h3>备份与恢复</h3>
+<p>导出备份会把当前配置、订阅、节点、方案名、开机自启与订阅自动更新开关打成一个 JSON 文件下载到你的电脑；换路由器或重刷后，在新机器的管理页导入这个文件即可恢复（导入前先校验，校验通过才写入并重启，通不过原样不动）。备份文件含 MASQUE 私钥与订阅凭证，请妥善保管，勿外传。</p>
+<form method="get" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>">
+	<input type="hidden" name="action" value="backup_export" />
+	<input type="submit" class="cbi-button" value="导出备份" />
+</form>
+<form method="post" enctype="multipart/form-data" action="<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>">
+	<input type="hidden" name="action" value="backup_import" />
+	<input type="file" name="backup_file" accept=".json,application/json" />
+	<input type="submit" class="cbi-button cbi-button-apply" value="导入备份" onclick="return confirm('导入会先校验备份里的配置，校验通过才替换当前配置并重启服务。继续吗？')" />
+</form>
+</div>
+
+<!-- 诊断 -->
+<div id="tab-diag" class="sb-tab">
+<h3>诊断</h3>
+<p class="sb-note">规则追踪、换节点历史与站点流量都在这里。历史数据只在打开本页期间积累（打开页面并开启“自动刷新”后开始记录），路由器重启后清空。</p>
+<h4>规则追踪</h4>
+<p class="sb-note">输一个域名（或完整 URL），同时显示理论规则与真实跑一遍的结果：DNS 解析、命中哪条规则、走哪个出口、真实请求回什么状态。追踪模拟从路由器本机经 SOCKS 发起的请求；局域网设备的来源 IP 规则（102 / VM 排除）不参与判定。</p>
+<div class="sb-conn-bar">
+	<input type="text" id="sb-trace-input" class="sb-trace-input" placeholder="如 www.google.com 或 https://www.youtube.com/" />
+	<button type="button" class="cbi-button" id="sb-trace-btn" onclick="sbRunTrace()">追踪</button>
+	<span id="sb-trace-status" class="sb-note"></span>
+</div>
+<div id="sb-trace-result"></div>
+<h4>换节点历史</h4>
+<p class="sb-note">各 urltest 组最近 10 次自动换节点记录（时间 + 旧 → 新）。</p>
+<div id="sb-switches">加载中…</div>
+<h4>过去一小时 Top 10 站点</h4>
+<p class="sb-note">按站点分的流量（过去 1 小时窗口内累计，前十名）。5 秒采样：连接在两次采样之间关掉、不足 5 秒的短连接可能漏计，漏掉的部分记在“短连接/未归因”里；总量以“运行数据”为准。</p>
+<div id="sb-top-hosts">加载中…</div>
+</div>
+<script type="text/javascript">
+// Clash 式异步测延迟：页面先出，数字随后填（不阻塞渲染）
+(function() {
+	var url = '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>?action=latency';
+	function update(id, val, okMax, midMax) {
+		var el = document.getElementById(id);
+		if (!el) return;
+		// 延迟格用 data-base 记底色类（sb-rt-val），其余沿用 cbi-value-field；只换延迟色类，不动底类
+		var base = el.getAttribute('data-base') || 'cbi-value-field';
+		if (!val || val === '') { el.textContent = '—'; el.className = base + ' sb-lat-bad'; return; }
+		var v = parseFloat(val);
+		var ms = isNaN(v) ? NaN : Math.round(v * 1000);
+		el.textContent = isNaN(ms) ? '—' : ms + 'ms';
+		var cls = base + ' ' + (isNaN(ms) ? 'sb-lat-bad' : (ms < okMax ? 'sb-lat-ok' : (ms <= midMax ? 'sb-lat-mid' : 'sb-lat-bad')));
+		el.className = cls;
+	}
+	var latTesting = false;
+	// 统一操作反馈：顶部细进度条 + 结果行（成功绿字、失败红字，不弹 alert）
+	var sbProgressEl = null, sbOpStatusEl = null;
+	function sbProgressEls() {
+		if (!sbProgressEl) sbProgressEl = document.getElementById('sb-progress');
+		if (!sbOpStatusEl) sbOpStatusEl = document.getElementById('sb-op-status');
+	}
+	function sbShowProgress(text) {
+		sbProgressEls();
+		if (sbProgressEl) sbProgressEl.classList.add('on');
+		if (sbOpStatusEl) { sbOpStatusEl.textContent = text || '处理中…'; sbOpStatusEl.className = 'sb-note sb-op-status'; }
+	}
+	function sbHideProgress() {
+		sbProgressEls();
+		if (sbProgressEl) sbProgressEl.classList.remove('on');
+		if (sbOpStatusEl) sbOpStatusEl.textContent = '';
+	}
+	function sbOpResult(ok, text) {
+		sbHideProgress();
+		sbProgressEls();
+		if (sbOpStatusEl) {
+			sbOpStatusEl.textContent = text || '';
+			sbOpStatusEl.className = 'sb-note sb-op-status ' + (ok ? 'sb-op-ok' : 'sb-op-err');
+		}
+	}
+	// 启动/停止/重启仍是表单 POST 整页刷新：提交时禁用按钮防重复点并显示进度条，
+	// 结果由服务端重渲染后的顶部 message/errmsg 给出（控制器只返回整页、无 JSON 分支，
+	// 改 AJAX 要动控制器，风险大于收益，故保留 POST）
+	window.sbSvcOp = function(form, text) {
+		var btn = form ? form.querySelector('input[type="submit"]') : null;
+		if (btn) btn.disabled = true;
+		sbShowProgress(text || '处理中…');
+		return true;
+	};
+	// 清理 DNS 缓存（dnsmasq）：AJAX，不整页刷新；成功/失败都用顶部结果行提示
+	window.sbClearDns = function(btn) {
+		if (!btn) return;
+		btn.disabled = true;
+		var oldText = btn.textContent;
+		btn.textContent = '清理中…';
+		var x = new XMLHttpRequest();
+		x.open('GET', '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>?action=clear_dns', true);
+		x.timeout = 10000;
+		x.onreadystatechange = function() {
+			if (x.readyState !== 4) return;
+			btn.disabled = false;
+			btn.textContent = oldText;
+			try {
+				var d = JSON.parse(x.responseText);
+				sbOpResult(!!d.ok, d.msg || (d.ok ? 'DNS 缓存已清理。' : '清理失败。'));
+			} catch (e) { sbOpResult(false, '清理失败，请重试。'); }
+		};
+		x.ontimeout = x.onerror = function() {
+			btn.disabled = false;
+			btn.textContent = oldText;
+			sbOpResult(false, '清理失败，请重试。');
+		};
+		x.send();
+	};
+	// 锁定态“当前模式”行渲染：节点名 + 订阅徽章 + 延迟（与服务端首绘同款式）
+	function sbRenderModeLock(now, sub, delay) {
+		var modeEl = document.getElementById('sb-mode-now');
+		if (!modeEl) return;
+		var h = '<b>已锁定代理出口：' + esc(now || '') + '</b>';
+		if (sub) {
+			var cls = sub === 'fy' ? 'sb-sub-fy' : (sub === 'lj' ? 'sb-sub-lj' : (sub === 'apro' ? 'sb-sub-apro' : (sub === '手动' ? 'sb-sub-manual' : '')));
+			h += ' · <span id="sb-mode-sub"' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(sub) + '</span>';
+		}
+		h += ' · <span id="sb-mode-delay" class="' + latClass(delay) + '">' + (delay != null ? esc(delay) + 'ms' : '—') + '</span>';
+		modeEl.innerHTML = h;
+	}
+	// 锁定态横幅与节点表按钮（O1：首屏不再同步取 manual_now，traffic 回包的
+	// manual.now 到达后补画；只在锁定节点变化时画一次，之后 sbSetManual 自己管按钮态，
+	// 避免每 10 秒轮询重写按钮打断正在点的切换）。
+	var sbManualLockNow = null;
+	function sbRenderManualLock(now) {
+		if (!now || now === sbManualLockNow) return;
+		sbManualLockNow = now;
+		var nowEl = document.getElementById('sb-manual-now');
+		if (nowEl) nowEl.textContent = now;
+		var btns = document.querySelectorAll('#tab-nodes button[data-manual-node], #sb-manual-locked button[data-manual-node]');
+		for (var i = 0; i < btns.length; i++) {
+			var isNow = btns[i].getAttribute('data-manual-node') === now;
+			var label = btns[i].getAttribute('data-label') || '设为代理出口';
+			btns[i].textContent = isNow ? '已锁定' : label;
+			btns[i].disabled = isNow;
+		}
+	}
+	// 重新测速：服务端立即返回缓存值（不阻塞），后台并行重测；
+	// 先显示缓存，缓存旧了就每 2 秒轮询一次（最多约 16 秒），等后台刷新后自动更新。
+	// 页面加载时也会自动测一次。
+	window.sbRetestLatency = function() {
+		if (latTesting) return;
+		latTesting = true;
+		var btn = document.getElementById('sb-retest-lat');
+		if (btn) { btn.disabled = true; btn.textContent = '测速中…'; }
+		sbShowProgress('正在测速…');
+		var polls = 0, maxPolls = 8, timer = null;
+		function finish(ok, msg) {
+			if (timer) { clearInterval(timer); timer = null; }
+			latTesting = false;
+			if (btn) { btn.disabled = false; btn.textContent = '重新测速'; }
+			if (ok) sbHideProgress(); else sbOpResult(false, msg || '测速失败，请重试。');
+		}
+		function isFresh(d) {
+			if (!d || !d.ts) return false;
+			return (Math.floor(Date.now() / 1000) - d.ts) < 10;
+		}
+		function applyDoc(d) {
+			if (!d) return;
+			update('lat-google', d.google, 2000, 4000);
+			update('lat-yt', d.youtube, 5000, 10000);
+			update('lat-baidu', d.baidu, 300, 600);
+			update('lat-github', d.github, 2000, 5000);
+		}
+		function fetchOnce(cb) {
+			var x = new XMLHttpRequest();
+			x.open('GET', url, true);
+			x.timeout = 5000;
+			x.onreadystatechange = function() {
+				if (x.readyState !== 4) return;
+				if (x.status !== 200) { cb(null); return; }
+				try { cb(JSON.parse(x.responseText)); } catch (e) { cb(null); }
+			};
+			x.ontimeout = x.onerror = function() { cb(null); };
+			x.send();
+		}
+		fetchOnce(function(d) {
+			if (d) applyDoc(d);
+			if (d && isFresh(d)) { finish(true); return; }
+			if (!d) { finish(false, '测速失败，请重试。'); return; }
+			timer = setInterval(function() {
+				polls++;
+				fetchOnce(function(d2) {
+					if (d2) {
+						applyDoc(d2);
+						if (isFresh(d2)) { finish(true); return; }
+					}
+					if (polls >= maxPolls) { finish(true); }
+				});
+			}, 2000);
+		});
+	};
+	sbRetestLatency();
+
+	// 运行数据（每 5 秒轮询 action=runtime；上下行速度由总量差值算出）
+	var sbRtPrev = null;
+	var sbRtUpHist = [], sbRtDownHist = []; // 最近 24 个点（约 2 分钟）的上下行速度，用于迷你曲线
+	function sbRtSpark(elId, hist) {
+		var el = document.getElementById(elId);
+		if (!el) return;
+		if (typeof sbSpark === 'function') el.innerHTML = sbSpark(hist);
+	}
+	function sbSetText(id, text) {
+		var el = document.getElementById(id);
+		if (el) el.textContent = text;
+	}
+	function fmtRate(n) {
+		if (n == null || isNaN(n) || n < 0) return '—';
+		if (n >= 1099511627776) return (n / 1099511627776).toFixed(1) + ' TB/s';
+		if (n >= 1073741824) return (n / 1073741824).toFixed(1) + ' GB/s';
+		if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB/s';
+		if (n >= 1024) return (n / 1024).toFixed(1) + ' KB/s';
+		return Math.round(n) + ' B/s';
+	}
+	function sbLoadRuntime() {
+		var rxhr = new XMLHttpRequest();
+		rxhr.open('GET', '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>?action=runtime', true);
+		rxhr.timeout = 10000;
+		rxhr.ontimeout = rxhr.onerror = function() { /* 静默，下轮再试，不刷掉已有数字 */ };
+		rxhr.onreadystatechange = function() {
+			if (rxhr.readyState !== 4) return;
+			if (rxhr.status !== 200) return;
+			try {
+				var d = JSON.parse(rxhr.responseText);
+				if (!d.running) {
+					sbSetText('sb-rt-up', '—'); sbSetText('sb-rt-down', '—');
+					sbSetText('sb-rt-up-total', '—'); sbSetText('sb-rt-down-total', '—');
+					sbSetText('sb-rt-conns', '0'); sbSetText('sb-rt-mem', '—');
+					sbSetText('sb-rt-cpu', '—'); sbSetText('sb-rt-load', '—');
+					sbRtPrev = null;
+					sbRtUpHist = []; sbRtDownHist = [];
+					sbRtSpark('sb-rt-up-spark', sbRtUpHist);
+					sbRtSpark('sb-rt-down-spark', sbRtDownHist);
+					return;
+				}
+				var now = Date.now();
+				if (sbRtPrev && d.up_total != null && d.down_total != null) {
+					var dt = (now - sbRtPrev.ts) / 1000;
+					if (dt > 0) {
+						var upRate = (d.up_total - sbRtPrev.up) / dt;
+						var downRate = (d.down_total - sbRtPrev.down) / dt;
+						sbSetText('sb-rt-up', fmtRate(upRate));
+						sbSetText('sb-rt-down', fmtRate(downRate));
+						if (upRate >= 0) { sbRtUpHist.push({d: Math.round(upRate)}); if (sbRtUpHist.length > 24) sbRtUpHist.shift(); }
+						if (downRate >= 0) { sbRtDownHist.push({d: Math.round(downRate)}); if (sbRtDownHist.length > 24) sbRtDownHist.shift(); }
+						sbRtSpark('sb-rt-up-spark', sbRtUpHist);
+						sbRtSpark('sb-rt-down-spark', sbRtDownHist);
+					}
+				}
+				if (d.up_total != null && d.down_total != null) sbRtPrev = {up: d.up_total, down: d.down_total, ts: now};
+				sbSetText('sb-rt-up-total', d.up_total != null ? fmtBytes(d.up_total) : '—');
+				sbSetText('sb-rt-down-total', d.down_total != null ? fmtBytes(d.down_total) : '—');
+				sbSetText('sb-rt-conns', d.conn_count != null ? String(d.conn_count) : '—');
+				sbSetText('sb-rt-mem', d.mem_kb != null ? (d.mem_kb / 1024).toFixed(1) + ' MB' : '—');
+				sbSetText('sb-rt-cpu', d.cpu_pct != null ? d.cpu_pct.toFixed(1) + ' %' : '—');
+				sbSetText('sb-rt-load', d.load1 != null ? d.load1.toFixed(2) : '—');
+				if (d.top_hosts) sbRenderTopHosts(d.top_hosts);
+			} catch (e) { /* 静默，下轮再试 */ }
+		};
+		rxhr.send();
+	}
+	setInterval(sbLoadRuntime, 5000);
+	sbLoadRuntime();
+
+	// IP 地址（页面加载时查一次；“刷新 IP”按钮强制重查，跳过控制器缓存；控制器成功缓存 5 分钟）
+	window.sbLoadIP = function(force) {
+		var ixhr = new XMLHttpRequest();
+		ixhr.open('GET', '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>?action=ip' + (force ? '&force=1' : ''), true);
+		ixhr.timeout = 45000;
+		ixhr.ontimeout = ixhr.onerror = function() {
+			sbSetText('sb-ip-direct', '—（查询失败）');
+			sbSetText('sb-ip-proxy', '—（查询失败）');
+		};
+		ixhr.onreadystatechange = function() {
+			if (ixhr.readyState !== 4) return;
+			if (ixhr.status !== 200) {
+				sbSetText('sb-ip-direct', '—（查询失败）');
+				sbSetText('sb-ip-proxy', '—（查询失败）');
+				return;
+			}
+			try {
+				var d = JSON.parse(ixhr.responseText);
+				sbSetText('sb-ip-direct', (d.direct && d.direct.ip) ? d.direct.ip + ' · ' + (d.direct.loc || '') + (d.direct.stale ? '（上次）' : '') : '—');
+				sbSetText('sb-ip-proxy', (d.proxy && d.proxy.ip) ? d.proxy.ip + ' · ' + (d.proxy.loc || '') + (d.proxy.stale ? '（上次）' : '') : '—');
+			} catch (e) {
+				sbSetText('sb-ip-direct', '—（查询失败）');
+				sbSetText('sb-ip-proxy', '—（查询失败）');
+			}
+		};
+		ixhr.send();
+	};
+	sbLoadIP();
+
+	// 延迟配色：<150ms 绿、150–300ms 橙、>300ms 或无数据 红
+	function latClass(ms) {
+		if (ms == null) return 'sb-lat-bad';
+		if (ms < 150) return 'sb-lat-ok';
+		if (ms <= 300) return 'sb-lat-mid';
+		return 'sb-lat-bad';
+	}
+	function esc(s) {
+		return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+	}
+	function fmtBytes(n) {
+		if (n >= 1099511627776) return (n / 1099511627776).toFixed(1) + ' TB';
+		if (n >= 1073741824) return (n / 1073741824).toFixed(1) + ' GB';
+		if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+		if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+		return n + ' B';
+	}
+	// 节点页展开/收起（每地区默认只显示前 5 个低延迟节点）
+	window.sbToggleNodes = function(g, btn) {
+		var tbl = document.getElementById('sb-nodes-' + g);
+		if (!tbl) return;
+		var rows = tbl.querySelectorAll('.sb-node-extra');
+		var hidden = rows.length > 0 && rows[0].style.display === 'none';
+		for (var i = 0; i < rows.length; i++) rows[i].style.display = hidden ? '' : 'none';
+		btn.textContent = hidden ? '收起' : '展开全部（还有 ' + rows.length + ' 个）';
+	};
+	// 节点搜索＋分组筛选（2026-11-30）：只隐藏/显示行，不删 DOM、不动按钮处理器；
+	// 过滤时额外行按匹配全显，清空后按进入过滤前的展开状态恢复（不丢“展开全部”状态）
+	var sbNodeFilterWasActive = false;
+	var sbNodeFilterExpanded = {};
+	window.sbNodeChip = function(btn) {
+		var chips = document.querySelectorAll('#sb-node-chips .sb-chip');
+		for (var i = 0; i < chips.length; i++) chips[i].classList.remove('cbi-button-apply');
+		if (btn) btn.classList.add('cbi-button-apply');
+		sbFilterNodes();
+	};
+	window.sbFilterNodes = function() {
+		var input = document.getElementById('sb-node-search');
+		var q = input ? input.value.replace(/^\s+|\s+$/g, '').toLowerCase() : '';
+		var chip = document.querySelector('#sb-node-chips .sb-chip.cbi-button-apply');
+		var grp = chip ? (chip.getAttribute('data-group') || '') : '';
+		var active = (q !== '' || grp !== '');
+		if (active && !sbNodeFilterWasActive) {
+			sbNodeFilterExpanded = {};
+			var tbls = document.querySelectorAll('#tab-nodes .sb-node-group table.sb-table');
+			for (var s = 0; s < tbls.length; s++) {
+				var extra = tbls[s].querySelectorAll('.sb-node-extra');
+				sbNodeFilterExpanded[tbls[s].id] = (extra.length > 0 && extra[0].style.display !== 'none');
+			}
+		}
+		var total = 0;
+		var groups = document.querySelectorAll('#tab-nodes .sb-node-group');
+		for (var i = 0; i < groups.length; i++) {
+			var gw = groups[i];
+			var rows = gw.querySelectorAll('table.sb-table tbody tr');
+			var vis = 0;
+			for (var j = 0; j < rows.length; j++) {
+				var r = rows[j];
+				if (!r.querySelector('td')) continue;
+				var okGroup = (grp === '' || (r.getAttribute('data-group') || '') === grp);
+				var okQuery = (q === '');
+				if (!okQuery) {
+					var hay = ((r.getAttribute('data-name') || '') + ' ' + (r.getAttribute('data-server') || '') + ' ' + (r.getAttribute('data-sub') || '') + ' ' + (r.getAttribute('data-group') || '')).toLowerCase();
+					okQuery = hay.indexOf(q) !== -1;
+				}
+				if (!active) {
+					if (r.className.indexOf('sb-node-extra') !== -1) { r.style.display = sbNodeFilterExpanded[gw.querySelector('table.sb-table').id] ? '' : 'none'; }
+					else { r.style.display = ''; }
+					vis++;
+				} else if (okGroup && okQuery) { r.style.display = ''; vis++; }
+				else { r.style.display = 'none'; }
+			}
+			gw.style.display = (active && vis === 0) ? 'none' : '';
+			total += vis;
+		}
+		var btns = document.querySelectorAll('#tab-nodes .sb-node-group > button.cbi-button');
+		for (var k = 0; k < btns.length; k++) btns[k].style.display = active ? 'none' : '';
+		var cnt = document.getElementById('sb-node-filter-count');
+		if (cnt) { cnt.style.display = active ? '' : 'none'; if (active) cnt.textContent = '已筛选出 ' + total + ' 个'; }
+		var empty = document.getElementById('sb-nodes-empty');
+		if (empty) empty.style.display = (active && total === 0) ? '' : 'none';
+		sbNodeFilterWasActive = active;
+	};
+	// 内联编辑表单开关：从按钮往上找到所在 td，再找其中的 .sb-edit-form 切换显示（订阅卡片与手动节点行共用）
+	window.sbToggleEdit = function(btn) {
+		var el = btn;
+		while (el && el.tagName !== 'TD') el = el.parentNode;
+		if (!el || !el.querySelector) return;
+		var f = el.querySelector('.sb-edit-form');
+		if (!f) return;
+		f.style.display = (f.style.display === 'none' || f.style.display === '') ? 'block' : 'none';
+	};
+	// 订阅编辑 UA 模式切换：只有“自定义”才显示 UA 文本框
+	window.sbUaMode = function(sel) {
+		var f = sel.form;
+		if (!f || !f.new_ua) return;
+		f.new_ua.style.display = (sel.value === 'custom') ? '' : 'none';
+	};
+	// 订阅编辑保存前确认：只有 URL/UA 改了才需要重新拉取并重启，纯改名不确认直接保存
+	window.sbConfirmSubEdit = function(btn) {
+		var f = btn.form;
+		if (!f) return true;
+		var urlChanged = f.new_url && f.new_url.value !== f.new_url.defaultValue;
+		var uaChanged = false;
+		if (f.ua_mode) {
+			var init = '';
+			for (var i = 0; i < f.ua_mode.options.length; i++) if (f.ua_mode.options[i].defaultSelected) init = f.ua_mode.options[i].value;
+			uaChanged = f.ua_mode.value !== init;
+			if (!uaChanged && f.ua_mode.value === 'custom' && f.new_ua) uaChanged = f.new_ua.value !== f.new_ua.defaultValue;
+		}
+		if (urlChanged || uaChanged) return confirm('订阅 URL/UA 已改，保存后将重新拉取订阅并重启 sing-box 生效。继续吗？');
+		return true;
+	};
+	// 手动切节点：POST 到 action=set_manual（只调 clash_api，不重启）；成功后更新横幅与行高亮
+	window.sbSetManual = function(tag, btn) {
+		var actionUrl = '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>';
+		if (btn) { btn.disabled = true; btn.textContent = '切换中…'; }
+		sbShowProgress('正在切换节点…');
+		var xhr = new XMLHttpRequest();
+		xhr.open('POST', actionUrl, true);
+		xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		xhr.timeout = 60000;
+		// 超时/断网也要走失败分支（不能只靠 onreadystatechange 隐式触发）
+		xhr.ontimeout = xhr.onerror = function() {
+			if (btn) { btn.disabled = false; btn.textContent = btn.getAttribute('data-label') || '设为代理出口'; }
+			sbOpResult(false, '切换失败：接口无响应或超时，请重试。');
+		};
+		xhr.onreadystatechange = function() {
+			if (xhr.readyState !== 4) return;
+			if (btn) { btn.disabled = false; btn.textContent = btn.getAttribute('data-label') || '设为代理出口'; }
+			var d = null;
+			try { d = JSON.parse(xhr.responseText); } catch (e) { d = null; }
+			if (!d) { sbOpResult(false, '切换失败：接口无响应或解析失败（HTTP ' + xhr.status + '）。'); return; }
+			if (!d.ok) { sbOpResult(false, '切换失败：' + (d.error || '未知错误')); return; }
+			// 更新横幅：显示锁定态，隐藏自动态
+			var nowEl = document.getElementById('sb-manual-now');
+			if (nowEl) nowEl.textContent = d.now;
+			var lk = document.getElementById('sb-manual-locked');
+			var au = document.getElementById('sb-manual-auto');
+			if (lk) lk.style.display = '';
+			if (au) au.style.display = 'none';
+			// 同步更新状态栏“当前模式”（先画节点名，订阅/延迟随后由 traffic 刷新填入）
+			sbRenderModeLock(d.now, '', null);
+			// 锁定后方案按钮全部禁用并去掉高亮；说明文字改锁定态；sbSchemeCurrent 置 manual
+			// （恢复自动是整页重载，服务端重渲染，不用补反向）
+			var btnA = document.getElementById('sb-scheme-btn-a');
+			var btnB = document.getElementById('sb-scheme-btn-b');
+			var btnQ = document.getElementById('sb-scheme-btn-q');
+			if (btnA) { btnA.disabled = true; btnA.classList.remove('cbi-button-apply'); }
+			if (btnB) { btnB.disabled = true; btnB.classList.remove('cbi-button-apply'); }
+			if (btnQ) { btnQ.disabled = true; btnQ.classList.remove('cbi-button-apply'); }
+			sbSchemeCurrent = 'manual';
+			var scDesc = document.getElementById('sb-scheme-desc');
+			if (scDesc) scDesc.textContent = '已锁定代理出口，全部代理流量走该节点（切换不重启）';
+			// 锁定后隐藏状态页摘要块（自动模式专用；恢复自动选择是整页重载，服务端重渲染）
+			var gnRow = document.getElementById('sb-group-now-row');
+			if (gnRow) gnRow.style.display = 'none';
+			sbLoadTraffic();
+			// 行高亮与按钮文字
+			var rows = document.querySelectorAll('#tab-nodes tr.sb-locked-row, #sb-groups tr.sb-locked-row');
+			for (var i = 0; i < rows.length; i++) rows[i].classList.remove('sb-locked-row');
+			if (btn) {
+				var tr = btn.closest ? btn.closest('tr') : null;
+				if (tr) tr.classList.add('sb-locked-row');
+			}
+			var btns = document.querySelectorAll('#tab-nodes button[data-manual-node], #sb-groups button[data-manual-node], #sb-manual-locked button[data-manual-node]');
+			for (var j = 0; j < btns.length; j++) {
+				var isNow = btns[j].getAttribute('data-manual-node') === d.now;
+				var label = btns[j].getAttribute('data-label') || '设为代理出口';
+				btns[j].textContent = isNow ? '已锁定' : label;
+				btns[j].disabled = isNow;
+			}
+			var st = document.getElementById('sb-manual-status');
+			if (st) st.textContent = d.message || ('已锁定到 ' + d.now + '（不重启，即时生效）。');
+			sbOpResult(true, d.message || ('已锁定到 ' + d.now + '（不重启，即时生效）。'));
+		};
+		xhr.send('action=set_manual&node=' + encodeURIComponent(tag));
+	};
+	// 方案 A/B/Q 切换：POST 到 action=scheme（只调 clash_api，不重启）；成功后更新当前方案、按钮状态与说明
+	// 服务未运行时点切换会直接启动并切到该方案（控制器内先写 default 再启动）
+	var sbSchemeCurrent = '<%=scheme or ""%>';
+	var sbAICurrent = 'follow';
+	var sbRunning = '<%=running and "1" or "0"%>' === '1';
+	var sbTun0 = '<%=tun0 and "1" or "0"%>' === '1';
+	window.sbSetScheme = function(want, btn) {
+		var actionUrl = '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>';
+		var btnA = document.getElementById('sb-scheme-btn-a');
+		var btnB = document.getElementById('sb-scheme-btn-b');
+		var btnQ = document.getElementById('sb-scheme-btn-q');
+		if (!btnA || !btnB || !btnQ) return;
+		var labelA = btnA.textContent;
+		var labelB = btnB.textContent;
+		var labelQ = btnQ.textContent;
+		btnA.disabled = true;
+		btnB.disabled = true;
+		btnQ.disabled = true;
+		if (btn) btn.textContent = sbRunning ? '切换中…' : '启动并切换中…';
+		sbShowProgress(sbRunning ? '正在切换方案…' : '正在启动并切换方案（约 10 秒）…');
+		var xhr = new XMLHttpRequest();
+		xhr.open('POST', actionUrl, true);
+		xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		xhr.timeout = 60000;
+		// 超时/断网也要走失败分支（不能只靠 onreadystatechange 隐式触发）
+		xhr.ontimeout = xhr.onerror = function() {
+			sbOpResult(false, '切换失败：接口无响应或超时，请重试。');
+			var sst = document.getElementById('sb-scheme-status');
+			if (sst) sst.textContent = '切换失败：接口无响应或超时，请重试。';
+			if (btnA) { btnA.textContent = labelA; btnA.disabled = (sbSchemeCurrent === 'a' || sbSchemeCurrent === 'manual'); }
+			if (btnB) { btnB.textContent = labelB; btnB.disabled = (sbSchemeCurrent === 'b' || sbSchemeCurrent === 'manual'); }
+			if (btnQ) { btnQ.textContent = labelQ; btnQ.disabled = (sbSchemeCurrent === 'q' || sbSchemeCurrent === 'manual'); }
+		};
+		xhr.onreadystatechange = function() {
+			if (xhr.readyState !== 4) return;
+			var d = null;
+			try { d = JSON.parse(xhr.responseText); } catch (e) { d = null; }
+			if (!d || !d.ok) {
+				var errMsg = '切换失败：' + (d && d.error ? d.error : '接口无响应或解析失败（HTTP ' + xhr.status + '）。');
+				sbOpResult(false, errMsg);
+				var sst2 = document.getElementById('sb-scheme-status');
+				if (sst2) sst2.textContent = errMsg;
+				if (btnA) { btnA.textContent = labelA; btnA.disabled = (sbSchemeCurrent === 'a' || sbSchemeCurrent === 'manual'); }
+				if (btnB) { btnB.textContent = labelB; btnB.disabled = (sbSchemeCurrent === 'b' || sbSchemeCurrent === 'manual'); }
+				if (btnQ) { btnQ.textContent = labelQ; btnQ.disabled = (sbSchemeCurrent === 'q' || sbSchemeCurrent === 'manual'); }
+				return;
+			}
+			sbSchemeCurrent = d.now;
+			if (btnA) btnA.classList.toggle('cbi-button-apply', d.now !== 'a');
+			if (btnB) btnB.classList.toggle('cbi-button-apply', d.now !== 'b');
+			if (btnQ) btnQ.classList.toggle('cbi-button-apply', d.now !== 'q');
+			var modeEl = document.getElementById('sb-mode-now');
+			if (modeEl) modeEl.innerHTML = '<b>' + esc(d.name || '') + '</b>';
+			if (btnA) { btnA.textContent = labelA; btnA.disabled = (d.now === 'a'); }
+			if (btnB) { btnB.textContent = labelB; btnB.disabled = (d.now === 'b'); }
+			if (btnQ) { btnQ.textContent = labelQ; btnQ.disabled = (d.now === 'q'); }
+			var descEl = document.getElementById('sb-scheme-desc');
+			if (descEl) {
+				if (d.now === 'b') descEl.textContent = '其他国外流量走订阅节点（other 组），warp-masque 兜底';
+				else if (d.now === 'q') descEl.textContent = '其他国外流量走 warp-quic（H3）';
+				else descEl.textContent = '其他国外流量走 warp-masque（H2，默认出口）';
+			}
+			var st = document.getElementById('sb-scheme-status');
+			if (st) st.textContent = d.message || '已切换（不重启，即时生效）。';
+			sbOpResult(true, d.message || '已切换（不重启，即时生效）。');
+		};
+		xhr.send('action=scheme&name=' + encodeURIComponent(want));
+	};
+
+	// AI 行切换：POST 到 action=ai（跟随方案 / 固定美国）；成功后刷新 traffic（AI 行随 summary 更新）
+	window.sbSetAI = function(want, btn) {
+		var actionUrl = '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>';
+		var btnF = document.getElementById('sb-ai-btn-follow');
+		var btnU = document.getElementById('sb-ai-btn-us');
+		if (!btnF || !btnU) return;
+		var labelF = btnF.textContent;
+		var labelU = btnU.textContent;
+		btnF.disabled = true;
+		btnU.disabled = true;
+		if (btn) btn.textContent = '切换中…';
+		sbShowProgress('正在切换 AI 出口…');
+		var xhr = new XMLHttpRequest();
+		xhr.open('POST', actionUrl, true);
+		xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		xhr.timeout = 60000;
+		xhr.ontimeout = xhr.onerror = function() {
+			sbOpResult(false, 'AI 切换失败：接口无响应或超时，请重试。');
+			if (btnF) { btnF.textContent = labelF; btnF.disabled = (sbAICurrent === 'follow'); }
+			if (btnU) { btnU.textContent = labelU; btnU.disabled = (sbAICurrent === 'us'); }
+		};
+		xhr.onreadystatechange = function() {
+			if (xhr.readyState !== 4) return;
+			var d = null;
+			try { d = JSON.parse(xhr.responseText); } catch (e) { d = null; }
+			if (!d || !d.ok) {
+				var errMsg = 'AI 切换失败：' + (d && d.error ? d.error : '接口无响应或解析失败（HTTP ' + xhr.status + '）。');
+				sbOpResult(false, errMsg);
+				if (btnF) { btnF.textContent = labelF; btnF.disabled = (sbAICurrent === 'follow'); }
+				if (btnU) { btnU.textContent = labelU; btnU.disabled = (sbAICurrent === 'us'); }
+				return;
+			}
+			sbAICurrent = d.now;
+			if (btnF) btnF.classList.toggle('cbi-button-apply', d.now !== 'follow');
+			if (btnU) btnU.classList.toggle('cbi-button-apply', d.now !== 'us');
+			if (btnF) { btnF.textContent = labelF; btnF.disabled = (d.now === 'follow'); }
+			if (btnU) { btnU.textContent = labelU; btnU.disabled = (d.now === 'us'); }
+			sbOpResult(true, d.message || 'AI 已切换（不重启，即时生效）。');
+			if (typeof sbLoadTraffic === 'function') sbLoadTraffic();
+		};
+		xhr.send('action=ai&name=' + encodeURIComponent(want));
+	};
+
+	// 推荐节点 + 实时连接（Clash API，异步加载；连接支持搜索与刷新）
+	var sbConnData = null;
+	var sbConnTimer = null;
+	// 分组中文名（与节点页分组标题一致；apro 是订阅名，无中文名）
+	var sbGroupLabel = {us: '美国', hk: '香港', jp: '日本', tw: '台湾', sg: '新加坡', other: '其他'};
+	// 推荐节点表（节点页）：只显示控制器按平均延迟＋稳定门槛算出的推荐节点；
+	// 无推荐的组整行跳过、不渲染。列顺序：组 | 推荐节点 | 订阅 | 延迟 | 稳定曲线 | 操作
+	// （延迟与曲线相邻：先看平均延迟数字，再看曲线佐证稳定性）。
+	// 稳定曲线复用 sbSpark，画推荐节点的延迟历史（traffic 的 lat_hist，与推荐计算同一份数据）。
+	function sbRenderGroups(d) {
+		var gEl = document.getElementById('sb-groups');
+		if (!gEl) return;
+		if (!d.groups || d.groups.length === 0) {
+			gEl.textContent = '—（无组信息）';
+			return;
+		}
+		var gh = '<table class="sb-table"><colgroup><col style="width:72px" /><col /><col class="sb-col-sub" /><col class="sb-col-delay" /><col style="width:76px" /><col class="sb-col-act" /></colgroup><tr><th>组</th><th>推荐节点</th><th>订阅</th><th>延迟</th><th>稳定曲线</th><th>操作</th></tr>';
+		for (var i = 0; i < d.groups.length; i++) {
+			var g = d.groups[i];
+			var hasRec = !!(g.rec && g.rec_avg != null);
+			if (!hasRec) continue; // 无推荐的组整行不显示
+			// 订阅取推荐节点的归属（控制器 rec_sub，与节点页表同源）
+			var sub = g.rec_sub || '—';
+			var subCls = sub === 'fy' ? 'sb-sub-fy' : (sub === 'lj' ? 'sb-sub-lj' : (sub === 'apro' ? 'sb-sub-apro' : (sub === 'manual' ? 'sb-sub-manual' : '')));
+			var subHtml = subCls ? '<span class="' + subCls + '">' + esc(sub) + '</span>' : esc(sub);
+			// 稳定曲线：推荐节点的延迟历史
+			var sparkHtml = '';
+			if (d.lat_hist) sparkHtml = sbSpark(d.lat_hist[g.rec]);
+			// 延迟显示平均值（控制器已取整，title 注明样本数）
+			var latTitle = (g.rec_n != null) ? ' title="最近 ' + g.rec_n + ' 次测速平均"' : '';
+			var latHtml = '<span class="' + latClass(g.rec_avg) + '"' + latTitle + '>' + esc(g.rec_avg) + ' ms（平均）</span>';
+			// 操作：“设为代理出口”按钮（无推荐的行已跳过，不到这里）。
+			// 已锁定行（traffic 的 manual.now）显示“已锁定”且不可点；tag 进属性值前转义双引号。
+			var lockedNow = (d.manual && d.manual.now) || '';
+			var actHtml = '';
+			{
+				var nodeAttr = esc(g.rec).replace(/"/g, '&quot;');
+				if (g.rec === lockedNow) {
+					actHtml = '<button type="button" class="cbi-button" data-manual-node="' + nodeAttr + '" disabled="disabled">已锁定</button>';
+				} else {
+					actHtml = '<button type="button" class="cbi-button" data-manual-node="' + nodeAttr + '" onclick="sbSetManual(this.getAttribute(\'data-manual-node\'), this)">设为代理出口</button>';
+				}
+			}
+			gh += '<tr><td data-label="组">' + esc(sbGroupLabel[g.name] || g.name) + '</td><td data-label="推荐节点">' + esc(g.rec) + '</td><td data-label="订阅">' + subHtml + '</td><td data-label="延迟">' + latHtml + '</td><td data-label="稳定曲线">' + sparkHtml + '</td><td data-label="操作">' + actHtml + '</td></tr>';
+		}
+		gEl.innerHTML = gh + '</table>';
+	}
+	// 订阅徽章（与节点页表同口径：fy 蓝 / lj 紫 / apro 绿 / 手动 橙；未知订阅只写文字，空不画）
+	function sbSubBadge(sub) {
+		if (!sub) return '';
+		var cls = sub === 'fy' ? 'sb-sub-fy' : (sub === 'lj' ? 'sb-sub-lj' : (sub === 'apro' ? 'sb-sub-apro' : (sub === '手动' ? 'sb-sub-manual' : '')));
+		return cls ? ' · <span class="' + cls + '">' + esc(sub) + '</span>' : ' · ' + esc(sub);
+	}
+	// 状态页摘要（合并后）：方案出口实际节点 + AI（us 组）；traffic 轮询带回 summary 时刷新；
+	// 锁定模式下服务端不渲染该块（getElementById 为空，直接返回）
+	// AI 行可点击展开，显示组内域名列表；展开态保存在 sbAiExpanded，轮询重渲染时保持
+	var sbAiExpanded = false;
+	window.sbToggleAi = function() {
+		sbAiExpanded = !sbAiExpanded;
+		if (sbConnData) sbRenderGroupNow(sbConnData);
+	};
+	// 节点页高亮：只标真正跑流量的出口节点（scheme 当前选中的节点），轮询时同步；
+	// 各地区组内最快节点不再标“在用”，只显示延迟数字；scheme 走 warp 时无节点在用，不标
+	function sbHighlightNowNodes(d) {
+		var nowNode = null;
+		if (d.summary && d.summary.scheme_kind === 'group' && d.summary.scheme_node && d.summary.scheme_node !== '—') {
+			nowNode = d.summary.scheme_node;
+		}
+		var rows = document.querySelectorAll('#tab-nodes tr[data-name]');
+		for (var j = 0; j < rows.length; j++) {
+			if (nowNode && rows[j].getAttribute('data-name') === nowNode) rows[j].classList.add('sb-node-now');
+			else rows[j].classList.remove('sb-node-now');
+		}
+	}
+	function sbRenderGroupNow(d) {
+		var el = document.getElementById('sb-group-now');
+		if (!el || !d.summary) return;
+		// 轮询重渲染会重建 AI 域名输入框，先存下正在输的值，渲染完再恢复
+		var aiNewVal = '';
+		var aiInp = document.getElementById('sb-ai-new');
+		if (aiInp) aiNewVal = aiInp.value;
+		var s = d.summary;
+		sbAICurrent = s.ai_mode || 'follow';
+		var h = '';
+		h += '<div class="sb-gn-row"><span class="sb-gn-name">方案出口</span>' + esc(s.scheme_label || '—');
+		if (s.scheme_kind === 'group') {
+			h += ' → ' + esc(s.scheme_node || '—');
+			h += sbSubBadge(s.scheme_sub);
+			h += (s.scheme_delay != null)
+				? ' · <span class="' + latClass(s.scheme_delay) + '">' + esc(s.scheme_delay) + 'ms</span>'
+				: ' · <span>测速中…</span>';
+			h += ' ' + sbSpark(d.lat_hist ? d.lat_hist[s.scheme_node] : null);
+		}
+		h += '</div>';
+		h += '<div class="sb-gn-row sb-gn-click" onclick="sbToggleAi()" title="点击展开/收起 AI 组域名"><span class="sb-gn-name">AI ' + (sbAiExpanded ? '▾' : '▸') + '</span>' + esc(s.ai_label || '美国组')
+			+ ' → ' + esc(s.ai_node || '—')
+			+ sbSubBadge(s.ai_sub)
+			+ ((s.ai_delay != null)
+				? ' · <span class="' + latClass(s.ai_delay) + '">' + esc(s.ai_delay) + 'ms</span>'
+				: ' · <span>测速中…</span>')
+			+ ' ' + sbSpark(d.lat_hist ? d.lat_hist[s.ai_node] : null)
+			+ ' <button type="button" class="cbi-button' + ((s.ai_mode !== 'follow') ? ' cbi-button-apply' : '') + '" id="sb-ai-btn-follow" onclick="event.stopPropagation(); sbSetAI(\'follow\', this)"' + ((s.ai_mode === 'follow') ? ' disabled="disabled"' : '') + '>跟随方案</button>'
+			+ ' <button type="button" class="cbi-button' + ((s.ai_mode !== 'us') ? ' cbi-button-apply' : '') + '" id="sb-ai-btn-us" onclick="event.stopPropagation(); sbSetAI(\'us\', this)"' + ((s.ai_mode === 'us') ? ' disabled="disabled"' : '') + '>固定美国</button>'
+			+ '</div>';
+		if (sbAiExpanded) {
+			var doms = (s.ai_domains && s.ai_domains.length > 0) ? s.ai_domains : [];
+			h += '<div class="sb-gn-row sb-ai-domains">';
+			h += doms.map(function(x) {
+				return '<span class="sb-ai-chip">' + esc(x) + ' <a href="#" data-domain="' + esc(x) + '" onclick="sbAiDel(this.getAttribute(\'data-domain\')); return false;" title="从 AI 组删除">×</a></span>';
+			}).join(' ');
+			h += '</div>';
+			h += '<div class="sb-gn-row sb-ai-add"><input type="text" id="sb-ai-new" size="22" placeholder="输入域名，如 example.com" /> <button type="button" class="cbi-button" onclick="sbAiAdd()">添加</button> <span class="sb-note">添加/删除后自动重启 sing-box（断流几秒）</span></div>';
+		}
+		h += '<div class="sb-gn-row"><span class="sb-note">各组详情见 <a href="#" onclick="sbTab(\'nodes\'); return false;">节点页</a></span></div>';
+		el.innerHTML = h;
+		var aiInp2 = document.getElementById('sb-ai-new');
+		if (aiInp2 && aiNewVal) aiInp2.value = aiNewVal;
+		sbHighlightNowNodes(d);
+	}
+	// AI 组域名增删（AJAX）：添加/删除后自动重启 sing-box，成功后刷新域名列表
+	window.sbAiAdd = function() {
+		var inp = document.getElementById('sb-ai-new');
+		if (!inp) return;
+		var d = inp.value.trim().toLowerCase();
+		if (!d) { sbOpResult(false, '域名不能为空。'); return; }
+		sbAiDomainOp('add', d, inp);
+	};
+	window.sbAiDel = function(d) {
+		if (!confirm('确定把 ' + d + ' 从 AI 组删除吗？删除后自动重启 sing-box。')) return;
+		sbAiDomainOp('del', d, null);
+	};
+	function sbAiDomainOp(op, d, inp) {
+		var x = new XMLHttpRequest();
+		x.open('GET', '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>?action=ai_domain&op=' + encodeURIComponent(op) + '&domain=' + encodeURIComponent(d), true);
+		x.timeout = 20000;
+		x.onreadystatechange = function() {
+			if (x.readyState !== 4) return;
+			try {
+				var r = JSON.parse(x.responseText);
+				sbOpResult(!!r.ok, r.msg || (r.ok ? '已完成。' : '操作失败。'));
+				if (r.ok && inp) inp.value = '';
+				if (r.ok) sbLoadTraffic();
+			} catch (e) { sbOpResult(false, '操作失败，请重试。'); }
+		};
+		x.ontimeout = x.onerror = function() { sbOpResult(false, '操作失败，请重试。'); };
+		x.send();
+	}
+	// 自定义组（分流规则页）：新建/删除/改出口/域名增删，AJAX；改完自动重启，成功后整页刷新
+	function sbCgAction(params, done) {
+		var x = new XMLHttpRequest();
+		x.open('GET', '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>?action=' + params, true);
+		x.timeout = 25000;
+		x.onreadystatechange = function() {
+			if (x.readyState !== 4) return;
+			try {
+				var r = JSON.parse(x.responseText);
+				sbOpResult(!!r.ok, r.msg || (r.ok ? '已完成。' : '操作失败。'));
+				if (r.ok && done) done();
+			} catch (e) { sbOpResult(false, '操作失败，请重试。'); }
+		};
+		x.ontimeout = x.onerror = function() { sbOpResult(false, '操作失败，请重试。'); };
+		x.send();
+	}
+	window.sbCgCreate = function() {
+		var name = (document.getElementById('sb-cg-name').value || '').trim();
+		var out = document.getElementById('sb-cg-outbound').value;
+		var doms = (document.getElementById('sb-cg-domains').value || '').trim();
+		if (!name) { sbOpResult(false, '组名不能为空。'); return; }
+		if (!doms) { sbOpResult(false, '至少填一个域名。'); return; }
+		sbCgAction('custom_group_create&name=' + encodeURIComponent(name) + '&outbound=' + encodeURIComponent(out) + '&domains=' + encodeURIComponent(doms), function() { location.reload(); });
+	};
+	window.sbCgDel = function(name) {
+		if (!confirm('确定删除自定义组 ' + name + ' 吗？组里域名将不再走该出口，改动后自动重启 sing-box。')) return;
+		sbCgAction('custom_group_del&name=' + encodeURIComponent(name), function() { location.reload(); });
+	};
+	window.sbCgOutbound = function(name, out) {
+		sbCgAction('custom_group_outbound&name=' + encodeURIComponent(name) + '&outbound=' + encodeURIComponent(out), function() { location.reload(); });
+	};
+	window.sbCgAddDomain = function(idx) {
+		var inp = document.getElementById('sb-cg-new-' + idx);
+		if (!inp) return;
+		var name = inp.getAttribute('data-name');
+		var d = (inp.value || '').trim().toLowerCase();
+		if (!d) { sbOpResult(false, '域名不能为空。'); return; }
+		sbCgAction('custom_group_domain&name=' + encodeURIComponent(name) + '&op=add&domain=' + encodeURIComponent(d), function() { location.reload(); });
+	};
+	window.sbCgDelDomain = function(name, d) {
+		if (!confirm('确定把 ' + d + ' 从 ' + name + ' 组删除吗？删除后自动重启 sing-box。')) return;
+		sbCgAction('custom_group_domain&name=' + encodeURIComponent(name) + '&op=del&domain=' + encodeURIComponent(d), function() { location.reload(); });
+	};
+	function sbRenderConns() {
+		var cEl = document.getElementById('sb-conns');
+		var cntEl = document.getElementById('sb-conn-count');
+		if (!cEl) return;
+		var d = sbConnData;
+		if (!d || !d.connections || d.connections.length === 0) {
+			cEl.textContent = '—（当前无连接）';
+			if (cntEl) cntEl.textContent = '';
+			return;
+		}
+		var qEl = document.getElementById('sb-conn-q');
+		var q = qEl ? qEl.value.toLowerCase() : '';
+		var rows = [];
+		for (var j = 0; j < d.connections.length; j++) {
+			var cc = d.connections[j];
+			// 搜索同时匹配订阅（fy/lj），方便只看某个订阅的连接；搜索在后端返回的全部连接里过滤，不只限显示的 30 条
+			if (!q || (cc.src + ' ' + cc.dst + ' ' + cc.proxy + ' ' + (cc.proxy === 'direct' ? '直连' : '') + ' ' + (cc.sub || '')).toLowerCase().indexOf(q) !== -1) rows.push(cc);
+		}
+		var totalMatched = rows.length;
+		// 显示最多 30 条（默认按流量排前 30，搜索时按流量排前 30 个命中）
+		if (rows.length > 30) rows = rows.slice(0, 30);
+		if (cntEl) cntEl.textContent = '共 ' + d.connections.length + ' 条' + (q ? '，命中 ' + totalMatched + ' 条' + (totalMatched > 30 ? '（显示前 30 条）' : '') : '（显示前 30 条）');
+		if (rows.length === 0) {
+			cEl.textContent = '—（无匹配的连接）';
+			return;
+		}
+		var ch = '<table class="sb-table sb-conns-table"><colgroup><col class="sb-col-src" /><col class="sb-col-dst" /><col class="sb-col-proxy" /><col class="sb-col-sub" /><col class="sb-col-delay" /><col class="sb-col-bytes" /><col class="sb-col-bytes" /></colgroup><tr><th>来源</th><th>目标</th><th>走的代理</th><th>订阅</th><th>延迟</th><th>下载</th><th>上传</th></tr>';
+		for (var k = 0; k < rows.length; k++) {
+			var r = rows[k];
+			var sub = r.sub || '—';
+			var subCls = sub === 'fy' ? 'sb-sub-fy' : (sub === 'lj' ? 'sb-sub-lj' : (sub === 'apro' ? 'sb-sub-apro' : (sub === 'manual' ? 'sb-sub-manual' : '')));
+			var subHtml = subCls ? '<span class="' + subCls + '">' + esc(sub) + '</span>' : esc(sub);
+			// 节点延迟：该连接所走节点的 urltest 延迟（每 3 分钟测一轮）；
+			// direct 直连无延迟显 —，节点无数据是正在测速
+			var latHtml;
+			if (r.proxy === 'direct') latHtml = '<span class="sb-lat-bad">—</span>';
+			else if (r.lat != null) latHtml = '<span class="' + latClass(r.lat) + '">' + esc(r.lat) + ' ms</span>';
+			else latHtml = '<span>测速中…</span>';
+			var proxyHtml = (r.proxy === 'direct') ? '直连' : esc(r.proxy);
+			ch += '<tr><td>' + esc(r.src) + '</td><td>' + esc(r.dst) + '</td><td>' + proxyHtml + '</td><td>' + subHtml + '</td><td>' + latHtml + '</td><td>' + fmtBytes(r.down) + '</td><td>' + fmtBytes(r.up) + '</td></tr>';
+		}
+		cEl.innerHTML = ch + '</table>';
+	}
+	// ---------- 诊断（功能 1/2/3 瘦版） ----------
+	// 迷你折线：节点最近 10 次延迟（traffic 回包的 lat_hist 带回）。
+	// 空点（测速失败）断线；少于 2 个有效点不画线；颜色按最新延迟（与节点表同口径）。
+	function sbSpark(points) {
+		if (!points || points.length === 0) return '';
+		var vals = [];
+		for (var i = 0; i < points.length; i++) if (points[i].d != null) vals.push(points[i].d);
+		if (vals.length === 0) return '<span class="sb-lat-bad">失败</span>';
+		if (vals.length === 1) return '<span class="sb-note">' + vals[0] + 'ms</span>';
+		var w = 64, h = 20;
+		var min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
+		if (max === min) max = min + 1;
+		var last = vals[vals.length - 1];
+		var segs = [], cur = [];
+		for (var j = 0; j < points.length; j++) {
+			if (points[j].d == null) { if (cur.length > 1) segs.push(cur); cur = []; continue; }
+			var x = (j / (points.length - 1)) * (w - 2) + 1;
+			var y = h - 2 - ((points[j].d - min) / (max - min)) * (h - 4);
+			cur.push(x.toFixed(1) + ',' + y.toFixed(1));
+		}
+		if (cur.length > 1) segs.push(cur);
+		var col = last < 150 ? '#66bb6a' : (last <= 300 ? '#ffa726' : '#ef5350');
+		var s = '<svg width="' + w + '" height="' + h + '" title="最近 ' + points.length + ' 次测速，最新 ' + last + 'ms">';
+		for (var k = 0; k < segs.length; k++) s += '<polyline points="' + segs[k].join(' ') + '" fill="none" stroke="' + col + '" stroke-width="1.5"/>';
+		return s + '</svg>';
+	}
+	function sbRenderSparks(latHist) {
+		var spans = document.querySelectorAll('.sb-spark');
+		for (var i = 0; i < spans.length; i++) {
+			var tag = spans[i].getAttribute('data-tag');
+			spans[i].innerHTML = sbSpark(latHist ? latHist[tag] : null);
+		}
+	}
+	// 换节点历史：各组最近 10 次自动换节点（traffic 回包的 switches 带回）
+	function sbRenderSwitches(switches) {
+		var el = document.getElementById('sb-switches');
+		if (!el) return;
+		var order = ['us', 'hk', 'jp', 'tw', 'sg', 'other', 'apro'];
+		var rows = [];
+		for (var i = 0; i < order.length; i++) {
+			var g = order[i];
+			var list = switches ? switches[g] : null;
+			if (!list) continue;
+			for (var j = list.length - 1; j >= 0; j--) {
+				var s = list[j];
+				var ts = s.t ? new Date(s.t * 1000).toLocaleString() : '—';
+				rows.push('<tr><td data-label="组">' + esc(sbGroupLabel[g] || g) + '</td><td data-label="时间">' + esc(ts) + '</td><td data-label="旧 → 新">' + esc(s.from || '（初始）') + ' → ' + esc(s.to || '—') + '</td></tr>');
+			}
+		}
+		if (rows.length === 0) {
+			el.innerHTML = '<span class="sb-note">暂无换节点记录（打开本页并开启“自动刷新”后开始记录）。</span>';
+			return;
+		}
+		el.innerHTML = '<table class="sb-table"><tr><th>组</th><th>时间</th><th>旧 → 新</th></tr>' + rows.join('') + '</table>';
+	}
+	// 过去一小时 Top 10 站点（runtime 回包的 top_hosts 带回）
+	function sbRenderTopHosts(list) {
+		var el = document.getElementById('sb-top-hosts');
+		if (!el) return;
+		if (!list || list.length === 0) {
+			el.innerHTML = '<span class="sb-note">暂无数据（打开本页后开始统计，每 5 秒采样一次）。</span>';
+			return;
+		}
+		var top = 0;
+		for (var i = 0; i < list.length; i++) top = Math.max(top, (list[i].down || 0) + (list[i].up || 0));
+		var h = '<table class="sb-table"><tr><th>#</th><th>站点</th><th>下载</th><th>上传</th><th>合计</th><th style="width:30%">占比</th></tr>';
+		for (var j = 0; j < list.length; j++) {
+			var r = list[j];
+			var tot = (r.down || 0) + (r.up || 0);
+			var pct = top > 0 ? Math.round(tot / top * 100) : 0;
+			h += '<tr><td data-label="#">' + (j + 1) + '</td><td data-label="站点">' + esc(r.host || '—') + '</td><td data-label="下载">' + fmtBytes(r.down || 0) + '</td><td data-label="上传">' + fmtBytes(r.up || 0) + '</td><td data-label="合计">' + fmtBytes(tot) + '</td><td data-label="占比"><div class="sb-topbar"><div class="sb-topfill" style="width:' + pct + '%"></div></div></td></tr>';
+		}
+		el.innerHTML = h + '</table>';
+	}
+	// 规则追踪：输域名查 DNS、静态规则、真实请求与实测路由
+	window.sbRunTrace = function() {
+		var inp = document.getElementById('sb-trace-input');
+		var btn = document.getElementById('sb-trace-btn');
+		var st = document.getElementById('sb-trace-status');
+		var res = document.getElementById('sb-trace-result');
+		if (!inp || !inp.value) return;
+		var host = inp.value.replace(/^\s+|\s+$/g, '');
+		if (!host) return;
+		if (btn) { btn.disabled = true; btn.textContent = '追踪中…'; }
+		if (st) st.textContent = '正在追踪…（DNS + 规则 + 真实请求，约几秒）';
+		if (res) res.innerHTML = '';
+		sbShowProgress('正在追踪…');
+		var xhr = new XMLHttpRequest();
+		xhr.open('POST', '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>', true);
+		xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		xhr.timeout = 30000;
+		xhr.ontimeout = xhr.onerror = function() {
+			if (btn) { btn.disabled = false; btn.textContent = '追踪'; }
+			sbHideProgress();
+			sbOpResult(false, '追踪失败：接口无响应或超时，请重试。');
+		};
+		xhr.onreadystatechange = function() {
+			if (xhr.readyState !== 4) return;
+			if (btn) { btn.disabled = false; btn.textContent = '追踪'; }
+			var d = null;
+			try { d = JSON.parse(xhr.responseText); } catch (e) { d = null; }
+			if (!d || !d.ok) {
+				sbHideProgress();
+				sbOpResult(false, '追踪失败：' + (d && d.error ? d.error : '接口无响应（HTTP ' + xhr.status + '）。'));
+				return;
+			}
+			sbHideProgress();
+			if (st) st.textContent = '';
+			var h = '<table class="sb-table sb-trace-table">';
+			h += '<tr><td>域名</td><td>' + esc(d.host || '') + '</td></tr>';
+			h += '<tr><td>DNS 解析</td><td>' + (d.dns && d.dns.length > 0 ? esc(d.dns.join(', ')) + ' <span class="sb-note">（经 dnsmasq → sing-box 5353）</span>' : '<span class="sb-lat-bad">解析失败</span>') + '</td></tr>';
+			var s = d.static || {};
+			var staticHtml;
+			if (s.final) {
+				staticHtml = '未命中任何规则，走默认出口 <b>' + esc(s.outbound || '—') + '</b>（route.final）';
+			} else {
+				staticHtml = '规则 #' + esc(s.idx) + '（' + esc(s.text || '') + '）→ 出口 <b>' + esc(s.outbound || '—') + '</b>';
+			}
+			if (s.before && s.before.length > 0) {
+				var b = [];
+				for (var i = 0; i < s.before.length; i++) b.push('#' + esc(s.before[i].idx) + ' ' + esc(s.before[i].tag) + ' → ' + esc(s.before[i].outbound || ''));
+				staticHtml += '<br /><span class="sb-note">在其之前的规则集规则（静态展不开，若命中则优先，见下方实测）：' + b.join('；') + '</span>';
+			}
+			h += '<tr><td>静态规则</td><td>' + staticHtml + '</td></tr>';
+			var r = d.real || {};
+			var codeHtml = (r.code && r.code !== '000') ? '<span class="sb-lat-ok">' + esc(r.code) + '</span>' : '<span class="sb-lat-bad">' + esc(r.code || '000') + '</span>';
+			h += '<tr><td>真实请求</td><td>HTTP ' + codeHtml + (r.time ? ' · ' + esc(r.time) + ' 秒' : '') + ' <span class="sb-note">（经 SOCKS 1080 真实请求一次；目标 IP 见上方 DNS 行）</span></td></tr>';
+			if (d.ground) {
+				h += '<tr><td>实测路由</td><td>' + esc(d.ground.rule || '') + (d.ground.chains && d.ground.chains.length > 0 ? '<br />出口链：' + esc(d.ground.chains.join(' → ')) : '') + '</td></tr>';
+			} else {
+				h += '<tr><td>实测路由</td><td><span class="sb-note">未捕获到实时连接（响应过小/过快），以上静态规则与真实请求为准。</span></td></tr>';
+			}
+			h += '</table>';
+			h += '<p class="sb-note">来源 IP 规则（102 / VM 排除）针对局域网设备，本次追踪从路由器本机发起，不参与判定。404 对 gstatic 这类根路径是正常响应（通了就是 404）。</p>';
+			if (res) res.innerHTML = h;
+		};
+		xhr.send('action=trace&host=' + encodeURIComponent(host));
+	};
+
+	// O1：节点延迟由 traffic AJAX 回填：首屏先画“测速中…”，数据到了填数并按延迟重排
+	// （只在第一次拿到延迟数据时重排，之后刷新只更新数字，避免行来回跳动；
+	// 无延迟数据的行沉底，保持原相对顺序；重排后按展开状态重算前 5 行可见；
+	// 搜索/分组筛选进行中不重排，只填数，避免打乱筛选项；
+	// 延迟格含迷你折线 span（.sb-spark），填数时保留它，由 sbRenderSparks 随后填充；
+	// 服务未运行（groups 为空）且无延迟数据时填“—”，与旧首屏一致；
+	// 服务在运行但 urltest 尚无历史时保持“测速中…”）。
+	var sbNodeLatSorted = false;
+	function sbFillNodeLat(lat, ping, groups) {
+		if (!lat) return;
+		var hasGroups = !!(groups && groups.length > 0);
+		var hasLat = false;
+		for (var k in lat) { if (Object.prototype.hasOwnProperty.call(lat, k)) { hasLat = true; break; } }
+		var gnames = ['us', 'hk', 'jp', 'tw', 'sg', 'other', 'apro'];
+		var sorted = false;
+		for (var gi = 0; gi < gnames.length; gi++) {
+			var tbl = document.getElementById('sb-nodes-' + gnames[gi]);
+			if (!tbl) continue;
+			var items = [];
+			var rows = tbl.getElementsByTagName('tr');
+			for (var i = 0; i < rows.length; i++) {
+				var cell = rows[i].querySelector ? rows[i].querySelector('td[data-label="延迟"]') : null;
+				if (!cell) continue;
+				var tag = rows[i].getAttribute('data-name') || '';
+				var server = rows[i].getAttribute('data-server') || '';
+				items.push({ row: rows[i], cell: cell, idx: items.length, tag: tag, server: server, lat: Object.prototype.hasOwnProperty.call(lat, tag) ? lat[tag] : null });
+			}
+			if (items.length === 0) continue;
+			var anyLat = false;
+			for (var j = 0; j < items.length; j++) {
+				var ms = items[j].lat;
+				var spark = items[j].cell.querySelector('.sb-spark');
+				var sparkHtml = spark ? spark.outerHTML : '';
+				var latHtml;
+				if (ms != null) {
+					anyLat = true;
+					latHtml = '<span class="' + latClass(ms) + '">' + ms + ' ms</span>';
+				} else if (hasLat) {
+					latHtml = '<span class="sb-lat-bad">超时</span>';
+					if (ping && ping[items[j].server] != null) latHtml += ' <span class="sb-ping">ping ' + ping[items[j].server] + 'ms</span>';
+				} else if (hasGroups) {
+					continue;
+				} else {
+					latHtml = '<span class="sb-lat-bad">—</span>';
+				}
+				items[j].cell.innerHTML = latHtml + (sparkHtml ? ' ' + sparkHtml : '');
+			}
+			if (sbNodeLatSorted || !anyLat) continue;
+			if (typeof sbNodeFilterWasActive !== 'undefined' && sbNodeFilterWasActive) continue;
+			items.sort(function(a, b) {
+				var la = (a.lat == null) ? 999999 : a.lat;
+				var lb = (b.lat == null) ? 999999 : b.lat;
+				if (la !== lb) return la - lb;
+				return a.idx - b.idx;
+			});
+			var expanded = false;
+			var extra = tbl.querySelectorAll('.sb-node-extra');
+			for (var e = 0; e < extra.length; e++) {
+				if (extra[e].style.display !== 'none') { expanded = true; break; }
+			}
+			var parent = items[0].row.parentNode;
+			for (var m = 0; m < items.length; m++) {
+				var r = items[m].row;
+				if (expanded) {
+					r.style.display = '';
+				} else if (m < 5) {
+					r.classList.remove('sb-node-extra');
+					r.style.display = '';
+				} else {
+					if (!r.classList.contains('sb-node-extra')) r.classList.add('sb-node-extra');
+					r.style.display = 'none';
+				}
+				parent.appendChild(r);
+			}
+			sorted = true;
+		}
+		if (sorted) sbNodeLatSorted = true;
+	}
+	// 网络健康：traffic 轮询带回的探针结果填数；空值 = 不通，首屏/从未测过时显示“检测中…”
+	// 通绿、不通红，检测中灰。
+	function sbRenderHealth(h) {
+		var map = { 'sb-health-v6-baidu': h.v6_baidu, 'sb-health-v6-cf': h.v6_cf, 'sb-health-v4-proxy-cf': h.v4_proxy_cf, 'sb-health-v4-baidu': h.v4_baidu };
+		for (var id in map) {
+			var el = document.getElementById(id);
+			if (!el) continue;
+			var v = map[id];
+			if (v === undefined || v === null || v === '') {
+				el.textContent = (h.ts && h.ts > 0) ? '不通' : '检测中…';
+				el.className = 'sb-rt-val ' + ((h.ts && h.ts > 0) ? 'sb-health-bad' : 'sb-health-wait');
+			} else {
+				el.textContent = '通 ' + parseFloat(v).toFixed(2) + 's';
+				el.className = 'sb-rt-val sb-health-ok';
+			}
+		}
+	}
+	// 总状态灯：由四路健康结果 + 服务/TUN 状态派生，不另发探针；健康每次刷新时同步更新。
+	// 等级：红 = 服务未运行 / TUN 未建立 / 任一 IPv4 路不通；黄 = 仅 IPv6 路不通；绿 = 四路全通；灰 = 未测过。
+	function sbRenderStatusLight(h) {
+		var dot = document.getElementById('sb-status-dot');
+		var txt = document.getElementById('sb-status-text');
+		var det = document.getElementById('sb-status-detail');
+		if (!dot || !txt || !det) return;
+		var names = { 'v6_baidu': 'IPv6 直连百度', 'v6_cf': 'IPv6 直连 Cloudflare', 'v4_proxy_cf': 'IPv4 经代理 Cloudflare', 'v4_baidu': 'IPv4 直连百度' };
+		var level, word, detail = '';
+		if (!sbRunning) {
+			level = 'wait'; word = '已停止'; detail = '（服务未运行）';
+		} else if (!sbTun0) {
+			level = 'bad'; word = '严重故障'; detail = '（TUN 未建立）';
+		} else if (!h || !h.ts) {
+			level = 'wait'; word = '检测中…';
+		} else {
+			var failed = [];
+			var keys = ['v6_baidu', 'v6_cf', 'v4_proxy_cf', 'v4_baidu'];
+			for (var i = 0; i < keys.length; i++) {
+				var v = h[keys[i]];
+				if (v === undefined || v === null || v === '') failed.push(keys[i]);
+			}
+			var v4bad = failed.indexOf('v4_proxy_cf') >= 0 || failed.indexOf('v4_baidu') >= 0;
+			if (failed.length === 0) {
+				level = 'ok'; word = '正常';
+			} else if (v4bad) {
+				level = 'bad'; word = '严重故障';
+				detail = '（' + sbStatusDetail(failed, names) + '）';
+			} else {
+				level = 'warn'; word = '部分异常';
+				detail = '（' + sbStatusDetail(failed, names) + '）';
+			}
+		}
+		dot.className = 'sb-status-dot sb-status-' + level;
+		txt.className = 'sb-status-text sb-status-' + level;
+		txt.textContent = word;
+		det.textContent = detail;
+	}
+	// 状态灯括号小字：单路用全名 + 不通；IPv6 两路 / IPv4 两路 / 四路全不通用合称；混用类别简称 + 顿号。
+	function sbStatusDetail(failed, names) {
+		var v6fail = failed.indexOf('v6_baidu') >= 0 && failed.indexOf('v6_cf') >= 0;
+		var v4fail = failed.indexOf('v4_proxy_cf') >= 0 && failed.indexOf('v4_baidu') >= 0;
+		if (failed.length === 1) return names[failed[0]] + ' 不通';
+		if (failed.length === 2 && v6fail) return 'IPv6 两路不通';
+		if (failed.length === 2 && v4fail) return 'IPv4 两路不通';
+		if (failed.length === 4) return '四路全不通';
+		var parts = [];
+		if (failed.indexOf('v4_proxy_cf') >= 0) parts.push('代理不通');
+		if (failed.indexOf('v4_baidu') >= 0) parts.push('IPv4 直连百度不通');
+		if (v6fail) parts.push('IPv6 两路不通');
+		else if (failed.indexOf('v6_baidu') >= 0 || failed.indexOf('v6_cf') >= 0) parts.push('IPv6 不通');
+		return parts.join('、');
+	}
+	function sbLoadTraffic() {
+		var txhr = new XMLHttpRequest();
+		txhr.open('GET', '<%=luci.dispatcher.build_url("admin", "services", "sing-box", "action")%>?action=traffic', true);
+		txhr.timeout = 15000;
+		// 超时/断网也要走失败分支（不能只靠 onreadystatechange 隐式触发）
+		txhr.ontimeout = txhr.onerror = function() {
+			var gEl = document.getElementById('sb-groups');
+			var cEl = document.getElementById('sb-conns');
+			if (gEl) gEl.textContent = '—（服务未运行或接口无响应）';
+			if (cEl) cEl.textContent = '—（服务未运行或接口无响应）';
+		};
+		txhr.onreadystatechange = function() {
+			if (txhr.readyState !== 4) return;
+			var gEl = document.getElementById('sb-groups');
+			var cEl = document.getElementById('sb-conns');
+			if (txhr.status !== 200) {
+				if (gEl) gEl.textContent = '—（服务未运行或接口无响应）';
+				if (cEl) cEl.textContent = '—（服务未运行或接口无响应）';
+				return;
+			}
+			try {
+				var d = JSON.parse(txhr.responseText);
+				sbConnData = d;
+				sbRenderGroups(d);
+				sbRenderGroupNow(d);
+				sbRenderConns();
+				sbRenderSwitches(d.switches);
+				// O1：节点延迟由这路回填（首屏只画“测速中…”）；填数在画迷你折线之前，折线随后补
+				if (d.node_lat) sbFillNodeLat(d.node_lat, d.ping_lat, d.groups);
+				// 网络健康探针结果由这路回填（首屏只画“检测中…”）；总状态灯随健康同步更新
+				if (d.health) { sbRenderHealth(d.health); sbRenderStatusLight(d.health); }
+				sbRenderSparks(d.lat_hist);
+				// 锁定态“当前模式”行的订阅/延迟跟着这路刷新走（urltest 每几分钟重测，不用锁定那一刻的快照）
+				if (d.manual && d.manual.now) {
+					sbRenderModeLock(d.manual.now, d.manual.sub || '', (d.manual.delay != null ? d.manual.delay : null));
+					sbRenderManualLock(d.manual.now);
+				}
+			} catch (e) {
+				if (gEl) gEl.textContent = '—（解析失败）';
+				if (cEl) cEl.textContent = '—（解析失败）';
+			}
+		};
+		txhr.send();
+	}
+	window.sbFilterConns = function() { sbRenderConns(); };
+	window.sbRefreshTraffic = function() { sbLoadTraffic(); };
+	window.sbAutoConns = function(on) {
+		if (sbConnTimer) { clearInterval(sbConnTimer); sbConnTimer = null; }
+		if (on) sbConnTimer = setInterval(sbLoadTraffic, 10000);
+	};
+	sbLoadTraffic();
+	// 自动刷新默认开启：页面打开即开始 10 秒轮询；关掉标签页/离开页面即停止，后台不占 CPU
+	if (document.getElementById('sb-conn-auto') && document.getElementById('sb-conn-auto').checked) sbAutoConns(true);
+})();
+</script>
+<%+footer%>
