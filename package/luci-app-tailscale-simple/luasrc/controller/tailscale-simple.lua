@@ -10,7 +10,7 @@
 --  3. 其余优化（按钮禁用、子网路由跳转、授权链接按登录态显示、状态绿灯）在视图层做。
 -- 0.4.0 改动（2026-12-04）：
 --  1. 节点表加「允许访问局域网」勾选：取消勾选后，防火墙挡掉该设备
---     的 Tailscale IP（100.x.x.x）到局域网 192.168.2.0/24 的流量；
+--     的 Tailscale IP（100.x.x.x）到局域网 192.168.3.0/24 的流量；
 --     重新勾选则放行。默认全部勾选（不改变现有行为）。
 --  2. 勾选状态存 /etc/tailscale-lan-blocked（一行一个被禁 IP），
 --     开机由 /etc/init.d/tailscale-lan-filter 按文件重建 nft 规则。
@@ -18,7 +18,7 @@
 --     挂 forward hook、优先级 filter - 10（在 fw4 之前），只 drop
 --     被禁 IP 到局域网的流量，其余 return 交回 fw4；不碰 fw4 规则。
 -- 0.4.3 改动（2026-12-04）：
---  1. 子网路由显示批准状态：读 Self.AllowedIPs，有 192.168.2.0/24
+--  1. 子网路由显示批准状态：读 Self.AllowedIPs，有 192.168.3.0/24
 --     即「已批准并生效」，否则仍是「广播中待批准」；
 --  2. 状态区加 Tailscale 版本号（tailscale version 首行）；
 --  3. 操作区加「刷新状态」按钮（页面重载）。
@@ -28,7 +28,7 @@ module("luci.controller.tailscale-simple", package.seeall)
 local _ = _ or function(s) return s end
 
 local UP_LOG = "/tmp/tailscale-simple-up.log"
-local LAN_ROUTE = "192.168.2.0/24"
+local LAN_ROUTE = "192.168.3.0/24"
 local BLOCKED_FILE = "/etc/tailscale-lan-blocked"
 local NFT_TABLE = "ts_lan_filter"
 local NFT_SET = "blocked_ips"
@@ -103,7 +103,7 @@ local function ensure_nft()
 	sys.call("nft add table inet " .. NFT_TABLE .. " 2>/dev/null")
 	sys.call("nft add chain inet " .. NFT_TABLE .. " " .. NFT_CHAIN .. " '{ type filter hook forward priority filter - 10; policy accept; }' 2>/dev/null")
 	sys.call("nft add set inet " .. NFT_TABLE .. " " .. NFT_SET .. " '{ type ipv4_addr; flags interval; }' 2>/dev/null")
-	sys.call("nft add rule inet " .. NFT_TABLE .. " " .. NFT_CHAIN .. " ip saddr @" .. NFT_SET .. " ip daddr 192.168.2.0/24 drop 2>/dev/null")
+	sys.call("nft add rule inet " .. NFT_TABLE .. " " .. NFT_CHAIN .. " ip saddr @" .. NFT_SET .. " ip daddr 192.168.3.0/24 drop 2>/dev/null")
 	sys.call("nft add rule inet " .. NFT_TABLE .. " " .. NFT_CHAIN .. " return 2>/dev/null")
 	local blocked = read_blocked()
 	for ip, _ in pairs(blocked) do
@@ -178,7 +178,7 @@ end
 -- 本机 is_self 时为 nil，视图不显示勾选框）。
 -- 本机放最前，其余按主机名排序。
 -- 第二返回值 route_approved：子网路由是否已获批（本机 AllowedIPs 里
--- 有 192.168.2.0/24 即 true；有 AllowedIPs 但无该段即 false；
+-- 有 192.168.3.0/24 即 true；有 AllowedIPs 但无该段即 false；
 -- 拿不到 JSON/无 Self/无 AllowedIPs 即 nil）。
 local function parse_nodes(blocked)
 	local nodes = {}
@@ -388,10 +388,10 @@ function action()
 		else
 			-- 后台跑 tailscale up（先确保服务在跑），输出写日志文件；
 			-- 授权链接从日志里取，页面刷新后显示。外层命令立即返回，
-			-- 不阻塞页面。路由广播与主路由一致：192.168.2.0/24。
+			-- 不阻塞页面。路由广播通达网段 192.168.3.0/24；--accept-dns=false 防 Tailscale 接管 DNS（v11）。
 			os.remove(UP_LOG)
 			persist_boot_state(true)
-			sys.call("(/etc/init.d/tailscale start >/dev/null 2>&1; sleep 2; tailscale up --advertise-routes=" .. LAN_ROUTE .. " >" .. UP_LOG .. " 2>&1 &) ")
+			sys.call("(/etc/init.d/tailscale start >/dev/null 2>&1; sleep 2; tailscale up --accept-dns=false --advertise-routes=" .. LAN_ROUTE .. " >" .. UP_LOG .. " 2>&1 &) ")
 			st = get_state()
 			st.message = "已发起登录，请等几秒后刷新页面，下方会显示授权链接，点开登录你的 Tailscale 账号即可。"
 		end

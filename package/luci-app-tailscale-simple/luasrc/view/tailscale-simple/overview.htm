@@ -26,7 +26,7 @@
 	<div class="cbi-value-field"><%=peers%> 台（不含本机）</div>
 </div>
 <div class="cbi-value">
-	<label class="cbi-value-title">子网路由 192.168.2.0/24</label>
+	<label class="cbi-value-title">子网路由 192.168.3.0/24</label>
 	<div class="cbi-value-field"><% if routes_advertised == true and routes_approved == true then %><span style="color:#16a34a">✓ 已批准并生效</span><% elseif routes_advertised == true then %>广播中（<a href="https://login.tailscale.com/admin/machines" target="_blank">去 Tailscale 后台批准</a>后才生效）<% elseif routes_advertised == false then %>未广播<% else %>未知（服务未运行或查不到）<% end %></div>
 </div>
 
@@ -99,7 +99,7 @@
 </script>
 
 <h3>节点列表</h3>
-<p>「允许访问局域网」取消勾选后，该设备的 Tailscale 地址会被防火墙挡住，进不了局域网 192.168.2.0/24；重新勾选即放行。默认全部勾选（与以前一样）。本机不需要经防火墙进自己的局域网，没有勾选框。</p>
+<p>「允许访问局域网」取消勾选后，该设备的 Tailscale 地址会被防火墙挡住，进不了局域网 192.168.3.0/24；重新勾选即放行。默认全部勾选（与以前一样）。本机不需要经防火墙进自己的局域网，没有勾选框。</p>
 <% if nodes and #nodes > 0 then %>
 <table class="table">
 	<tr class="tr table-titles">
@@ -124,5 +124,5 @@
 <% else %>
 <p>暂无节点信息（服务未运行或未登录）。</p>
 <% end %>
-<p>登录不成功或链接刷不出来时，用 SSH 跑 <code>tailscale up --advertise-routes=192.168.2.0/24</code>，按提示打开链接授权。</p>
+<p>登录不成功或链接刷不出来时，用 SSH 跑 <code>tailscale up --advertise-routes=192.168.3.0/24</code>，按提示打开链接授权。</p>
 <%+footer%>

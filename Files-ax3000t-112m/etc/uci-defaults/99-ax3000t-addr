@@ -1,8 +1,8 @@
 #!/bin/sh
-# AX3000T first-boot defaults (oc48018, 2026-11-23).
-# True defaults (LAN 192.168.2.6, timezone CST-8, hostname ax3000t) are
+# AX3000T first-boot defaults (oc48018, 2026-11-23; v11 LAN 192.168.3.1).
+# True defaults (LAN 192.168.3.1, timezone CST-8, hostname ax3000t) are
 # now set by /etc/board.d/03_ax3000t_defaults via board.json ->
-# config_generate, so a factory reset comes up as .5 / CST-8 / ax3000t
+# config_generate, so a factory reset comes up as .1 / CST-8 / ax3000t
 # without any one-time script. This uci-defaults script only fills the
 # gaps config_generate cannot set (zonename, per-band WiFi) and is
 # idempotent: every item is only touched while it is still at its
@@ -20,10 +20,10 @@
 rm -f /overlay/sysupgrade.tgz
 
 # LAN: only touch while still the OpenWrt factory default (.1). On a
-# fresh flash the board.d default is already .5, so this is normally a
+# fresh flash the board.d default is already .1, so this is normally a
 # no-op; it only matters if board.d did not run (should not happen).
 LAN_IP=$(uci get network.lan.ipaddr 2>/dev/null)
-[ "$LAN_IP" = "192.168.1.1" ] && uci set network.lan.ipaddr='192.168.2.6'
+[ "$LAN_IP" = "192.168.1.1" ] && uci set network.lan.ipaddr='192.168.3.1'
 
 # Hostname: only while still the config_generate default.
 HOSTNAME=$(uci get system.@system[0].hostname 2>/dev/null)

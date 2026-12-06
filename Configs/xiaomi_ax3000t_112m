@@ -50,6 +50,9 @@ CONFIG_PACKAGE_base-files=y
 CONFIG_PACKAGE_bash=y
 CONFIG_PACKAGE_bridger=y
 CONFIG_PACKAGE_busybox=y
+# v11: busybox base64 applet (subscription base64/v2rayNG decode path;
+# the stock busybox build has no base64).
+CONFIG_BUSYBOX_CONFIG_BASE64=y
 CONFIG_PACKAGE_ca-bundle=y
 CONFIG_PACKAGE_cgi-io=y
 CONFIG_PACKAGE_cloudflared=y

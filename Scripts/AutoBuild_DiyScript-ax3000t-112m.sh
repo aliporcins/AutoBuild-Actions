@@ -292,8 +292,8 @@ done
 for f in etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/openclash/GeoSite.dat etc/openclash/Country.mmdb; do
 	[ -s "files/$f" ] || { echo "ERROR: overlay file empty: $f"; exit 1; }
 done
-grep -q "192.168.2.6" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing LAN 192.168.2.6"; exit 1; }
-grep -q "192.168.2.6" files/etc/board.d/03_ax3000t_defaults || { echo "ERROR: board.d defaults missing LAN 192.168.2.6"; exit 1; }
+grep -q "192.168.3.1" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing LAN 192.168.3.1"; exit 1; }
+grep -q "192.168.3.1" files/etc/board.d/03_ax3000t_defaults || { echo "ERROR: board.d defaults missing LAN 192.168.3.1"; exit 1; }
 # Tailscale last state (2026-12-05): sysupgrade.conf must list the
 # tailscale config (carries settings.enabled), and the first-boot
 # applier must be present + executable + contain the restore logic.
@@ -316,7 +316,7 @@ grep -Fq "17 * * * * lua /etc/sing-box/sb-drift-watch.lua" files/etc/crontabs/ro
 # after one successful build proves the check works.
 grep -q "option small_flash_memory '1'" files/etc/config/openclash || echo "WARNING: openclash config missing small_flash_memory '1'"
 grep -q "small_flash_memory" files/etc/uci-defaults/zz-openclash-tmpcore || echo "WARNING: zz-openclash-tmpcore missing small_flash_memory uci set"
-grep -q "OpenClash small-flash core in tmp" files/etc/uci-defaults/zz-openclash-tmpcore || echo "WARNING: zz-openclash-tmpcore missing rc.local hook marker"
+grep -q "OpenClash small-flash core+data in tmp" files/etc/uci-defaults/zz-openclash-tmpcore || echo "WARNING: zz-openclash-tmpcore missing rc.local hook marker"
 python3 -c "import json; json.load(open('files/etc/sing-box/config.json'))" || { echo "ERROR: sing-box starter config is not valid JSON"; exit 1; }
 # Roaming (2026-12-02): 802.11r/k/v script + usteer config must be in the
 # image, and the factory WiFi must use one shared SSID 'AX3000T' on both
@@ -356,7 +356,7 @@ grep -q "ntp1.aliyun.com" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERRO
 grep -q "ntp.ntsc.ac.cn" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing NTP ntp.ntsc.ac.cn"; exit 1; }
 # Repo config must stay keyless: no subscriptions / credentials in git.
 ! grep -qi "subscription\|vless\|vmess\|trojan\|uuid\|password\|token\|private_key" files/etc/sing-box/config.json || { echo "ERROR: sing-box starter config in git contains credentials (must never enter the repo)"; exit 1; }
-echo "overlay OK: Files-ax3000t-112m/ in tree files/, key files present, LAN 192.168.2.6, starter config valid + keyless"
+echo "overlay OK: Files-ax3000t-112m/ in tree files/, key files present, LAN 192.168.3.1, starter config valid + keyless"
 
 # ---------------------------------------------------------------- 5. big binaries
 # sing-box-lx 1.14.6-lx.41 arm64 (Leadaxe/sing-box-lx fork; the MASQUE
@@ -407,28 +407,43 @@ echo "clash_meta OK: 57344126 B, aarch64 ELF, SHA256 verified"
 # fetch the official static tarball, verify SHA256, install tailscaled
 # over the feed binary via files/ (the files/ overlay wins over the
 # package file at image build time). The feed package still provides
-# /etc/init.d/tailscale + /etc/config/tailscale. Only tailscaled is
-# installed; tailscale is a symlink to it (same as the feed package
-# layout -- tailscaled detects argv[0] and runs CLI mode).
+# /etc/init.d/tailscale + /etc/config/tailscale.
+# v11: install the REAL tailscale CLI binary too (files/usr/sbin/tailscale,
+# overwriting the feed symlink). The feed builds tailscaled with
+# ts_include_cli, so its tailscale->tailscaled symlink works as a CLI;
+# the official static tailscaled does NOT do argv[0] CLI dispatch
+# (verified 2026-12-05/06: `tailscale version` fails with
+# "tailscaled does not take non-flag arguments"), so a symlink here
+# leaves the panel calling a dead CLI. The real CLI (31,913,193 B)
+# must sit at /usr/sbin/tailscale: PATH has /usr/sbin first, so a
+# leftover symlink there would shadow a /usr/bin copy.
 mkdir -p files/usr/sbin
 TS_URL="https://pkgs.tailscale.com/stable/tailscale_1.104.7_arm64.tgz"
 TS_TGZ_SHA256="d6bed2720310b328b861f943d7b4016c5358a9bad60575eb51e8143b79068484"
 curl -fsSL -o tailscale_1.104.7_arm64.tgz "$TS_URL" || { echo "ERROR: tailscale download failed"; exit 1; }
 echo "$TS_TGZ_SHA256  tailscale_1.104.7_arm64.tgz" | sha256sum -c - || { echo "ERROR: tailscale .tgz SHA256 mismatch"; exit 1; }
-tar xzf tailscale_1.104.7_arm64.tgz tailscale_1.104.7_arm64/tailscaled || { echo "ERROR: tailscale tar extract failed"; exit 1; }
+tar xzf tailscale_1.104.7_arm64.tgz tailscale_1.104.7_arm64/tailscaled tailscale_1.104.7_arm64/tailscale || { echo "ERROR: tailscale tar extract failed"; exit 1; }
 mv tailscale_1.104.7_arm64/tailscaled files/usr/sbin/tailscaled || { echo "ERROR: tailscaled move to tree files/ failed"; exit 1; }
+mv tailscale_1.104.7_arm64/tailscale files/usr/sbin/tailscale || { echo "ERROR: tailscale CLI move to tree files/ failed"; exit 1; }
 rm -rf tailscale_1.104.7_arm64 tailscale_1.104.7_arm64.tgz
-chmod 755 files/usr/sbin/tailscaled
-ln -sf tailscaled files/usr/sbin/tailscale
+chmod 755 files/usr/sbin/tailscaled files/usr/sbin/tailscale
 [ -x files/usr/sbin/tailscaled ] || { echo "ERROR: tailscaled not executable in tree files/"; exit 1; }
-[ -L files/usr/sbin/tailscale ] || { echo "ERROR: tailscale symlink missing in tree files/"; exit 1; }
+[ -x files/usr/sbin/tailscale ] || { echo "ERROR: tailscale CLI not executable in tree files/"; exit 1; }
+[ ! -L files/usr/sbin/tailscale ] || { echo "ERROR: tailscale must be the real CLI binary, not a symlink"; exit 1; }
 [ "$(stat -c%s files/usr/sbin/tailscaled)" -eq 40986698 ] || { echo "ERROR: tailscaled size changed (expected 40986698)"; exit 1; }
 echo "bd34e19b71fdbb11a6e603ac69af5e4d360ea983d0d9f93ff0a7210afff52ad5  files/usr/sbin/tailscaled" | sha256sum -c - || { echo "ERROR: tailscaled SHA256 mismatch"; exit 1; }
 grep -aq "1.104.7" files/usr/sbin/tailscaled || { echo "ERROR: tailscaled version string mismatch (expected 1.104.7)"; exit 1; }
+[ "$(stat -c%s files/usr/sbin/tailscale)" -eq 31913193 ] || { echo "ERROR: tailscale CLI size changed (expected 31913193)"; exit 1; }
+echo "362426a7417d85879cb76ae767375b1e839996cc63d5d2ebccd5b8bfdc736ec8  files/usr/sbin/tailscale" | sha256sum -c - || { echo "ERROR: tailscale CLI SHA256 mismatch"; exit 1; }
+grep -aq "1.104.7" files/usr/sbin/tailscale || { echo "ERROR: tailscale CLI version string mismatch (expected 1.104.7)"; exit 1; }
 if command -v file >/dev/null 2>&1; then
 	file files/usr/sbin/tailscaled | grep -q "ARM aarch64" || { echo "ERROR: tailscaled is not ARM aarch64 ELF"; exit 1; }
 fi
 echo "tailscaled OK: 1.104.7 static binary 40986698 B, aarch64, SHA256 verified"
+if command -v file >/dev/null 2>&1; then
+	file files/usr/sbin/tailscale | grep -q "ARM aarch64" || { echo "ERROR: tailscale CLI is not ARM aarch64 ELF"; exit 1; }
+fi
+echo "tailscale CLI OK: 1.104.7 static binary 31913193 B, aarch64, SHA256 verified"
 
 # ---------------------------------------------------------------- 6. hostapd patch
 # BSS Max Idle Period floor (2026-12-03): hostapd adopts the

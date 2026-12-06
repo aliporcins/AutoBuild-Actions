@@ -1,5 +1,6 @@
 #!/bin/sh
-# zz-openclash-tmpcore -- OpenClash small-flash core in /tmp (2026-12-05).
+# zz-openclash-tmpcore -- OpenClash small-flash core + geodata in /tmp.
+# (2026-12-05 core; 2026-12-06 v11 adds Country.mmdb/GeoSite.dat/ipsets.)
 #
 # Background: the 57MB clash_meta binary cannot live on the 17.9MB
 # (3000T) / 24.1MB (AX6000) overlay, so OpenClash manual core updates
@@ -9,6 +10,9 @@
 # to /tmp on every boot (rc.local hook below) so OpenClash always
 # has a working core after reboot; a manually updated core is lost
 # on reboot and falls back to the firmware version.
+# v11: the same /tmp relocation applies to the geodata OpenClash expects
+# under /tmp/etc/openclash/ (Country.mmdb, GeoSite.dat, china ipsets) --
+# without them Mihomo fails "Can't find MMDB" after every reboot.
 #
 # This script runs once on first boot (uci-defaults). It is idempotent:
 # re-running it adds nothing twice.
@@ -21,15 +25,32 @@ if [ -f /etc/config/openclash ]; then
 	uci commit openclash 2>/dev/null
 fi
 #
-# 2. rc.local hook: copy the firmware kernel to /tmp on every boot.
-#    Guarded by a marker grep so re-runs do not duplicate the lines.
-if [ -f /etc/rc.local ] && ! grep -q "OpenClash small-flash core in tmp" /etc/rc.local; then
+# 2. rc.local hook: copy the firmware core + geodata to /tmp on every boot.
+#    With small_flash_memory=1 OpenClash expects ALL of these under
+#    /tmp/etc/openclash/ (core, Country.mmdb, GeoSite.dat, ipsets; see
+#    /etc/init.d/openclash ipdb_path/geosite_path/chnr_path), but /tmp is
+#    tmpfs and wipes on reboot -- without this hook Mihomo fails with
+#    "Can't find MMDB" and the /etc/openclash/*.dat/*.ipset symlinks dangle
+#    (2026-12-06 live: Country.mmdb/GeoSite.dat/cache.db/ipsets all
+#    symlink to /tmp targets that do not exist; only clash_meta worked).
+#    Also restores geoip.metadb from the overlay copy if present
+#    (live /etc/openclash/Country.mmdb symlinks to /tmp/.../geoip.metadb;
+#    that file is not in the firmware, only on the live overlay).
+#    Guarded by a NEW marker (v11) so a kept-settings upgrade (which
+#    already has the old clash_meta-only block) still gets this block;
+#    the old block stays and is harmless (same clash_meta copy twice).
+if [ -f /etc/rc.local ] && ! grep -q "OpenClash small-flash core+data in tmp" /etc/rc.local; then
 	# Remove the trailing "exit 0", append the hook, re-add "exit 0".
 	sed -i '/^exit 0$/d' /etc/rc.local
 	{
-		echo "# OpenClash small-flash core in tmp"
+		echo "# OpenClash small-flash core+data in tmp (v11)"
 		echo "mkdir -p /tmp/etc/openclash/core"
 		echo "[ -f /rom/etc/openclash/core/clash_meta ] && cp -f /rom/etc/openclash/core/clash_meta /tmp/etc/openclash/core/clash_meta"
+		echo "[ -f /rom/etc/openclash/Country.mmdb ] && cp -f /rom/etc/openclash/Country.mmdb /tmp/etc/openclash/Country.mmdb"
+		echo "[ -f /rom/etc/openclash/GeoSite.dat ] && cp -f /rom/etc/openclash/GeoSite.dat /tmp/etc/openclash/GeoSite.dat"
+		echo "[ -f /rom/etc/openclash/china_ip_route.ipset ] && cp -f /rom/etc/openclash/china_ip_route.ipset /tmp/etc/openclash/china_ip_route.ipset"
+		echo "[ -f /rom/etc/openclash/china_ip6_route.ipset ] && cp -f /rom/etc/openclash/china_ip6_route.ipset /tmp/etc/openclash/china_ip6_route.ipset"
+		echo "[ -f /etc/openclash/geoip.metadb ] && cp -f /etc/openclash/geoip.metadb /tmp/etc/openclash/geoip.metadb"
 		echo "exit 0"
 	} >> /etc/rc.local
 fi

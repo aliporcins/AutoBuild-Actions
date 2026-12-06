@@ -420,9 +420,44 @@ local function scheme_names()
 	return a, b, q
 end
 
+-- v11: 确保 warp-masque 出站存在。密钥只来自运行时订阅（masque 订阅的共享账号），
+-- 固件里不带任何密钥。旧配置已有则不动；否则取第一个 type=="masque" 的订阅出站
+-- 克隆一份改 tag 为 warp-masque（字段由 clash_proxy_to_ob 的 masque 分支按
+-- 本机 sing-box 1.14.6-lx.41 约束产出，无 network/profile/network_list）。
+local function ensure_warp_masque(cfg)
+	for _, ob in ipairs(cfg.outbounds or {}) do
+		if ob.tag == "warp-masque" then return false end
+	end
+	for _, ob in ipairs(cfg.outbounds or {}) do
+		if ob.type == "masque" then
+			local clone = {}
+			for k, v in pairs(ob) do
+				if type(v) == "table" then
+					local t2 = {}
+					for k2, v2 in pairs(v) do t2[k2] = v2 end
+					clone[k] = t2
+				else
+					clone[k] = v
+				end
+			end
+			clone.tag = "warp-masque"
+			cfg.outbounds[#cfg.outbounds + 1] = clone
+			return true
+		end
+	end
+	return false
+end
+
 -- 确保 other 组含 warp-masque（方案 B 的兜底）；缺失时补上，返回是否改动
 local function ensure_other_backup(cfg)
 	local changed = false
+	-- v11: 仅当 warp-masque 出站存在时才追加；不存在时追加会留悬空引用，
+	-- sing-box check 直接 FATAL（2026-12-06 旧根因）。
+	local has_warp = false
+	for _, ob in ipairs(cfg.outbounds or {}) do
+		if ob.tag == "warp-masque" then has_warp = true break end
+	end
+	if not has_warp then return false end
 	for _, ob in ipairs(cfg.outbounds or {}) do
 		if ob.tag == "other" and ob.type == "urltest" then
 			local has = false
@@ -1727,12 +1762,12 @@ local function manual_proxy_rules(cfg)
 	return found
 end
 
--- manual 选择器的应有成员：配置里全部 vless/trojan/anytls/hysteria2 出站 tag（排序）＋ "warp-masque"。
+-- manual 选择器的应有成员：配置里全部 vless/trojan/anytls/hysteria2/masque 出站 tag（排序）＋ "warp-masque"。
 -- 全局函数（不加 local）：action() 的 upvalue 已满 60，全局查找不占 upvalue（同 merge_recommendations）。
 function manual_member_tags(cfg)
 	local tags = {}
 	for _, ob in ipairs(cfg.outbounds or {}) do
-		if ob.type == "vless" or ob.type == "trojan" or ob.type == "anytls" or ob.type == "hysteria2" then
+		if ob.type == "vless" or ob.type == "trojan" or ob.type == "anytls" or ob.type == "hysteria2" or ob.type == "masque" then
 			tags[#tags + 1] = ob.tag
 		end
 	end
@@ -2559,6 +2594,34 @@ local function clash_proxy_to_ob(m)
 		if m["skip-cert-verify"] == "true" or m["skip-cert-verify"] == true then tls.insecure = true end
 		ob.tls = tls
 		return ob
+	elseif t == "masque" then
+		-- v11: masque 订阅节点（WARP 共享账号）。本机 sing-box 1.14.6-lx.41
+		-- 拒绝 network/profile/network_list/keep_alive_period/idle_timeout
+		--（未知字段直接 FATAL），sni 用标准 tls 块，不用 flat sni。
+		local private_key = m["private-key"]
+		local public_key = m["public-key"]
+		local ip = m.ip
+		if not private_key or not public_key or not ip then return nil end
+		local ob = {type = "masque", tag = name, server = server, server_port = port,
+			private_key = private_key, public_key = public_key, ip = ip}
+		if m.ipv6 and m.ipv6 ~= "" then ob.ipv6 = m.ipv6 end
+		if m.uri and m.uri ~= "" then ob.uri = m.uri end
+		local mtu = tonumber(m.mtu)
+		if mtu and mtu > 0 then ob.mtu = mtu else ob.mtu = 1280 end
+		if m.sni and m.sni ~= "" then
+			ob.tls = {enabled = true, server_name = m.sni}
+		end
+		return ob
+	elseif t == "anytls" then
+		-- v11: anytls 订阅节点。出站形状与 parse_anytls（链接解析）一致。
+		local password = m.password
+		if not password then return nil end
+		local ob = {type = "anytls", tag = name, server = server, server_port = port, password = password}
+		local sni = m.sni or m.servername or ""
+		local tls = {enabled = true, server_name = sni}
+		if m["skip-cert-verify"] == "true" or m["skip-cert-verify"] == true then tls.insecure = true end
+		ob.tls = tls
+		return ob
 	end
 	return nil
 end
@@ -2715,7 +2778,7 @@ local function rebuild_with_manual()
 	local all_nodes = {}
 	if cfg and cfg.outbounds then
 		for _, ob in ipairs(cfg.outbounds) do
-			if (ob.type == "vless" or ob.type == "trojan" or ob.type == "anytls" or ob.type == "hysteria2") and ob.tag then
+			if (ob.type == "vless" or ob.type == "trojan" or ob.type == "anytls" or ob.type == "hysteria2" or ob.type == "masque") and ob.tag then
 				local stag = submap[ob.tag]
 				if not stag then
 					for _, s in ipairs(get_subs()) do
@@ -2829,6 +2892,17 @@ function rebuild_outbounds(all_nodes)
 	local tag_type = {}
 	for _, ob in ipairs(kept) do tag_type[ob.tag] = ob.type end
 	local PROTO_ORDER = { "vless", "trojan", "anytls", "hysteria2" }
+	-- v11: warp-masque 是否可用（旧配置已有，或本次有 masque 订阅节点可派生）；
+	-- 地区组只在可用时才引用它，否则 sing-box check 会因悬空引用失败。
+	local warp_available = false
+	for _, ob in ipairs(cfg.outbounds or {}) do
+		if ob.tag == "warp-masque" then warp_available = true break end
+	end
+	if not warp_available then
+		for _, ob in ipairs(kept) do
+			if ob.type == "masque" then warp_available = true break end
+		end
+	end
 	for _, g in ipairs({"us", "hk", "jp", "tw", "sg", "other", "apro"}) do
 		-- 6 个地区组永远建组（0 节点时只剩 warp-masque 兜底）：删掉唯一提供某地区
 		-- 节点的订阅也不会让该组被 dropped，sing-box check 不会拦下；
@@ -2856,7 +2930,7 @@ function rebuild_outbounds(all_nodes)
 				if not tag_type[t] then direct[#direct + 1] = t end
 			end
 			for _, t in ipairs(direct) do members[#members + 1] = t end
-			if g ~= "apro" then members[#members + 1] = "warp-masque" end
+			if g ~= "apro" and warp_available then members[#members + 1] = "warp-masque" end
 			new_out[#new_out + 1] = {
 				type = "urltest", tag = g,
 				outbounds = members,
@@ -2866,14 +2940,20 @@ function rebuild_outbounds(all_nodes)
 		end
 	end
 	-- 保留非节点 / 非 urltest 的原有出站（warp-masque / direct / block）；
-	-- 节点出站（vless/trojan/anytls/hysteria2）一律由订阅重建，不保留旧的（否则新旧同名节点会重复）
+	-- 节点出站（vless/trojan/anytls/hysteria2/masque）一律由订阅重建，不保留旧的
+	--（否则新旧同名节点会重复，check 会报 duplicate tag）。warp-masque 本身是
+	-- 派生出站，始终保留（订阅失效时它仍是可用的 warp 出口）。
 	local old = cfg.outbounds or {}
 	for _, ob in ipairs(old) do
-		if ob.type ~= "vless" and ob.type ~= "trojan" and ob.type ~= "anytls" and ob.type ~= "hysteria2" and ob.type ~= "urltest" then
+		if ob.tag == "warp-masque" then
+			new_out[#new_out + 1] = ob
+		elseif ob.type ~= "vless" and ob.type ~= "trojan" and ob.type ~= "anytls" and ob.type ~= "hysteria2" and ob.type ~= "urltest" and ob.type ~= "masque" then
 			new_out[#new_out + 1] = ob
 		end
 	end
 	cfg.outbounds = new_out
+	-- v11: 派生 warp-masque 出站（共享凭证，见 ensure_warp_masque）
+	ensure_warp_masque(cfg)
 	-- 订阅刷新后同步 manual 成员：锁定的节点被订阅移除时回落
 	-- （同地区节点优先，否则 warp-masque），回落信息作第 4 个返回值带出。
 	local fb_info = manual_sync_members(cfg)
@@ -3009,7 +3089,7 @@ function refresh_all_subscriptions()
 	local old_cfg = req_config()
 	if old_cfg and old_cfg.outbounds then
 		for _, ob in ipairs(old_cfg.outbounds) do
-			if (ob.type == "vless" or ob.type == "trojan" or ob.type == "anytls" or ob.type == "hysteria2") and ob.tag then
+			if (ob.type == "vless" or ob.type == "trojan" or ob.type == "anytls" or ob.type == "hysteria2" or ob.type == "masque") and ob.tag then
 				local stag = submap[ob.tag]
 				if not stag then
 					for _, s in ipairs(subs) do
