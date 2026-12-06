@@ -5,6 +5,21 @@
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 # Package set = oc48022 (ImageBuilder, ImmortalWrt 24.10.7, 246 entries) + zram
 # (2 more, 2026-12-04) = 248 entries.
+# v11.3 CHANGES (2026-12-06, branch build/ax3000t-112m-20261206-v11.3):
+# - REMOVED to slim the 112m image (user decision 2026-12-06 22:52):
+#   OpenClash (luci-app-openclash + mihomo core + GeoSite/Country.mmdb
+#   + ipsets + keep.d + first-boot hooks), TOTP second factor
+#   (luci-app-totp), bandwidth monitor (nlbwmon + luci-app-nlbwmon),
+#   Wake-on-LAN (etherwake + luci-app-wol), UPnP (miniupnpd-nftables +
+#   luci-app-upnp), Cloudflare Zero Trust tunnel (cloudflared +
+#   luci-app-cloudflared), and their luci-i18n-*-zh-cn packs.
+# - KEPT: Tailscale (+ panel), sing-box (+ v2ray geo data), base64 /
+#   openssl-util (v11.2), autoreboot, ramfree. No channel-analysis
+#   package was ever in this config (nothing to remove for it).
+# - The DiyScript gates the OpenClash clone + mihomo download on
+#   CONFIG_PACKAGE_luci-app-openclash, and the workflow defconfig gate
+#   + manifest check no longer list the removed packages, so a later
+#   re-enable is one config-line change away.
 # v4 CHANGES (2026-12-04, branch build/ax3000t-112m-20261204-v4):
 # - luci-app-tailscale-simple 0.2.0: restart button, title without
 #   "极简", node table, "最后在线" column (JSON last-seen), status dots,
@@ -64,14 +79,12 @@ CONFIG_PACKAGE_coreutils-base64=y
 CONFIG_PACKAGE_openssl-util=y
 CONFIG_PACKAGE_ca-bundle=y
 CONFIG_PACKAGE_cgi-io=y
-CONFIG_PACKAGE_cloudflared=y
 CONFIG_PACKAGE_curl=y
 CONFIG_PACKAGE_default-settings=y
 CONFIG_PACKAGE_default-settings-chn=y
 CONFIG_PACKAGE_dnsmasq-full=y
 CONFIG_PACKAGE_dropbear=y
 CONFIG_PACKAGE_eip197-mini-firmware=y
-CONFIG_PACKAGE_etherwake=y
 CONFIG_PACKAGE_firewall4=y
 CONFIG_PACKAGE_fitblk=y
 CONFIG_PACKAGE_fstools=y
@@ -211,28 +224,18 @@ CONFIG_PACKAGE_logd=y
 CONFIG_PACKAGE_lua=y
 CONFIG_PACKAGE_luci=y
 CONFIG_PACKAGE_luci-app-autoreboot=y
-CONFIG_PACKAGE_luci-app-cloudflared=y
 CONFIG_PACKAGE_luci-app-firewall=y
-CONFIG_PACKAGE_luci-app-nlbwmon=y
-CONFIG_PACKAGE_luci-app-openclash=y
 CONFIG_PACKAGE_luci-app-package-manager=y
 CONFIG_PACKAGE_luci-app-ramfree=y
-CONFIG_PACKAGE_luci-app-totp=y
 CONFIG_PACKAGE_luci-app-tailscale-simple=y
 CONFIG_PACKAGE_luci-app-ttyd=y
-CONFIG_PACKAGE_luci-app-upnp=y
-CONFIG_PACKAGE_luci-app-wol=y
 CONFIG_PACKAGE_luci-base=y
 CONFIG_PACKAGE_luci-compat=y
 CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
-CONFIG_PACKAGE_luci-i18n-cloudflared-zh-cn=y
 CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
-CONFIG_PACKAGE_luci-i18n-nlbwmon-zh-cn=y
 CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn=y
 CONFIG_PACKAGE_luci-i18n-ramfree-zh-cn=y
 CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y
-CONFIG_PACKAGE_luci-i18n-upnp-zh-cn=y
-CONFIG_PACKAGE_luci-i18n-wol-zh-cn=y
 CONFIG_PACKAGE_luci-lib-base=y
 CONFIG_PACKAGE_luci-lib-chartjs=y
 CONFIG_PACKAGE_luci-lib-ip=y
@@ -249,12 +252,10 @@ CONFIG_PACKAGE_luci-mod-system=y
 CONFIG_PACKAGE_luci-proto-ipv6=y
 CONFIG_PACKAGE_luci-proto-ppp=y
 CONFIG_PACKAGE_luci-theme-bootstrap=y
-CONFIG_PACKAGE_miniupnpd-nftables=y
 CONFIG_PACKAGE_mt7981-wo-firmware=y
 CONFIG_PACKAGE_mtd=y
 CONFIG_PACKAGE_netifd=y
 CONFIG_PACKAGE_nftables-json=y
-CONFIG_PACKAGE_nlbwmon=y
 CONFIG_PACKAGE_odhcp6c=y
 CONFIG_PACKAGE_odhcpd-ipv6only=y
 CONFIG_PACKAGE_openwrt-keyring=y

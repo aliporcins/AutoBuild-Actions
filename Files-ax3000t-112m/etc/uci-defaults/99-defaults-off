@@ -10,19 +10,14 @@
 # Services disabled here (their /etc/rc.d autostart links are removed, so a
 # fresh flash has them OFF by default; the user can re-enable any of them
 # in LuCI, which re-creates the link):
-#   openclash  - S99 link was in the image although its config enable='0'
-#                already gated the start; the init still ran once per boot.
-#   miniupnpd  - autostart was on in the image.
-#   etherwake  - S60 link was in the image (dead config: only a fake example
-#                target, no real target); autostart was on.
 #   odhcpd     - DHCPv6 + RA server; useless in AP mode (the main router
 #                192.168.2.1 does DHCPv6/RA, this box has no prefix to
 #                advertise -- it only logs "No default route present").
 #                Package stays installed; re-enable in LuCI if this box
 #                ever becomes the main router (then it MUST be on).
-#   nlbwmon    - per-host bandwidth stats; pure monitoring, off does not
-#                affect routing. Saves RAM + flash writes.
 #
+# v11.3 (2026-12-06): openclash, miniupnpd, etherwake and nlbwmon were
+# removed from the image entirely, so they are no longer listed here.
 # Added 2026-12-04 (odhcpd, nlbwmon): 256MB box, memory was critical
 # (ruby alloc rejected 2026-12-04); both are off by default, packages
 # stay so either can be re-enabled in LuCI.
@@ -40,7 +35,7 @@
 # no-op when the line is already absent. The .lua helper file itself
 # stays in the image (manual refresh in the panel still uses it).
 
-for svc in openclash miniupnpd etherwake odhcpd nlbwmon; do
+for svc in odhcpd; do
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable
 done
 
