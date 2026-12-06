@@ -23,7 +23,7 @@
 #      fail-fast on every key file.
 #   5. Download the large binaries at build time (never vendored in
 #      git) and verify tarball/.gz SHA256 + extracted size + SHA256 +
-#      aarch64 ELF: mihomo alpha-8800161 and tailscale 1.104.7 static
+#      aarch64 ELF: mihomo v1.19.34 and tailscale 1.104.7 static
 #      (v11.4-clash: sing-box-lx was removed from this variant, so its
 #      download block is gone). Tailscale note (v4): the 24.10 feed ships 1.80.3 and its
 #      Go is 1.23, while 1.104.x needs Go 1.27, so the daemon cannot be
@@ -313,19 +313,22 @@ grep -q "/etc/init.d/tailscale disable" files/etc/uci-defaults/99-tailscale-last
 # no drift-watch). The crontab keeps only the LED day/night lines and the
 # Tailscale DNS guard.
 ! grep -q "sing-box" files/etc/crontabs/root || { echo "ERROR: crontab must not reference sing-box (removed in v11.4)"; exit 1; }
-# OpenClash tmpcore (2026-12-05, v7): small_flash_memory=1 + first-boot
-# tmpcore hook so manual core updates work (57MB core cannot fit the
-# 17.9MB overlay; with small_flash_memory=1 the core lives in /tmp).
-# New gate: warning-only on first run (v7); promote to blocking in v8
-# after one successful build proves the check works.
-grep -q "option small_flash_memory '1'" files/etc/config/openclash || echo "WARNING: openclash config missing small_flash_memory '1'"
+# OpenClash direct-ROM (2026-12-07): small_flash_memory=0 + first-boot
+# hook repoints any stale /tmp symlinks at /rom. The 57MB core + 10MB
+# GeoSite.dat + Country.mmdb + ipsets live in /rom (squashfs) and are
+# read in place -- no 65MB copy to /tmp on every boot, no "Can't find
+# MMDB" after reboot (live-proven 2026-12-07 00:18). Trade-off: manual
+# core updates via the panel can't fit the 17.9MB overlay any more;
+# the core is pinned in firmware (mihomo v1.19.34, §5).
+grep -q "option small_flash_memory '0'" files/etc/config/openclash || echo "WARNING: openclash config missing small_flash_memory '0'"
 grep -q "small_flash_memory" files/etc/uci-defaults/zz-openclash-tmpcore || echo "WARNING: zz-openclash-tmpcore missing small_flash_memory uci set"
-grep -q "OpenClash small-flash core+data in tmp" files/etc/uci-defaults/zz-openclash-tmpcore || echo "WARNING: zz-openclash-tmpcore missing rc.local hook marker"
-# v11.4 MMDB fix: the hook must copy /rom Country.mmdb to /tmp geoip.metadb
-# (the live /etc/openclash/Country.mmdb symlink points there; the file
-# never existed in the overlay, so every reboot broke Mihomo with
-# "Can't find MMDB" -- 2026-12-06/07 live).
-grep -q "cp -f /rom/etc/openclash/Country.mmdb /tmp/etc/openclash/geoip.metadb" files/etc/uci-defaults/zz-openclash-tmpcore || { echo "ERROR: zz-openclash-tmpcore missing geoip.metadb copy from ROM Country.mmdb (v11.4 MMDB fix)"; exit 1; }
+grep -q "OpenClash direct-ROM" files/etc/uci-defaults/zz-openclash-tmpcore || echo "WARNING: zz-openclash-tmpcore missing direct-ROM marker"
+# Direct-ROM gates (blocking): the hook must not contain a real copy
+# command from /rom to /tmp, and must not carry the old tmpcopy marker.
+# (The hook's cleanup seds mention /tmp/etc/openclash with escaped
+# slashes, so they do not trip the unescaped pattern below.)
+grep -q "cp -f /rom/etc/openclash" files/etc/uci-defaults/zz-openclash-tmpcore && { echo "ERROR: zz-openclash-tmpcore must not copy /rom files to /tmp (direct-ROM design)"; exit 1; }
+grep -q "small-flash core+data in tmp" files/etc/uci-defaults/zz-openclash-tmpcore && { echo "ERROR: zz-openclash-tmpcore still carries the old tmpcopy hook marker"; exit 1; }
 # Roaming (2026-12-02): 802.11r/k/v script + usteer config must be in the
 # image, and the factory WiFi must use one shared SSID 'AX3000T' on both
 # bands (802.11r + usteer require the same SSID on every radio).
@@ -368,26 +371,28 @@ echo "overlay OK: Files-ax3000t-112m/ in tree files/, key files present, LAN 192
 # are gone with it. mihomo + tailscale blocks below are unchanged.)
 mkdir -p files/usr/bin
 
-# OpenClash Meta core (mihomo Prerelease-Alpha 8800161 arm64). Same pattern:
+# OpenClash Meta core (mihomo v1.19.34 stable, linux-arm64). Same pattern:
 # fetched here, .gz SHA256 verified, then binary size + SHA256 + ELF arch.
-# The Prerelease-Alpha release prunes old assets, so this pin 404s once a
-# newer alpha lands -- if so, re-pin to the current alpha (verified locally
-# first) instead of chasing it daily.
+# v1.19.34 (2026-11-27) replaces the Prerelease-Alpha 8800161 pin
+# (2026-12-07 user decision: latest stable). Stable releases are kept,
+# so this pin does not 404 when a newer alpha lands. .gz SHA256 +
+# binary size/SHA256 verified locally 2026-12-07 from the GitHub asset
+# before pinning (binary also contains the "v1.19.34" version string).
 mkdir -p files/etc/openclash/core
-MIHOMO_URL="https://github.com/MetaCubeX/mihomo/releases/download/Prerelease-Alpha/mihomo-linux-arm64-alpha-8800161.gz"
-MIHOMO_GZ_SHA256="50c55b3774d49a87d417416835de668edc52f12c33bf2452bb267da438ab7ae1"
-curl -fsSL -o mihomo-linux-arm64-alpha-8800161.gz "$MIHOMO_URL" || { echo "ERROR: mihomo download failed"; exit 1; }
-echo "$MIHOMO_GZ_SHA256  mihomo-linux-arm64-alpha-8800161.gz" | sha256sum -c - || { echo "ERROR: mihomo .gz SHA256 mismatch"; exit 1; }
-gzip -dc mihomo-linux-arm64-alpha-8800161.gz > files/etc/openclash/core/clash_meta || { echo "ERROR: mihomo gunzip failed"; exit 1; }
+MIHOMO_URL="https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-linux-arm64-v1.19.34.gz"
+MIHOMO_GZ_SHA256="daaf78a6240a282cdfd75bcbf98fe321f6bd52765cc29e79f344191198f0b50f"
+curl -fsSL -o mihomo-linux-arm64-v1.19.34.gz "$MIHOMO_URL" || { echo "ERROR: mihomo download failed"; exit 1; }
+echo "$MIHOMO_GZ_SHA256  mihomo-linux-arm64-v1.19.34.gz" | sha256sum -c - || { echo "ERROR: mihomo .gz SHA256 mismatch"; exit 1; }
+gzip -dc mihomo-linux-arm64-v1.19.34.gz > files/etc/openclash/core/clash_meta || { echo "ERROR: mihomo gunzip failed"; exit 1; }
 chmod 755 files/etc/openclash/core/clash_meta
-rm -f mihomo-linux-arm64-alpha-8800161.gz
+rm -f mihomo-linux-arm64-v1.19.34.gz
 [ -f files/etc/openclash/core/clash_meta ] || { echo "ERROR: clash_meta missing from tree files/"; exit 1; }
 [ -x files/etc/openclash/core/clash_meta ] || { echo "ERROR: clash_meta not executable in tree files/"; exit 1; }
 [ "$(wc -c < files/etc/openclash/core/clash_meta)" -eq 57344126 ] || { echo "ERROR: clash_meta size changed (expected 57344126)"; exit 1; }
-echo "8ba2cf98d966a10e811e9acd7896086a3eb065d9d5643d04aa66f8bdbf10dac9  files/etc/openclash/core/clash_meta" | sha256sum -c - || { echo "ERROR: clash_meta SHA256 mismatch"; exit 1; }
+echo "022da41e03ce70641a2f50c485b4f69ade8f1c7aeeece2cf1ec45c614a029441  files/etc/openclash/core/clash_meta" | sha256sum -c - || { echo "ERROR: clash_meta SHA256 mismatch"; exit 1; }
 file files/etc/openclash/core/clash_meta | grep -q "ARM aarch64" || { echo "ERROR: clash_meta is not ARM aarch64 ELF"; exit 1; }
 file files/etc/openclash/core/clash_meta | grep -q "ELF 64-bit" || { echo "ERROR: clash_meta is not 64-bit ELF"; exit 1; }
-echo "clash_meta OK: 57344126 B, aarch64 ELF, SHA256 verified"
+echo "clash_meta OK: mihomo v1.19.34, 57344126 B, aarch64 ELF, SHA256 verified"
 
 # Tailscale 1.104.7 arm64 static binaries (pkgs.tailscale.com, v4).
 # The 24.10 feed ships tailscale 1.80.3 and its Go is 1.23, while

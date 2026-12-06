@@ -1,66 +1,57 @@
 #!/bin/sh
-# zz-openclash-tmpcore -- OpenClash small-flash core + geodata in /tmp.
-# (2026-12-05 core; 2026-12-06 v11 adds Country.mmdb/GeoSite.dat/ipsets.)
+# zz-openclash-tmpcore -- OpenClash direct-ROM: core + geodata read straight from /rom.
+# (2026-12-07 direct-ROM redesign; supersedes the 2026-12-05/06 tmpcopy scheme.)
 #
-# Background: the 57MB clash_meta binary cannot live on the 17.9MB
-# (3000T) / 24.1MB (AX6000) overlay, so OpenClash manual core updates
-# fail with "No space left on device". With small_flash_memory=1 the
-# core lives in /tmp (tmpfs, 100MB+ free) instead; updates download
-# to /tmp and install there. The firmware kernel in /rom is copied
-# to /tmp on every boot (rc.local hook below) so OpenClash always
-# has a working core after reboot; a manually updated core is lost
-# on reboot and falls back to the firmware version.
-# v11: the same /tmp relocation applies to the geodata OpenClash expects
-# under /tmp/etc/openclash/ (Country.mmdb, GeoSite.dat, china ipsets) --
-# without them Mihomo fails "Can't find MMDB" after every reboot.
-# v11.4: the hook ALSO copies /rom Country.mmdb to /tmp geoip.metadb.
-# The package first-boot (small_flash_memory=1) symlinks the live
-# /etc/openclash/Country.mmdb to /tmp/etc/openclash/geoip.metadb, but
-# that file never existed in the firmware overlay -- the old hook only
-# copied it "if present in /etc/openclash", which was never true. So
-# every reboot left a dangling symlink and Mihomo died with
-# "Can't find MMDB" (2026-12-06/07 live, twice). Copying from the ROM
-# Country.mmdb (same 200.9K database) makes the hook self-sufficient.
+# Background: the old scheme set small_flash_memory=1 and copied the 57MB
+# clash_meta + 10MB GeoSite.dat + Country.mmdb + ipsets from /rom to /tmp
+# (tmpfs) on every boot, because the package symlinked /etc/openclash/*
+# to /tmp targets. That cost ~65MB of the 234MB RAM and broke Mihomo
+# with "Can't find MMDB" after every reboot (the geoip.metadb copy was
+# missing until v11.4). Live test 2026-12-07 00:18 proved the direct
+# route: repoint the /etc/openclash/* symlinks at /rom and OpenClash
+# runs fine (GeoIP(cn) DIRECT works, LAN clients route via HK node),
+# /tmp/etc/openclash/ drops from 64.9MB to 16KB.
 #
 # This script runs once on first boot (uci-defaults). It is idempotent:
 # re-running it adds nothing twice.
 #
-# 1. small_flash_memory=1 (the package default is 0). The config file
-#    is baked into the image on 3000T; on AX6000 the package generates
-#    it on first boot, so set it here to cover both.
+# 1. small_flash_memory=0 (the package default). With 0 the package uses
+#    /etc/openclash/ in place, which resolves to the /rom-baked files
+#    (core, Country.mmdb, GeoSite.dat, ipsets). The config file is baked
+#    into the image on 3000T; on AX6000 the package generates it on
+#    first boot, so set it here to cover both. This also migrates a
+#    kept-settings upgrade from v11.2 / v11.4-old (which had '1').
 if [ -f /etc/config/openclash ]; then
-	uci set openclash.config.small_flash_memory='1' 2>/dev/null
+	uci set openclash.config.small_flash_memory='0' 2>/dev/null
 	uci commit openclash 2>/dev/null
 fi
 #
-# 2. rc.local hook: copy the firmware core + geodata to /tmp on every boot.
-#    With small_flash_memory=1 OpenClash expects ALL of these under
-#    /tmp/etc/openclash/ (core, Country.mmdb, GeoSite.dat, ipsets; see
-#    /etc/init.d/openclash ipdb_path/geosite_path/chnr_path), but /tmp is
-#    tmpfs and wipes on reboot -- without this hook Mihomo fails with
-#    "Can't find MMDB" and the /etc/openclash/*.dat/*.ipset symlinks dangle
-#    (2026-12-06 live: Country.mmdb/GeoSite.dat/cache.db/ipsets all
-#    symlink to /tmp targets that do not exist; only clash_meta worked).
-#    Also restores geoip.metadb from the overlay copy if present
-#    (live /etc/openclash/Country.mmdb symlinks to /tmp/.../geoip.metadb;
-#    that file is not in the firmware, only on the live overlay).
-#    Guarded by a NEW marker (v11) so a kept-settings upgrade (which
-#    already has the old clash_meta-only block) still gets this block;
-#    the old block stays and is harmless (same clash_meta copy twice).
-if [ -f /etc/rc.local ] && ! grep -q "OpenClash small-flash core+data in tmp" /etc/rc.local; then
-	# Remove the trailing "exit 0", append the hook, re-add "exit 0".
-	sed -i '/^exit 0$/d' /etc/rc.local
-	{
-		echo "# OpenClash small-flash core+data in tmp (v11)"
-		echo "mkdir -p /tmp/etc/openclash/core"
-		echo "[ -f /rom/etc/openclash/core/clash_meta ] && cp -f /rom/etc/openclash/core/clash_meta /tmp/etc/openclash/core/clash_meta"
-		echo "[ -f /rom/etc/openclash/Country.mmdb ] && cp -f /rom/etc/openclash/Country.mmdb /tmp/etc/openclash/Country.mmdb"
-		echo "[ -f /rom/etc/openclash/Country.mmdb ] && cp -f /rom/etc/openclash/Country.mmdb /tmp/etc/openclash/geoip.metadb"
-		echo "[ -f /rom/etc/openclash/GeoSite.dat ] && cp -f /rom/etc/openclash/GeoSite.dat /tmp/etc/openclash/GeoSite.dat"
-		echo "[ -f /rom/etc/openclash/china_ip_route.ipset ] && cp -f /rom/etc/openclash/china_ip_route.ipset /tmp/etc/openclash/china_ip_route.ipset"
-		echo "[ -f /rom/etc/openclash/china_ip6_route.ipset ] && cp -f /rom/etc/openclash/china_ip6_route.ipset /tmp/etc/openclash/china_ip6_route.ipset"
-		echo "[ -f /etc/openclash/geoip.metadb ] && cp -f /etc/openclash/geoip.metadb /tmp/etc/openclash/geoip.metadb"
-		echo "exit 0"
-	} >> /etc/rc.local
+# 2. Remove the stale rc.local copy hook from the old tmpcopy scheme
+#    (kept-settings upgrades still carry it). It copied 65MB to /tmp
+#    on every boot for nothing now. The two seds below delete the old
+#    marker comments and every rc.local line mentioning /tmp/etc/openclash.
+if [ -f /etc/rc.local ]; then
+	sed -i '/OpenClash small-flash/d' /etc/rc.local
+	sed -i '/\/tmp\/etc\/openclash/d' /etc/rc.local
+fi
+#
+# 3. Repoint any /etc/openclash/* symlink still pointing at /tmp
+#    (kept-settings upgrades from the small_flash_memory=1 era) at
+#    the /rom file. On a fresh flash there are no symlinks at all --
+#    the paths resolve straight to the /rom-baked files. cache.db is
+#    left alone (it must stay writable in /tmp).
+for n in Country.mmdb GeoSite.dat china_ip_route.ipset china_ip6_route.ipset; do
+	if [ -L "/etc/openclash/$n" ]; then
+		t=$(readlink "/etc/openclash/$n")
+		case "$t" in
+			/tmp/*) ln -sf "/rom/etc/openclash/$n" "/etc/openclash/$n" ;;
+		esac
+	fi
+done
+if [ -L /etc/openclash/clash ]; then
+	t=$(readlink /etc/openclash/clash)
+	case "$t" in
+		/tmp/*) ln -sf /rom/etc/openclash/core/clash_meta /etc/openclash/clash ;;
+	esac
 fi
 exit 0

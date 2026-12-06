@@ -6,8 +6,9 @@
 # Package set = oc48022 (ImageBuilder, ImmortalWrt 24.10.7, 246 entries) + zram
 # (2 more, 2026-12-04) = 248 entries.
 # v11.4-clash CHANGES (2026-12-07, branch build/ax3000t-112m-20261206-v11.4-clash):
-# - Clash-only variant, built in parallel with v11.3 (which is sing-box-only).
-#   User decision 2026-12-07 00:04: one firmware with only Clash + Tailscale.
+# - Clash-only variant. User decision 2026-12-07 00:04: one firmware
+#   with only Clash + Tailscale; v11.3 (sing-box-only) CANCELLED
+#   2026-12-07 00:20 by user -- this is now the ONLY 3000T firmware.
 # - REMOVED to slim the 112m image (same list as v11.3, EXCEPT OpenClash
 #   stays): sing-box (lx.41 binary + panel + geo data + drift-watch cron +
 #   keep.d), TOTP second factor (luci-app-totp), bandwidth monitor
@@ -15,19 +16,23 @@
 #   UPnP (miniupnpd-nftables + luci-app-upnp), Cloudflare Zero Trust
 #   tunnel (cloudflared + luci-app-cloudflared), and their
 #   luci-i18n-*-zh-cn packs.
-# - KEPT: OpenClash (luci-app-openclash 0.48.002 + mihomo alpha-8800161 +
+# - KEPT: OpenClash (luci-app-openclash 0.48.002 + mihomo v1.19.34 +
 #   GeoSite/Country.mmdb + ipsets + keep.d + first-boot hooks), Tailscale
 #   (+ panel), base64 / openssl-util (v11.2), autoreboot, ramfree.
 #   No channel-analysis package was ever in this config (nothing to
-#   remove for it). 99-warp-handshake-route stays (harmless without WARP,
-#   same as v11.3); proxy-switch stays (OpenClash-only since oc48011).
-# - MMDB fix (v11.4): zz-openclash-tmpcore rc.local hook now also copies
-#   /rom/etc/openclash/Country.mmdb to /tmp/etc/openclash/geoip.metadb,
-#   so the live /etc/openclash/Country.mmdb symlink (created by the
-#   package first-boot when small_flash_memory=1) resolves after every
-#   reboot. Previously the hook only copied geoip.metadb if it existed
-#   in the overlay, which it never did -- live Mihomo failed
-#   "Can't find MMDB" after every reboot (2026-12-06/07 live).
+#   remove for it). 99-warp-handshake-route stays (harmless without WARP);
+#   proxy-switch stays (OpenClash-only since oc48011).
+# - Direct-ROM (2026-12-07, user decision 00:20): OpenClash reads the
+#   57MB core + GeoSite.dat + Country.mmdb + ipsets straight from /rom
+#   (small_flash_memory=0; zz-openclash-tmpcore repoints any stale
+#   /tmp symlinks at /rom and strips the old rc.local copy hook).
+#   Live-proven 2026-12-07 00:18: GeoIP(cn) DIRECT works, LAN clients
+#   route via HK node, /tmp/etc/openclash/ drops 64.9MB -> 16KB.
+#   Trade-off: panel core updates can't fit the 17.9MB overlay; the
+#   core is pinned in firmware (mihomo v1.19.34, DiyScript §5).
+# - Mihomo v1.19.34 stable (2026-11-27, linux-arm64; replaces the
+#   Prerelease-Alpha 8800161 pin; .gz SHA256 + binary SHA256/size
+#   verified locally 2026-12-07 from the GitHub asset before pinning).
 # - The DiyScript OpenClash clone + mihomo download stay UNCONDITIONAL
 #   (v11.2 behaviour); the v11.3 config-gating was NOT carried over.
 #   The workflow defconfig gate + manifest check keep luci-app-openclash.
@@ -38,8 +43,8 @@
 # - Tailscale daemon 1.80.3 -> 1.104.7 static binary (DiyScript §5
 #   downloads the official arm64 tarball; the 24.10 feed Go is 1.23
 #   but 1.104.x needs Go 1.27, so it cannot be built from source).
-# - Clash core stays Meta Prerelease-Alpha faf5a5e (2026-11-30, still
-#   the latest alpha; the stable v1.19.34 is older code). It is baked
+# - Clash core is mihomo v1.19.34 stable (2026-12-07 user decision:
+#   latest stable; replaces the Prerelease-Alpha pin). It is baked
 #   into the image (/rom) by the DiyScript; the slim keep.d + the
 #   zz-fix-openclash-keepd first-boot script keep it OUT of the
 #   sysupgrade backup and drop any stale overlay copy, so the 28MB
