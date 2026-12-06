@@ -50,15 +50,18 @@ CONFIG_PACKAGE_base-files=y
 CONFIG_PACKAGE_bash=y
 CONFIG_PACKAGE_bridger=y
 CONFIG_PACKAGE_busybox=y
-# v11.1: busybox base64 applet (subscription base64/v2rayNG decode path;
-# the stock busybox build has no base64). NOTE: use BUSYBOX_DEFAULT_*,
-# NOT BUSYBOX_CONFIG_* -- the CONFIG_ symbol is only defined in Kconfig
-# when BUSYBOX_CUSTOM=y, so plain `make defconfig` silently drops it
-# (v11 shipped without base64 for exactly this reason). The DEFAULT_
-# symbol is always defined (package/utils/busybox/Config-defaults.in)
-# and is what the busybox Makefile reads when CUSTOM is off
-# (BUSYBOX_SYM=DEFAULT).
-CONFIG_BUSYBOX_DEFAULT_BASE64=y
+# v11.2: base64 for the subscription decode path (sing-box.lua tries
+# `openssl base64 -d`, then `base64 -d`). The stock busybox build has no
+# base64 applet, and busybox applets CANNOT be enabled from .config:
+# BUSYBOX_DEFAULT_* symbols are promptless (`config X / bool / default n`
+# in package/utils/busybox/Config-defaults.in), and Kconfig drops .config
+# assignments to promptless symbols -- run 47615088673 proved it: the
+# v11.1 CONFIG_BUSYBOX_DEFAULT_BASE64=y gate failed at Pre-download
+# (verified with kconfiglib: promptless =y dropped, prompted =y kept).
+# So provide base64 via real packages instead (both are prompted PACKAGE
+# symbols and survive defconfig like every other package in this file).
+CONFIG_PACKAGE_coreutils-base64=y
+CONFIG_PACKAGE_openssl-util=y
 CONFIG_PACKAGE_ca-bundle=y
 CONFIG_PACKAGE_cgi-io=y
 CONFIG_PACKAGE_cloudflared=y

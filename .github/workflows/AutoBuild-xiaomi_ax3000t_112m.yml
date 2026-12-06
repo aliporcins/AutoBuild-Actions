@@ -244,27 +244,21 @@ jobs:
         # Fail fast on silent defconfig drops of the promised feature
         # packages. A missing symbol must abort the build, not ship an
         # image missing a promised feature.
-        for pkg in luci-app-openclash luci-app-autoreboot luci-app-ramfree luci-app-nlbwmon luci-app-ttyd luci-app-upnp luci-app-wol luci-app-firewall luci-app-package-manager luci-base luci-compat nlbwmon ttyd miniupnpd-nftables etherwake dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn umdns usteer v2ray-geoip v2ray-geosite unzip bash curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-sched-bpf kmod-tun odhcpd-ipv6only odhcp6c firewall4; do
+        for pkg in luci-app-openclash luci-app-autoreboot luci-app-ramfree luci-app-nlbwmon luci-app-ttyd luci-app-upnp luci-app-wol luci-app-firewall luci-app-package-manager luci-base luci-compat nlbwmon ttyd miniupnpd-nftables etherwake dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn umdns usteer v2ray-geoip v2ray-geosite unzip bash curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-sched-bpf kmod-tun odhcpd-ipv6only odhcp6c firewall4 openssl-util coreutils-base64; do
           grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || { echo "ERROR: CONFIG_PACKAGE_${pkg} dropped by defconfig"; exit 1; }
         done
-        # v11.1: busybox base64 must survive defconfig. The applet is
-        # requested via BUSYBOX_DEFAULT_BASE64 (always defined in
-        # Config-defaults.in); the BUSYBOX_CONFIG_BASE64 spelling is only
-        # defined when BUSYBOX_CUSTOM=y and defconfig silently drops it
-        # (v11 shipped without base64 for exactly this reason).
-        grep -q "^CONFIG_BUSYBOX_DEFAULT_BASE64=y" .config || { echo "ERROR: CONFIG_BUSYBOX_DEFAULT_BASE64 dropped by defconfig"; exit 1; }
+        # v11.2: do NOT gate on BUSYBOX_* symbols here. BUSYBOX_DEFAULT_*
+        # symbols are promptless, so Kconfig drops any .config assignment
+        # to them (run 47615088673: v11.1's CONFIG_BUSYBOX_DEFAULT_BASE64=y
+        # was dropped by defconfig and the fatal gate failed the build).
+        # The base64 decode path is provided by the openssl-util and
+        # coreutils-base64 packages above, which are gated in the loop.
         # Report (not fatal): any other requested package defconfig dropped,
         # e.g. a versioned lib whose suffix moved on the branch. The build
         # continues; the dropped list is in the log for the report.
         echo "=== defconfig outcome: dropped requested packages (if any) ==="
         grep '^CONFIG_PACKAGE_.*=y' $GITHUB_WORKSPACE/Configs/$CONFIG_FILE | sed 's/^CONFIG_PACKAGE_//; s/=y$//' | while read -r p; do
           grep -q "^CONFIG_PACKAGE_${p}=y" .config || echo "DROPPED: $p"
-        done
-        # v11.1: same report for BUSYBOX symbols (DEFAULT_ and CONFIG_
-        # prefixes). v11's base64 drop was invisible because this loop
-        # only covered CONFIG_PACKAGE_*.
-        grep '^CONFIG_BUSYBOX_.*=y' $GITHUB_WORKSPACE/Configs/$CONFIG_FILE | sed 's/^CONFIG_BUSYBOX_//; s/=y$//' | while read -r p; do
-          grep -q "^CONFIG_BUSYBOX_${p}=y" .config || echo "DROPPED: BUSYBOX_${p}"
         done
         echo "=== defconfig outcome end ==="
         make download -j$(nproc)
@@ -277,14 +271,19 @@ jobs:
         [ "$?" == 0 ] && echo "Compile_Result=true" >> $GITHUB_ENV || echo "Compile_Result=false" >> $GITHUB_ENV
         echo "=== built 112m artifacts ==="
         ls -la bin/targets/mediatek/filogic/*ax3000t-112m-nmbm* || { echo "ERROR: no ax3000t-112m-nmbm artifacts under bin/targets/mediatek/filogic/"; exit 1; }
-        # v11.1: image-level base64 gate. The built busybox binary must
-        # contain the base64 applet; if BUSYBOX_DEFAULT_BASE64 did not
-        # take effect, fail here rather than uploading an image whose
-        # subscription base64 decode path is dead (v11).
-        BB_BIN=$(ls build_dir/target-*/busybox-*/busybox 2>/dev/null | head -n1)
-        [ -n "$BB_BIN" ] && [ -f "$BB_BIN" ] || { echo "ERROR: built busybox binary not found under build_dir"; exit 1; }
-        grep -aq "base64" "$BB_BIN" || { echo "ERROR: built busybox ($BB_BIN) has no base64 applet"; exit 1; }
-        echo "busybox base64 OK: $BB_BIN contains base64 applet"
+        # v11.2: image-level base64 gate. The subscription decode path
+        # needs `openssl base64 -d` (primary) or `base64 -d` (fallback).
+        # Busybox applets cannot be enabled from .config (BUSYBOX_DEFAULT_*
+        # symbols are promptless; Kconfig drops the assignment -- run
+        # 47615088673), so the decode path is provided by the openssl-util
+        # and coreutils-base64 packages instead. Verify both binaries are
+        # in the assembled target rootfs; fail here rather than uploading
+        # an image whose subscription base64 decode path is dead (v11).
+        ROOTFS_OPENSSL=$(ls build_dir/target-*/root-*/usr/bin/openssl 2>/dev/null | head -n1)
+        [ -n "$ROOTFS_OPENSSL" ] || { echo "ERROR: openssl CLI not in built rootfs (subscription base64 decode path dead)"; exit 1; }
+        ROOTFS_BASE64=$(ls build_dir/target-*/root-*/usr/bin/base64 build_dir/target-*/root-*/usr/libexec/base64-coreutils 2>/dev/null | head -n1)
+        [ -n "$ROOTFS_BASE64" ] || { echo "ERROR: base64 CLI not in built rootfs (subscription base64 fallback dead)"; exit 1; }
+        echo "base64 decode path OK: $ROOTFS_OPENSSL + $ROOTFS_BASE64 in target rootfs"
 
     - name: Checkout Firmware
       if: steps.compile.outcome == 'success' && !cancelled()

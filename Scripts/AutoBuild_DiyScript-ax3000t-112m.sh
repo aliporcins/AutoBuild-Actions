@@ -34,13 +34,16 @@ set -o pipefail
 [ -n "${GITHUB_WORKSPACE:-}" ] || { echo "ERROR: GITHUB_WORKSPACE unset"; exit 1; }
 [ -f Makefile ] && [ -d target/linux/mediatek ] || { echo "ERROR: not run from the openwrt tree root (no Makefile / target/linux/mediatek)"; exit 1; }
 [ -f .config ] || { echo "ERROR: .config missing (workflow must cp Configs/xiaomi_ax3000t_112m .config first)"; exit 1; }
-# base64 input gate (v11.1): the busybox base64 applet must be requested
-# via the DEFAULT symbol, NOT the CONFIG_ symbol -- CONFIG_BUSYBOX_CONFIG_BASE64
-# is only defined in Kconfig when BUSYBOX_CUSTOM=y, so defconfig silently
-# drops it and the image ships without base64 (v11). The DEFAULT_ symbol
-# is always defined (Config-defaults.in) and is what the busybox Makefile
-# reads when CUSTOM is off. Fail here if the input config lacks it.
-grep -q "^CONFIG_BUSYBOX_DEFAULT_BASE64=y" .config || { echo "ERROR: .config missing CONFIG_BUSYBOX_DEFAULT_BASE64=y (busybox base64 will not be built; do NOT use CONFIG_BUSYBOX_CONFIG_BASE64, defconfig drops it)"; exit 1; }
+# base64 input gate (v11.2): the subscription decode path needs `openssl
+# base64 -d` (primary) or `base64 -d` (fallback). Do NOT request the
+# busybox applet via BUSYBOX_DEFAULT_BASE64 / BUSYBOX_CONFIG_BASE64:
+# BUSYBOX_DEFAULT_* symbols are promptless, so Kconfig drops .config
+# assignments to them (run 47615088673 proved it: v11.1's
+# CONFIG_BUSYBOX_DEFAULT_BASE64=y was dropped by defconfig). The decode
+# path is provided by real packages instead; fail here if either is
+# missing from the input config.
+grep -q "^CONFIG_PACKAGE_openssl-util=y" .config || { echo "ERROR: .config missing CONFIG_PACKAGE_openssl-util=y (subscription base64 decode path dead)"; exit 1; }
+grep -q "^CONFIG_PACKAGE_coreutils-base64=y" .config || { echo "ERROR: .config missing CONFIG_PACKAGE_coreutils-base64=y (subscription base64 fallback dead)"; exit 1; }
 [ -d "$GITHUB_WORKSPACE/Files-ax3000t-112m" ] || { echo "ERROR: Files-ax3000t-112m/ missing from the repo checkout"; exit 1; }
 
 echo "=== AX3000T-112m DiyScript start ==="
