@@ -244,7 +244,7 @@ jobs:
         # Fail fast on silent defconfig drops of the promised feature
         # packages. A missing symbol must abort the build, not ship an
         # image missing a promised feature.
-        for pkg in luci-app-openclash luci-app-autoreboot luci-app-ramfree luci-app-nlbwmon luci-app-ttyd luci-app-upnp luci-app-wol luci-app-firewall luci-app-package-manager luci-base luci-compat nlbwmon ttyd miniupnpd-nftables etherwake dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn umdns usteer v2ray-geoip v2ray-geosite unzip bash curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-sched-bpf kmod-tun odhcpd-ipv6only odhcp6c firewall4 openssl-util coreutils-base64; do
+        for pkg in luci-app-openclash luci-app-autoreboot luci-app-ramfree luci-app-ttyd luci-app-firewall luci-app-package-manager luci-base luci-compat ttyd dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn umdns usteer v2ray-geoip v2ray-geosite unzip bash curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-sched-bpf kmod-tun odhcpd-ipv6only odhcp6c firewall4 openssl-util coreutils-base64; do
           grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || { echo "ERROR: CONFIG_PACKAGE_${pkg} dropped by defconfig"; exit 1; }
         done
         # v11.2: do NOT gate on BUSYBOX_* symbols here. BUSYBOX_DEFAULT_*

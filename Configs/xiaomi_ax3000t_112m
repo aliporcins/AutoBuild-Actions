@@ -5,6 +5,32 @@
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 # Package set = oc48022 (ImageBuilder, ImmortalWrt 24.10.7, 246 entries) + zram
 # (2 more, 2026-12-04) = 248 entries.
+# v11.4-clash CHANGES (2026-12-07, branch build/ax3000t-112m-20261206-v11.4-clash):
+# - Clash-only variant, built in parallel with v11.3 (which is sing-box-only).
+#   User decision 2026-12-07 00:04: one firmware with only Clash + Tailscale.
+# - REMOVED to slim the 112m image (same list as v11.3, EXCEPT OpenClash
+#   stays): sing-box (lx.41 binary + panel + geo data + drift-watch cron +
+#   keep.d), TOTP second factor (luci-app-totp), bandwidth monitor
+#   (nlbwmon + luci-app-nlbwmon), Wake-on-LAN (etherwake + luci-app-wol),
+#   UPnP (miniupnpd-nftables + luci-app-upnp), Cloudflare Zero Trust
+#   tunnel (cloudflared + luci-app-cloudflared), and their
+#   luci-i18n-*-zh-cn packs.
+# - KEPT: OpenClash (luci-app-openclash 0.48.002 + mihomo alpha-8800161 +
+#   GeoSite/Country.mmdb + ipsets + keep.d + first-boot hooks), Tailscale
+#   (+ panel), base64 / openssl-util (v11.2), autoreboot, ramfree.
+#   No channel-analysis package was ever in this config (nothing to
+#   remove for it). 99-warp-handshake-route stays (harmless without WARP,
+#   same as v11.3); proxy-switch stays (OpenClash-only since oc48011).
+# - MMDB fix (v11.4): zz-openclash-tmpcore rc.local hook now also copies
+#   /rom/etc/openclash/Country.mmdb to /tmp/etc/openclash/geoip.metadb,
+#   so the live /etc/openclash/Country.mmdb symlink (created by the
+#   package first-boot when small_flash_memory=1) resolves after every
+#   reboot. Previously the hook only copied geoip.metadb if it existed
+#   in the overlay, which it never did -- live Mihomo failed
+#   "Can't find MMDB" after every reboot (2026-12-06/07 live).
+# - The DiyScript OpenClash clone + mihomo download stay UNCONDITIONAL
+#   (v11.2 behaviour); the v11.3 config-gating was NOT carried over.
+#   The workflow defconfig gate + manifest check keep luci-app-openclash.
 # v4 CHANGES (2026-12-04, branch build/ax3000t-112m-20261204-v4):
 # - luci-app-tailscale-simple 0.2.0: restart button, title without
 #   "极简", node table, "最后在线" column (JSON last-seen), status dots,
@@ -32,8 +58,8 @@
 # decision. No luci-app-tailscale* exists in the openwrt-24.10 /
 # immortalwrt-24.10 feeds, and luci-app-tailscale-community is ucode-only
 # (never had a Lua version), so a minimal panel was hand-written instead.
-# sing-box is NOT a feed package: the lx.41 arm64 binary is downloaded
-# hash-verified at build time by the DiyScript (same for the mihomo core).
+# v11.4: sing-box was removed from this variant (see header above); the
+# mihomo core is downloaded hash-verified at build time by the DiyScript.
 # luci-app-openclash / luci-app-autoreboot / luci-app-ramfree are NOT in the
 # official feeds either; the DiyScript clones them at pinned commits.
 CONFIG_TARGET_mediatek=y
@@ -50,6 +76,8 @@ CONFIG_PACKAGE_base-files=y
 CONFIG_PACKAGE_bash=y
 CONFIG_PACKAGE_bridger=y
 CONFIG_PACKAGE_busybox=y
+# v11.4: sing-box is gone, but base64/openssl-util stay (general-purpose
+# tools; OpenClash helper scripts use them). v11.2 note below:
 # v11.2: base64 for the subscription decode path (sing-box.lua tries
 # `openssl base64 -d`, then `base64 -d`). The stock busybox build has no
 # base64 applet, and busybox applets CANNOT be enabled from .config:
@@ -64,14 +92,12 @@ CONFIG_PACKAGE_coreutils-base64=y
 CONFIG_PACKAGE_openssl-util=y
 CONFIG_PACKAGE_ca-bundle=y
 CONFIG_PACKAGE_cgi-io=y
-CONFIG_PACKAGE_cloudflared=y
 CONFIG_PACKAGE_curl=y
 CONFIG_PACKAGE_default-settings=y
 CONFIG_PACKAGE_default-settings-chn=y
 CONFIG_PACKAGE_dnsmasq-full=y
 CONFIG_PACKAGE_dropbear=y
 CONFIG_PACKAGE_eip197-mini-firmware=y
-CONFIG_PACKAGE_etherwake=y
 CONFIG_PACKAGE_firewall4=y
 CONFIG_PACKAGE_fitblk=y
 CONFIG_PACKAGE_fstools=y
@@ -211,28 +237,19 @@ CONFIG_PACKAGE_logd=y
 CONFIG_PACKAGE_lua=y
 CONFIG_PACKAGE_luci=y
 CONFIG_PACKAGE_luci-app-autoreboot=y
-CONFIG_PACKAGE_luci-app-cloudflared=y
 CONFIG_PACKAGE_luci-app-firewall=y
-CONFIG_PACKAGE_luci-app-nlbwmon=y
 CONFIG_PACKAGE_luci-app-openclash=y
 CONFIG_PACKAGE_luci-app-package-manager=y
 CONFIG_PACKAGE_luci-app-ramfree=y
-CONFIG_PACKAGE_luci-app-totp=y
 CONFIG_PACKAGE_luci-app-tailscale-simple=y
 CONFIG_PACKAGE_luci-app-ttyd=y
-CONFIG_PACKAGE_luci-app-upnp=y
-CONFIG_PACKAGE_luci-app-wol=y
 CONFIG_PACKAGE_luci-base=y
 CONFIG_PACKAGE_luci-compat=y
 CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
-CONFIG_PACKAGE_luci-i18n-cloudflared-zh-cn=y
 CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
-CONFIG_PACKAGE_luci-i18n-nlbwmon-zh-cn=y
 CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn=y
 CONFIG_PACKAGE_luci-i18n-ramfree-zh-cn=y
 CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y
-CONFIG_PACKAGE_luci-i18n-upnp-zh-cn=y
-CONFIG_PACKAGE_luci-i18n-wol-zh-cn=y
 CONFIG_PACKAGE_luci-lib-base=y
 CONFIG_PACKAGE_luci-lib-chartjs=y
 CONFIG_PACKAGE_luci-lib-ip=y
@@ -249,12 +266,10 @@ CONFIG_PACKAGE_luci-mod-system=y
 CONFIG_PACKAGE_luci-proto-ipv6=y
 CONFIG_PACKAGE_luci-proto-ppp=y
 CONFIG_PACKAGE_luci-theme-bootstrap=y
-CONFIG_PACKAGE_miniupnpd-nftables=y
 CONFIG_PACKAGE_mt7981-wo-firmware=y
 CONFIG_PACKAGE_mtd=y
 CONFIG_PACKAGE_netifd=y
 CONFIG_PACKAGE_nftables-json=y
-CONFIG_PACKAGE_nlbwmon=y
 CONFIG_PACKAGE_odhcp6c=y
 CONFIG_PACKAGE_odhcpd-ipv6only=y
 CONFIG_PACKAGE_openwrt-keyring=y

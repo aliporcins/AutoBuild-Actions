@@ -13,6 +13,14 @@
 # v11: the same /tmp relocation applies to the geodata OpenClash expects
 # under /tmp/etc/openclash/ (Country.mmdb, GeoSite.dat, china ipsets) --
 # without them Mihomo fails "Can't find MMDB" after every reboot.
+# v11.4: the hook ALSO copies /rom Country.mmdb to /tmp geoip.metadb.
+# The package first-boot (small_flash_memory=1) symlinks the live
+# /etc/openclash/Country.mmdb to /tmp/etc/openclash/geoip.metadb, but
+# that file never existed in the firmware overlay -- the old hook only
+# copied it "if present in /etc/openclash", which was never true. So
+# every reboot left a dangling symlink and Mihomo died with
+# "Can't find MMDB" (2026-12-06/07 live, twice). Copying from the ROM
+# Country.mmdb (same 200.9K database) makes the hook self-sufficient.
 #
 # This script runs once on first boot (uci-defaults). It is idempotent:
 # re-running it adds nothing twice.
@@ -47,6 +55,7 @@ if [ -f /etc/rc.local ] && ! grep -q "OpenClash small-flash core+data in tmp" /e
 		echo "mkdir -p /tmp/etc/openclash/core"
 		echo "[ -f /rom/etc/openclash/core/clash_meta ] && cp -f /rom/etc/openclash/core/clash_meta /tmp/etc/openclash/core/clash_meta"
 		echo "[ -f /rom/etc/openclash/Country.mmdb ] && cp -f /rom/etc/openclash/Country.mmdb /tmp/etc/openclash/Country.mmdb"
+		echo "[ -f /rom/etc/openclash/Country.mmdb ] && cp -f /rom/etc/openclash/Country.mmdb /tmp/etc/openclash/geoip.metadb"
 		echo "[ -f /rom/etc/openclash/GeoSite.dat ] && cp -f /rom/etc/openclash/GeoSite.dat /tmp/etc/openclash/GeoSite.dat"
 		echo "[ -f /rom/etc/openclash/china_ip_route.ipset ] && cp -f /rom/etc/openclash/china_ip_route.ipset /tmp/etc/openclash/china_ip_route.ipset"
 		echo "[ -f /rom/etc/openclash/china_ip6_route.ipset ] && cp -f /rom/etc/openclash/china_ip6_route.ipset /tmp/etc/openclash/china_ip6_route.ipset"

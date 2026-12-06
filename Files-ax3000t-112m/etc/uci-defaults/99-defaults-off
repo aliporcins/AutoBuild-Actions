@@ -12,38 +12,32 @@
 # in LuCI, which re-creates the link):
 #   openclash  - S99 link was in the image although its config enable='0'
 #                already gated the start; the init still ran once per boot.
-#   miniupnpd  - autostart was on in the image.
-#   etherwake  - S60 link was in the image (dead config: only a fake example
-#                target, no real target); autostart was on.
 #   odhcpd     - DHCPv6 + RA server; useless in AP mode (the main router
 #                192.168.2.1 does DHCPv6/RA, this box has no prefix to
 #                advertise -- it only logs "No default route present").
 #                Package stays installed; re-enable in LuCI if this box
 #                ever becomes the main router (then it MUST be on).
-#   nlbwmon    - per-host bandwidth stats; pure monitoring, off does not
-#                affect routing. Saves RAM + flash writes.
 #
-# Added 2026-12-04 (odhcpd, nlbwmon): 256MB box, memory was critical
-# (ruby alloc rejected 2026-12-04); both are off by default, packages
-# stay so either can be re-enabled in LuCI.
+# Added 2026-12-04 (odhcpd): 256MB box, memory was critical
+# (ruby alloc rejected 2026-12-04); off by default, package stays so
+# it can be re-enabled in LuCI.
 #
-# sing-box is deliberately NOT handled here: it keeps its S99 link and is
-# gated by the `enabled` option in /etc/config/sing-box (the enabled gate
-# in /etc/init.d/sing-box start_service, restored 2026-12-02 R1). Disabling
-# its init would remove the link, so a later panel enable (enabled=1)
-# would start it on demand but NOT at the next boot. The gate preserves
-# the panel's enable semantics.
+# v11.4-clash (2026-12-07): miniupnpd, etherwake and nlbwmon were removed
+# from the image entirely, so they are no longer listed here (v11.3 did
+# the same for its variant). sing-box is gone from this variant too --
+# its S99 link, enabled gate and drift-watch cron are all deleted.
 #
 # The 04:00 subscription-refresh cron is dropped as well (the baked
 # crontab no longer contains it). The sed line below is only a safety net
 # for a sysupgrade-preserved crontab that still has the line; it is a
-# no-op when the line is already absent. The .lua helper file itself
-# stays in the image (manual refresh in the panel still uses it).
+# no-op when the line is already absent. The sing-box .lua helper files
+# are gone with sing-box in this variant.
 
-for svc in openclash miniupnpd etherwake odhcpd nlbwmon; do
+for svc in openclash odhcpd; do
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable
 done
 
 [ -f /etc/crontabs/root ] && sed -i '/sub-refresh-cron\.lua/d' /etc/crontabs/root
+[ -f /etc/crontabs/root ] && sed -i '/sb-drift-watch\.lua/d' /etc/crontabs/root
 
 exit 0

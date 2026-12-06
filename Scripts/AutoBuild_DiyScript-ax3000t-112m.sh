@@ -21,10 +21,11 @@
 #      NOT the FIT (fit_do_upgrade) branch.
 #   4. Copy the Files-ax3000t-112m/ overlay into the tree files/ and
 #      fail-fast on every key file.
-#   5. Download the three large binaries at build time (never vendored in
+#   5. Download the large binaries at build time (never vendored in
 #      git) and verify tarball/.gz SHA256 + extracted size + SHA256 +
-#      aarch64 ELF: sing-box-lx 1.14.6-lx.41, mihomo alpha-8800161,
-#      tailscale 1.104.7 static (v4; the 24.10 feed ships 1.80.3 and its
+#      aarch64 ELF: mihomo alpha-8800161 and tailscale 1.104.7 static
+#      (v11.4-clash: sing-box-lx was removed from this variant, so its
+#      download block is gone). Tailscale note (v4): the 24.10 feed ships 1.80.3 and its
 #      Go is 1.23, while 1.104.x needs Go 1.27, so the daemon cannot be
 #      built from source in this tree -- the official static binary is
 #      installed over the feed binary via files/, same pattern).
@@ -290,16 +291,12 @@ echo "platform.sh OK: new compatible matches no special branch, falls to default
 # like the AX6000 DiyScript does for its own overlay.
 mkdir -p files/etc/openclash/config files/etc/openclash/core files/etc/rc.d
 cp -a "$GITHUB_WORKSPACE/Files-ax3000t-112m/." files/
-ln -sf ../init.d/sing-box files/etc/rc.d/S99sing-box
-chmod 755 files/etc/init.d/sing-box files/etc/uci-defaults/99-ax3000t-addr files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-warp-handshake-route files/etc/uci-defaults/zz-fix-openclash-keepd files/etc/uci-defaults/zz-openclash-tmpcore files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/etc/uci-defaults/99-defaults-off files/etc/uci-defaults/99-tailscale-last-state files/root/led-day.sh files/root/led-night.sh files/usr/bin/proxy-switch
-[ -L files/etc/rc.d/S99sing-box ] || { echo "ERROR: S99sing-box is not a symlink in tree files/"; exit 1; }
-[ "$(readlink files/etc/rc.d/S99sing-box)" = "../init.d/sing-box" ] || { echo "ERROR: S99sing-box symlink target wrong"; exit 1; }
-[ -x files/etc/init.d/sing-box ] || { echo "ERROR: sing-box init not executable in tree files/"; exit 1; }
-[ -x files/etc/sing-box/sb-drift-watch.lua ] || { echo "ERROR: drift-watch not executable in tree files/"; exit 1; }
-for f in usr/lib/lua/luci/controller/sing-box.lua usr/lib/lua/luci/view/sing-box/sing-box.htm etc/sing-box/config.json etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/sing-box/sub-refresh-cron.lua etc/sing-box/sb-drift-watch.lua etc/config/sing-box etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/sysupgrade.conf etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-warp-handshake-route etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-tailscale-last-state etc/config/usteer lib/upgrade/keep.d/luci-app-openclash lib/upgrade/keep.d/sing-box usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch etc/openclash/GeoSite.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
+# v11.4-clash: no sing-box in this variant -- no S99sing-box link.
+chmod 755 files/etc/uci-defaults/99-ax3000t-addr files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/99-warp-handshake-route files/etc/uci-defaults/zz-fix-openclash-keepd files/etc/uci-defaults/zz-openclash-tmpcore files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/etc/uci-defaults/99-defaults-off files/etc/uci-defaults/99-tailscale-last-state files/root/led-day.sh files/root/led-night.sh files/usr/bin/proxy-switch
+for f in etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/sysupgrade.conf etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/99-warp-handshake-route etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-tailscale-last-state etc/config/usteer lib/upgrade/keep.d/luci-app-openclash usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch etc/openclash/GeoSite.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay missing from tree files/: $f"; exit 1; }
 done
-for f in etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/openclash/GeoSite.dat etc/openclash/Country.mmdb; do
+for f in etc/openclash/GeoSite.dat etc/openclash/Country.mmdb; do
 	[ -s "files/$f" ] || { echo "ERROR: overlay file empty: $f"; exit 1; }
 done
 grep -q "192.168.3.1" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing LAN 192.168.3.1"; exit 1; }
@@ -312,13 +309,10 @@ grep -q "^/etc/config/tailscale$" files/etc/sysupgrade.conf || { echo "ERROR: sy
 sh -n files/etc/uci-defaults/99-tailscale-last-state || { echo "ERROR: 99-tailscale-last-state fails shell syntax check"; exit 1; }
 grep -q "settings.enabled" files/etc/uci-defaults/99-tailscale-last-state || { echo "ERROR: 99-tailscale-last-state missing settings.enabled read"; exit 1; }
 grep -q "/etc/init.d/tailscale disable" files/etc/uci-defaults/99-tailscale-last-state || { echo "ERROR: 99-tailscale-last-state missing disable path"; exit 1; }
-# 04:00 sub-refresh cron removed by default (2026-12-02: no subscriptions on
-# this box to refresh). The .lua helper stays in the image for manual refresh.
-! grep -Fq "0 4 * * * lua /etc/sing-box/sub-refresh-cron.lua" files/etc/crontabs/root || { echo "ERROR: crontab must not contain 04:00 sub-refresh line (removed 2026-12-02)"; exit 1; }
-# Drift watch (2026-12-05, v6): hourly drift check must be in crontab.
-# New gate: warning-only on first run (v6); promote to blocking in v7
-# after one successful build proves the check works.
-grep -Fq "17 * * * * lua /etc/sing-box/sb-drift-watch.lua" files/etc/crontabs/root || echo "WARNING: crontab missing drift-watch line (17 * * * * sb-drift-watch.lua)"
+# v11.4-clash: sing-box cron lines are gone with sing-box (no sub-refresh,
+# no drift-watch). The crontab keeps only the LED day/night lines and the
+# Tailscale DNS guard.
+! grep -q "sing-box" files/etc/crontabs/root || { echo "ERROR: crontab must not reference sing-box (removed in v11.4)"; exit 1; }
 # OpenClash tmpcore (2026-12-05, v7): small_flash_memory=1 + first-boot
 # tmpcore hook so manual core updates work (57MB core cannot fit the
 # 17.9MB overlay; with small_flash_memory=1 the core lives in /tmp).
@@ -327,7 +321,11 @@ grep -Fq "17 * * * * lua /etc/sing-box/sb-drift-watch.lua" files/etc/crontabs/ro
 grep -q "option small_flash_memory '1'" files/etc/config/openclash || echo "WARNING: openclash config missing small_flash_memory '1'"
 grep -q "small_flash_memory" files/etc/uci-defaults/zz-openclash-tmpcore || echo "WARNING: zz-openclash-tmpcore missing small_flash_memory uci set"
 grep -q "OpenClash small-flash core+data in tmp" files/etc/uci-defaults/zz-openclash-tmpcore || echo "WARNING: zz-openclash-tmpcore missing rc.local hook marker"
-python3 -c "import json; json.load(open('files/etc/sing-box/config.json'))" || { echo "ERROR: sing-box starter config is not valid JSON"; exit 1; }
+# v11.4 MMDB fix: the hook must copy /rom Country.mmdb to /tmp geoip.metadb
+# (the live /etc/openclash/Country.mmdb symlink points there; the file
+# never existed in the overlay, so every reboot broke Mihomo with
+# "Can't find MMDB" -- 2026-12-06/07 live).
+grep -q "cp -f /rom/etc/openclash/Country.mmdb /tmp/etc/openclash/geoip.metadb" files/etc/uci-defaults/zz-openclash-tmpcore || { echo "ERROR: zz-openclash-tmpcore missing geoip.metadb copy from ROM Country.mmdb (v11.4 MMDB fix)"; exit 1; }
 # Roaming (2026-12-02): 802.11r/k/v script + usteer config must be in the
 # image, and the factory WiFi must use one shared SSID 'AX3000T' on both
 # bands (802.11r + usteer require the same SSID on every radio).
@@ -341,22 +339,17 @@ grep -q "max_inactivity=315360000" files/etc/uci-defaults/99-wifi-no-kick || { e
 grep -q "disassoc_low_ack=0" files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick missing disassoc_low_ack=0"; exit 1; }
 ! grep -q "max_inactivity=0" files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick must never set max_inactivity=0 (instant kick)"; exit 1; }
 sh -n files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick fails shell syntax check"; exit 1; }
-# AI button + apro green badge (2026-12-02): live controller/view sync.
-grep -q "route-ai" files/usr/lib/lua/luci/controller/sing-box.lua || { echo "ERROR: sing-box controller missing route-ai (AI button sync)"; exit 1; }
-grep -q "ai_ensure_selector" files/usr/lib/lua/luci/controller/sing-box.lua || { echo "ERROR: sing-box controller missing ai_ensure_selector"; exit 1; }
-grep -q "sbSetAI" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing sbSetAI (AI button)"; exit 1; }
-grep -q "66bb6a" files/usr/lib/lua/luci/view/sing-box/sing-box.htm || { echo "ERROR: sing-box view missing apro green badge 66bb6a"; exit 1; }
-# Defaults-off (2026-12-02): openclash/miniupnpd/etherwake autostart OFF.
-# + odhcpd/nlbwmon (2026-12-04): AP-mode trim, 256MB box memory-critical.
+# v11.4-clash: sing-box panel (controller/view, AI button, apro badge)
+# is gone with sing-box; no greps for it here.
+# Defaults-off (2026-12-02): openclash autostart OFF.
+# + odhcpd (2026-12-04): AP-mode trim, 256MB box memory-critical.
+# v11.4-clash: miniupnpd/etherwake/nlbwmon were removed from the image,
+# so they are no longer listed in 99-defaults-off either.
 grep -q "openclash" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing openclash"; exit 1; }
-grep -q "miniupnpd" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing miniupnpd"; exit 1; }
-grep -q "etherwake" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing etherwake"; exit 1; }
 grep -q "for svc in .*odhcpd" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off for-loop missing odhcpd"; exit 1; }
-grep -q "for svc in .*nlbwmon" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off for-loop missing nlbwmon"; exit 1; }
+! grep -q "miniupnpd\|etherwake\|nlbwmon" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off must not list removed services (miniupnpd/etherwake/nlbwmon)"; exit 1; }
 sh -n files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off fails shell syntax check"; exit 1; }
-# sing-box enabled gate (2026-12-02 R1 rework): the init must keep it,
-# otherwise enabled=0 no longer blocks autostart (AX6000 verify FAIL section 0).
-grep -q 'config_get_bool enabled "main" "enabled" "0"' files/etc/init.d/sing-box || { echo "ERROR: sing-box init missing enabled gate"; exit 1; }
+# v11.4-clash: sing-box enabled gate is gone with sing-box.
 grep -Fq "list ssid_list 'AX3000T'" files/etc/config/usteer || { echo "ERROR: usteer config missing ssid_list AX3000T"; exit 1; }
 grep -q "option enabled '1'" files/etc/config/usteer || { echo "ERROR: usteer config missing enabled=1"; exit 1; }
 grep -q "ssid='AX3000T'" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing shared SSID AX3000T"; exit 1; }
@@ -364,30 +357,16 @@ grep -q "ssid='AX3000T'" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR
 grep -q "ntp.tencent.com" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing NTP ntp.tencent.com"; exit 1; }
 grep -q "ntp1.aliyun.com" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing NTP ntp1.aliyun.com"; exit 1; }
 grep -q "ntp.ntsc.ac.cn" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing NTP ntp.ntsc.ac.cn"; exit 1; }
-# Repo config must stay keyless: no subscriptions / credentials in git.
-! grep -qi "subscription\|vless\|vmess\|trojan\|uuid\|password\|token\|private_key" files/etc/sing-box/config.json || { echo "ERROR: sing-box starter config in git contains credentials (must never enter the repo)"; exit 1; }
+# v11.4-clash: no sing-box starter config in git any more, so the
+# keyless-repo check for it is gone too. (OpenClash subscriptions are
+# fetched at runtime, never vendored in the repo.)
 echo "overlay OK: Files-ax3000t-112m/ in tree files/, key files present, LAN 192.168.3.1, starter config valid + keyless"
 
 # ---------------------------------------------------------------- 5. big binaries
-# sing-box-lx 1.14.6-lx.41 arm64 (Leadaxe/sing-box-lx fork; the MASQUE
-# outbound exists only in this fork). NOT vendored in git: fetched here at
-# build time, hash-verified twice (tarball SHA256, then binary size + SHA256).
+# v11.4-clash: sing-box removed from this variant -- no download block.
+# (The MASQUE fork binary, its SHA256/size gates and the aarch64 check
+# are gone with it. mihomo + tailscale blocks below are unchanged.)
 mkdir -p files/usr/bin
-SINGBOX_URL="https://github.com/Leadaxe/sing-box-lx/releases/download/v1.14.6-lx.41/sing-box-1.14.6-lx.41-linux-arm64.tar.gz"
-SINGBOX_TGZ_SHA256="ad15e7eb731e6a391ac62ae5df6db2f63944aa77cc3057a162a7e731f2b6e3e5"
-curl -fsSL -o sing-box-1.14.6-lx.41-linux-arm64.tar.gz "$SINGBOX_URL" || { echo "ERROR: sing-box download failed"; exit 1; }
-echo "$SINGBOX_TGZ_SHA256  sing-box-1.14.6-lx.41-linux-arm64.tar.gz" | sha256sum -c - || { echo "ERROR: sing-box .tar.gz SHA256 mismatch"; exit 1; }
-tar xzf sing-box-1.14.6-lx.41-linux-arm64.tar.gz sing-box-1.14.6-lx.41-linux-arm64/sing-box || { echo "ERROR: sing-box tar extract failed"; exit 1; }
-mv sing-box-1.14.6-lx.41-linux-arm64/sing-box files/usr/bin/sing-box || { echo "ERROR: sing-box move to tree files/ failed"; exit 1; }
-rm -rf sing-box-1.14.6-lx.41-linux-arm64 sing-box-1.14.6-lx.41-linux-arm64.tar.gz
-chmod 755 files/usr/bin/sing-box
-[ -x files/usr/bin/sing-box ] || { echo "ERROR: sing-box binary not executable in tree files/"; exit 1; }
-[ "$(stat -c%s files/usr/bin/sing-box)" -eq 77556296 ] || { echo "ERROR: sing-box binary size changed (expected 77556296)"; exit 1; }
-echo "bd5d5c72feaabcc0db71a51b9509ceea97590d87296c4a7ea3b9d0ceca330c7e  files/usr/bin/sing-box" | sha256sum -c - || { echo "ERROR: sing-box binary SHA256 mismatch"; exit 1; }
-if command -v file >/dev/null 2>&1; then
-	file files/usr/bin/sing-box | grep -q "ARM aarch64" || { echo "ERROR: sing-box is not ARM aarch64 ELF"; exit 1; }
-fi
-echo "sing-box OK: lx.41 binary 77556296 B, aarch64, SHA256 verified"
 
 # OpenClash Meta core (mihomo Prerelease-Alpha 8800161 arm64). Same pattern:
 # fetched here, .gz SHA256 verified, then binary size + SHA256 + ELF arch.
@@ -413,7 +392,7 @@ echo "clash_meta OK: 57344126 B, aarch64 ELF, SHA256 verified"
 # Tailscale 1.104.7 arm64 static binaries (pkgs.tailscale.com, v4).
 # The 24.10 feed ships tailscale 1.80.3 and its Go is 1.23, while
 # 1.104.x needs Go 1.27 (go.mod: go 1.27.4), so the daemon cannot be
-# built from source in this tree. Same pattern as sing-box/mihomo:
+# built from source in this tree. Same pattern as mihomo:
 # fetch the official static tarball, verify SHA256, install tailscaled
 # over the feed binary via files/ (the files/ overlay wins over the
 # package file at image build time). The feed package still provides
@@ -484,4 +463,4 @@ grep -q "Never disconnect a station sooner than the AP-wide" "$HOSTAPD_PATCH_DIR
 grep -q "adopted < max_inactivity" "$HOSTAPD_PATCH_DIR/310-ap-never-disconnect-sooner-than-ap_max_inactivity.patch" || { echo "ERROR: hostapd floor patch missing floor logic"; exit 1; }
 echo "hostapd OK: inactivity-floor patch 310 in $HOSTAPD_PATCH_DIR (source 5ace39b0 verified)"
 
-echo "=== AX3000T-112m DiyScript done: DTS + filogic.mk + platform.sh + overlay + 2 binaries + hostapd floor patch all verified ==="
+echo "=== AX3000T-112m DiyScript done: DTS + filogic.mk + platform.sh + overlay + binaries + hostapd floor patch all verified ==="
