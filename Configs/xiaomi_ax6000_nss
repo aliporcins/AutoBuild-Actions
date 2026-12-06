@@ -162,6 +162,12 @@ CONFIG_PACKAGE_luci-app-wol=y
 # CONFIG_PACKAGE_daed is not set
 # CONFIG_PACKAGE_luci-app-daede is not set
 CONFIG_PACKAGE_luci-app-openclash=y
+# openssl CLI (2026-12-06 fix): the AX6000 sing-box controller decodes
+# subscriptions with `openssl base64 -d`, but the openssl binary was never
+# in the image (live: `openssl: not found`, no base64 either), so the decode
+# silently produced empty output and subscription refresh found 0 nodes.
+# openssl-util provides /usr/bin/openssl. (Same gap as 3000T v11.)
+CONFIG_PACKAGE_openssl-util=y
 # sing-box REMOVED 2026-12-03 (user decision: OpenClash only). The lx
 # binary + LuCI UI + starter config are gone from Files-ax6000/ and the
 # DiyScript (the feed sing-box-tiny was already removed 2026-11-22).

@@ -359,9 +359,13 @@ function action()
 			-- 后台跑 tailscale up（先确保服务在跑），输出写日志文件；
 			-- 授权链接从日志里取，页面刷新后显示。外层命令立即返回，
 			-- 不阻塞页面。路由广播与主路由一致：192.168.2.0/24。
+			-- (2026-12-06 fix: --accept-dns=false, otherwise Tailscale
+			-- rewrites /etc/resolv.conf to MagicDNS on every login and
+			-- the router's own DNS (223.5.5.5/114.114.114.114 via dnsmasq)
+			-- is bypassed.)
 			os.remove(UP_LOG)
 			persist_boot_state(true)
-			sys.call("(/etc/init.d/tailscale start >/dev/null 2>&1; sleep 2; tailscale up --advertise-routes=" .. LAN_ROUTE .. " >" .. UP_LOG .. " 2>&1 &) ")
+			sys.call("(/etc/init.d/tailscale start >/dev/null 2>&1; sleep 2; tailscale up --accept-dns=false --advertise-routes=" .. LAN_ROUTE .. " >" .. UP_LOG .. " 2>&1 &) ")
 			st = get_state()
 			st.message = "已发起登录，请等几秒后刷新页面，下方会显示授权链接，点开登录你的 Tailscale 账号即可。"
 		end

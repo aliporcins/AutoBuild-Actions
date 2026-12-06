@@ -10,6 +10,12 @@
 # has a working core after reboot; a manually updated core is lost
 # on reboot and falls back to the firmware version.
 #
+# (2026-12-06 fix: the OpenClash package ships Country.mmdb and
+# GeoSite.dat as symlinks to /tmp, so the same hook must also copy
+# them from /rom -- without them Mihomo fails with "Can't find MMDB"
+# after every reboot. Country.mmdb is 205,449 B, GeoSite.dat is
+# 10,407,328 B; /tmp has ~156 MB free, so both fit easily.)
+#
 # This script runs once on first boot (uci-defaults). It is idempotent:
 # re-running it adds nothing twice.
 #
@@ -21,16 +27,33 @@ if [ -f /etc/config/openclash ]; then
 	uci commit openclash 2>/dev/null
 fi
 #
-# 2. rc.local hook: copy the firmware kernel to /tmp on every boot.
-#    Guarded by a marker grep so re-runs do not duplicate the lines.
-if [ -f /etc/rc.local ] && ! grep -q "OpenClash small-flash core in tmp" /etc/rc.local; then
-	# Remove the trailing "exit 0", append the hook, re-add "exit 0".
-	sed -i '/^exit 0$/d' /etc/rc.local
-	{
-		echo "# OpenClash small-flash core in tmp"
-		echo "mkdir -p /tmp/etc/openclash/core"
-		echo "[ -f /rom/etc/openclash/core/clash_meta ] && cp -f /rom/etc/openclash/core/clash_meta /tmp/etc/openclash/core/clash_meta"
-		echo "exit 0"
-	} >> /etc/rc.local
+# 2. rc.local hook: copy the firmware kernel + GeoIP/GeoSite data to /tmp
+#    on every boot. Guarded by marker greps so re-runs add nothing twice.
+#    Two cases: fresh install (no marker yet) appends the whole block;
+#    upgrade from an older hook (kernel only, marker present but no
+#    Country.mmdb line) appends just the data-file lines -- otherwise a
+#    keep-settings sysupgrade from v8 would keep the old hook forever
+#    and the MMDB would stay broken.
+if [ -f /etc/rc.local ]; then
+	if ! grep -q "OpenClash small-flash core in tmp" /etc/rc.local; then
+		# Remove the trailing "exit 0", append the hook, re-add "exit 0".
+		sed -i '/^exit 0$/d' /etc/rc.local
+		{
+			echo "# OpenClash small-flash core in tmp"
+			echo "mkdir -p /tmp/etc/openclash/core"
+			echo "[ -f /rom/etc/openclash/core/clash_meta ] && cp -f /rom/etc/openclash/core/clash_meta /tmp/etc/openclash/core/clash_meta"
+			echo "[ -f /rom/etc/openclash/Country.mmdb ] && cp -f /rom/etc/openclash/Country.mmdb /tmp/etc/openclash/Country.mmdb"
+			echo "[ -f /rom/etc/openclash/GeoSite.dat ] && cp -f /rom/etc/openclash/GeoSite.dat /tmp/etc/openclash/GeoSite.dat"
+			echo "exit 0"
+		} >> /etc/rc.local
+	elif ! grep -q "Country.mmdb" /etc/rc.local; then
+		# Old hook present (kernel only): add the data-file lines.
+		sed -i '/^exit 0$/d' /etc/rc.local
+		{
+			echo "[ -f /rom/etc/openclash/Country.mmdb ] && cp -f /rom/etc/openclash/Country.mmdb /tmp/etc/openclash/Country.mmdb"
+			echo "[ -f /rom/etc/openclash/GeoSite.dat ] && cp -f /rom/etc/openclash/GeoSite.dat /tmp/etc/openclash/GeoSite.dat"
+			echo "exit 0"
+		} >> /etc/rc.local
+	fi
 fi
 exit 0
