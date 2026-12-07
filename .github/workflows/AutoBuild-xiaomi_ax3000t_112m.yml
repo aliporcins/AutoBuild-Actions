@@ -247,6 +247,15 @@ jobs:
         for pkg in luci-app-openclash luci-app-ramfree luci-app-firewall luci-base luci-compat dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn unzip curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-sched-bpf kmod-tun odhcpd-ipv6only odhcp6c firewall4 openssl-util coreutils-base64; do
           grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || { echo "ERROR: CONFIG_PACKAGE_${pkg} dropped by defconfig"; exit 1; }
         done
+        # v11.5 slimming round 2, reverse gate on the POST-defconfig .config
+        # (run 47743350624): the DiyScript seed gate only checks the seed
+        # file, so it cannot see a package defconfig RE-ADDS via a
+        # metapackage select -- CONFIG_PACKAGE_luci=y re-added
+        # luci-app-package-manager that way and the run only failed 5h
+        # later at the manifest gate. Fail here instead, in ~1 minute.
+        for pkg in ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn libwebsockets-full luci-app-package-manager luci-i18n-package-manager-zh-cn bash usteer umdns v2ray-geoip v2ray-geosite; do
+          if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} re-added by defconfig (removed 2026-12-07 slimming round 2)"; exit 1; fi
+        done
         # v11.2: do NOT gate on BUSYBOX_* symbols here. BUSYBOX_DEFAULT_*
         # symbols are promptless, so Kconfig drops any .config assignment
         # to them (run 47615088673: v11.1's CONFIG_BUSYBOX_DEFAULT_BASE64=y

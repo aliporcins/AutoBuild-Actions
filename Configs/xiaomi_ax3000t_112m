@@ -45,6 +45,16 @@
 #   /usr/share/v2ray/, which nothing reads (mihomo uses /etc/openclash/;
 #   the yaml configs carry no explicit geoip path). Removing them drops
 #   the duplicated ~26MB of geo databases from the image.
+#   FOLLOW-UP (run 47743350624, 2026-12-07): deleting only the
+#   luci-app-package-manager line did NOT drop it -- CONFIG_PACKAGE_luci=y
+#   (the luci metapackage) force-selects it (immortalwrt/luci
+#   openwrt-24.10 collections/luci/Makefile: LUCI_DEPENDS =
+#   +luci-light +luci-app-package-manager), so defconfig re-added it and
+#   the Checkout Firmware manifest gate failed the run. Fix: drop the
+#   luci metapackage line as well; every other constituent is already
+#   listed individually below (luci-light + its 8 deps: luci-proto-ipv6,
+#   luci-app-firewall, luci-mod-admin-full, luci-proto-ppp,
+#   luci-theme-bootstrap, rpcd-mod-rrdns, uhttpd, uhttpd-mod-ubus).
 #   the built-in LuCI wireless survey tab (iwinfo-driven, part of base
 #   LuCI), so there is nothing to remove for it; iwinfo stays because
 #   the whole WiFi management UI depends on it.
@@ -289,7 +299,9 @@ CONFIG_PACKAGE_libuv1=y
 CONFIG_PACKAGE_libyaml=y
 CONFIG_PACKAGE_logd=y
 CONFIG_PACKAGE_lua=y
-CONFIG_PACKAGE_luci=y
+# NOTE: no CONFIG_PACKAGE_luci=y -- the luci metapackage selects
+# luci-app-package-manager (removed in slimming round 2, run 47743350624);
+# all other constituents are listed individually below.
 CONFIG_PACKAGE_luci-app-firewall=y
 CONFIG_PACKAGE_luci-app-openclash=y
 CONFIG_PACKAGE_luci-app-ramfree=y
