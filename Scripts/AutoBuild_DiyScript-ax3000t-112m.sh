@@ -305,7 +305,7 @@ for f in usr/bin/sing-box etc/init.d/sing-box etc/config/sing-box lib/upgrade/ke
 	[ ! -e "files/$f" ] || { echo "ERROR: sing-box file must not ship in v11.5: $f"; exit 1; }
 done
 [ ! -L files/etc/rc.d/S99sing-box ] || { echo "ERROR: S99sing-box symlink must not ship in v11.5"; exit 1; }
-for f in etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/sysupgrade.conf etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-tailscale-last-state etc/uci-defaults/99-openclash-auth-off etc/config/usteer lib/upgrade/keep.d/luci-app-openclash usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch usr/bin/tailscale-status-cache etc/openclash/GeoSite.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
+for f in etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/sysupgrade.conf etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-tailscale-last-state etc/uci-defaults/99-openclash-auth-off etc/config/usteer lib/upgrade/keep.d/luci-app-openclash usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch usr/bin/tailscale-status-cache etc/openclash/GeoSite.dat etc/openclash/GeoIP.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay missing from tree files/: $f"; exit 1; }
 done
 [ -x files/usr/bin/tailscale-status-cache ] || { echo "ERROR: tailscale-status-cache not executable in tree files/"; exit 1; }
@@ -318,7 +318,7 @@ sh -n files/etc/uci-defaults/99-openclash-auth-off || { echo "ERROR: 99-openclas
 # must force it off (covers kept-settings sysupgrades).
 grep -A2 "^config authentication" files/etc/config/openclash | grep -q "option enabled '0'" || { echo "ERROR: openclash config missing disabled authentication section"; exit 1; }
 grep -q "openclash.@authentication\[0\].enabled='0'" files/etc/uci-defaults/99-openclash-auth-off || { echo "ERROR: 99-openclash-auth-off missing authentication disable"; exit 1; }
-for f in etc/openclash/GeoSite.dat etc/openclash/Country.mmdb; do
+for f in etc/openclash/GeoSite.dat etc/openclash/GeoIP.dat etc/openclash/Country.mmdb; do
 	[ -s "files/$f" ] || { echo "ERROR: overlay file empty: $f"; exit 1; }
 done
 grep -q "192.168.3.1" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing LAN 192.168.3.1"; exit 1; }
@@ -340,10 +340,12 @@ grep -qi "sing-box" files/etc/crontabs/root && { echo "ERROR: crontab must not c
 grep -Fq "*/5 * * * * /usr/bin/tailscale-status-cache" files/etc/crontabs/root || { echo "ERROR: crontab missing tailscale-status-cache line (*/5 * * * * /usr/bin/tailscale-status-cache)"; exit 1; }
 # OpenClash direct-ROM (2026-12-07): small_flash_memory=0 + first-boot
 # hook repoints any stale /tmp symlinks at /rom. The 57MB core + 10MB
-# GeoSite.dat + Country.mmdb + ipsets live in /rom (squashfs) and are
+# GeoSite.dat + 16MB GeoIP.dat + Country.mmdb + ipsets live in /rom (squashfs) and are
 # read in place -- no 65MB copy to /tmp on every boot, no "Can't find
-# MMDB" after reboot (live-proven 2026-12-07 00:18). Trade-off: manual
-# core updates via the panel can't fit the 17.9MB overlay any more;
+# MMDB" after reboot (live-proven 2026-12-07 00:18). GeoIP.dat is baked
+# in because mihomo fatals on startup when it can't download it
+# ("can't initial GeoIP", cdn.jsdelivr.net reset by GFW, live-proven
+# 2026-12-07 10:00). Trade-off: manual core updates via the panel can't fit the 17.9MB overlay any more;
 # the core is pinned in firmware (mihomo v1.19.34, §5).
 grep -q "option small_flash_memory '0'" files/etc/config/openclash || echo "WARNING: openclash config missing small_flash_memory '0'"
 grep -q "small_flash_memory" files/etc/uci-defaults/zz-openclash-tmpcore || echo "WARNING: zz-openclash-tmpcore missing small_flash_memory uci set"
