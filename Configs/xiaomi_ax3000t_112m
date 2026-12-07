@@ -5,6 +5,32 @@
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 # Package set = oc48022 (ImageBuilder, ImmortalWrt 24.10.7, 246 entries) + zram
 # (2 more, 2026-12-04) = 248 entries.
+# v11.5-clashonly CHANGES (2026-12-07, branch build/ax3000t-112m-20261207-v11.5-clashonly):
+# - Clash-only variant (user decision 2026-12-07 09:51 "出固件"): sing-box
+#   is REMOVED from the image entirely -- binary, LuCI panel, config,
+#   geo data, drift-watch cron, sub-refresh helper, keep.d, and the
+#   99-warp-handshake-route hook (it existed only for the sing-box TUN
+#   rule 9001). The DiyScript carries reverse gates: any sing-box file
+#   left in the overlay/tree/crontab fails the build. 9090 now belongs
+#   to OpenClash alone (the sing-box clash_api clash on 9090 is gone).
+# - Tailscale panel 0.4.3 -> 0.5.0: status no longer calls
+#   `tailscale status` on every page load (8.31s on this box). A cron
+#   refreshes /tmp/tailscale-status.json every 5 minutes and the panel
+#   reads the cache; a "刷新状态" button re-runs the fetch on demand,
+#   and a "去官网管理设备" button links to
+#   https://login.tailscale.com/admin/machines (approved 2026-12-07 08:03).
+# - OpenClash authentication OFF by default (2026-12-07 09:18 live
+#   incident: UCI openclash.@authentication[0] enabled=1 made the init
+#   inject `authentication: - Clash:<password>` into the runtime config
+#   and every proxied request came back 407). The firmware config now
+#   carries an explicit disabled authentication section, and the
+#   99-openclash-auth-off first-boot hook forces it off again (covers
+#   kept-settings sysupgrades that preserve the old enabled=1).
+# - UNCHANGED from v11.4: OpenClash 0.48.002 + mihomo v1.19.34 stable
+#   (DiyScript §5 pin, byte-verified), Direct-ROM (small_flash_memory=0),
+#   Tailscale 1.104.7 static, base64 / openssl-util (v11.2),
+#   autoreboot, ramfree. Package list below is byte-identical to v11.4
+#   (only comments changed) -- defconfig cannot drop anything new.
 # v11.4-clash CHANGES (2026-12-07, branch build/ax3000t-112m-20261206-v11.4-clash):
 # - Dual-proxy variant. User decision 2026-12-07 00:04: one firmware
 #   with only Clash + Tailscale; v11.3 (sing-box-only) CANCELLED
@@ -67,8 +93,9 @@
 # decision. No luci-app-tailscale* exists in the openwrt-24.10 /
 # immortalwrt-24.10 feeds, and luci-app-tailscale-community is ucode-only
 # (never had a Lua version), so a minimal panel was hand-written instead.
-# sing-box is NOT a feed package: the lx.41 arm64 binary is downloaded
-# hash-verified at build time by the DiyScript (same for the mihomo core).
+# The mihomo core is NOT a feed package: it is downloaded hash-verified
+# at build time by the DiyScript (v11.5: sing-box is gone, so the mihomo
+# core is the only build-time binary download besides Tailscale).
 # luci-app-openclash / luci-app-autoreboot / luci-app-ramfree are NOT in the
 # official feeds either; the DiyScript clones them at pinned commits.
 CONFIG_TARGET_mediatek=y
@@ -85,7 +112,7 @@ CONFIG_PACKAGE_base-files=y
 CONFIG_PACKAGE_bash=y
 CONFIG_PACKAGE_bridger=y
 CONFIG_PACKAGE_busybox=y
-# v11.2: base64 for the subscription decode path (sing-box.lua tries
+# v11.2: base64 for the subscription decode path (the decode path tries
 # `openssl base64 -d`, then `base64 -d`). The stock busybox build has no
 # base64 applet, and busybox applets CANNOT be enabled from .config:
 # BUSYBOX_DEFAULT_* symbols are promptless (`config X / bool / default n`

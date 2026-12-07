@@ -26,25 +26,17 @@
 # from the image entirely, so they are no longer listed here (v11.3 did
 # the same for its variant).
 #
-# sing-box is deliberately NOT handled here: it keeps its S99 link and is
-# gated by the `enabled` option in /etc/config/sing-box (the enabled gate
-# in /etc/init.d/sing-box start_service, restored 2026-12-02 R1). Disabling
-# its init would remove the link, so a later panel enable (enabled=1)
-# would start it on demand but NOT at the next boot. The gate preserves
-# the panel's enable semantics. (2026-12-07 00:32 user decision: sing-box
-# is back in this variant -- both Clash and sing-box ship, only one runs
-# at a time.)
-#
-# The 04:00 subscription-refresh cron is dropped as well (the baked
-# crontab no longer contains it). The sed line below is only a safety net
-# for a sysupgrade-preserved crontab that still has the line; it is a
-# no-op when the line is already absent. The .lua helper file itself
-# stays in the image (manual refresh in the panel still uses it).
+# v11.5-clashonly (2026-12-07): sing-box is removed from the image
+# entirely (user decision: Clash-only now). Its panel, init, config,
+# geo data, drift-watch cron and the 99-warp-handshake-route hook are
+# all gone. The two seds below are only a safety net for a
+# sysupgrade-preserved crontab that still carries the old sing-box
+# cron lines; they are no-ops when the lines are already absent.
 
 for svc in openclash odhcpd; do
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable
 done
 
-[ -f /etc/crontabs/root ] && sed -i '/sub-refresh-cron\.lua/d' /etc/crontabs/root
+[ -f /etc/crontabs/root ] && sed -i '/sub-refresh-cron\.lua/d; /sb-drift-watch\.lua/d' /etc/crontabs/root
 
 exit 0
