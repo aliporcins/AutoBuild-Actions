@@ -348,9 +348,11 @@ grep -q "OpenClash direct-ROM" files/etc/uci-defaults/zz-openclash-tmpcore || ec
 # slashes, so they do not trip the unescaped pattern below.)
 grep -q "cp -f /rom/etc/openclash" files/etc/uci-defaults/zz-openclash-tmpcore && { echo "ERROR: zz-openclash-tmpcore must not copy /rom files to /tmp (direct-ROM design)"; exit 1; }
 grep -q "small-flash core+data in tmp" files/etc/uci-defaults/zz-openclash-tmpcore && { echo "ERROR: zz-openclash-tmpcore still carries the old tmpcopy hook marker"; exit 1; }
-# Roaming (2026-12-02): 802.11r/k/v script + usteer config must be in the
-# image, and the factory WiFi must use one shared SSID 'AX3000T' on both
-# bands (802.11r + usteer require the same SSID on every radio).
+# Roaming (2026-12-02): 802.11r/k/v script must be in the image, and the
+# factory WiFi must use one shared SSID 'AX3000T' on both bands (802.11r
+# requires the same SSID on every radio). usteer was removed in v11.5
+# (slimming round 2, 2026-12-07) -- its config is gone and the reverse
+# gate above (must-not-ship) is the only usteer check left.
 grep -q "ieee80211r" files/etc/uci-defaults/99-roaming || { echo "ERROR: 99-roaming missing ieee80211r"; exit 1; }
 sh -n files/etc/uci-defaults/99-roaming || { echo "ERROR: 99-roaming fails shell syntax check"; exit 1; }
 sh -n files/etc/uci-defaults/zz-fix-openclash-keepd || { echo "ERROR: zz-fix-openclash-keepd fails shell syntax check"; exit 1; }
@@ -373,8 +375,6 @@ sh -n files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off f
 # executable line (comments may still explain the removal). The binary,
 # its panel and its cron helpers are gone from the image.
 grep -v "^#" files/etc/uci-defaults/99-defaults-off | grep -qi "sing-box" && { echo "ERROR: 99-defaults-off must not reference sing-box in v11.5"; exit 1; }
-grep -Fq "list ssid_list 'AX3000T'" files/etc/config/usteer || { echo "ERROR: usteer config missing ssid_list AX3000T"; exit 1; }
-grep -q "option enabled '1'" files/etc/config/usteer || { echo "ERROR: usteer config missing enabled=1"; exit 1; }
 grep -q "ssid='AX3000T'" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing shared SSID AX3000T"; exit 1; }
 ! grep -q "ssid='2.4G'\|ssid='5G'" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr still has per-band SSID"; exit 1; }
 grep -q "ntp.tencent.com" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing NTP ntp.tencent.com"; exit 1; }

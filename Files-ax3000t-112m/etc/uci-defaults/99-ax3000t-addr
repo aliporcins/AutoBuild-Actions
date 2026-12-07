@@ -56,8 +56,8 @@ uci commit network
 
 # WiFi: enable all radios, ONE shared SSID 'AX3000T' on both bands +
 # channel, WPA2 (psk2). (2026-12-02: merged from per-band '2.4G'/'5G'
-# so 802.11r fast roaming + usteer band steering work across bands;
-# both require the same SSID on every radio.)
+# so 802.11r fast roaming works across bands (it requires the same
+# SSID on every radio; usteer band steering was removed in v11.5.)
 # Only while the WiFi is still factory-open (no encryption set). If the
 # user already set a password (psk2), leave the whole wireless config
 # alone -- a preserved sysupgrade must never be overwritten.
@@ -93,7 +93,7 @@ if [ "$WIFI_FACTORY" = "1" ] && uci show wireless 2>/dev/null | grep -q "=wifi-d
 	for iface in $(uci show wireless 2>/dev/null | sed -n "s/^wireless\.\\([^.]*\\)=wifi-iface/\\1/p"); do
 		dev=$(uci get wireless."$iface".device 2>/dev/null)
 		band=$(uci get wireless."$dev".band 2>/dev/null)
-		# One shared SSID on every band (802.11r + usteer requirement).
+		# One shared SSID on every band (802.11r requirement).
 		ssid='AX3000T'
 		uci set wireless."$iface".ssid="$ssid"
 		uci set wireless."$iface".encryption='psk2'

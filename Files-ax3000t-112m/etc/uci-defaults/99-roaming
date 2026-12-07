@@ -64,8 +64,9 @@ set_iface_roaming() {
 	uci -q set "wireless.$sec.bss_transition=1"
 	uci -q set "wireless.$sec.wnm_sleep_mode=1"
 
-	# hostapd default is 1 (disconnect on low ACK). 0 leaves disconnect
-	# decisions to usteer, so hostapd does not pre-empt steering.
+	# hostapd default is 1 (disconnect on low ACK). 0 keeps clients
+	# connected; roaming is handled by 802.11r/k/v + the client, not by
+	# hostapd pre-empting. (usteer was removed in v11.5, 2026-12-07.)
 	uci -q set "wireless.$sec.disassoc_low_ack=0"
 }
 
@@ -73,11 +74,7 @@ config_load wireless
 config_foreach set_iface_roaming wifi-iface
 uci -q commit wireless
 
-# usteer service: enable it (its /etc/config/usteer is baked in as a file).
-# enable only creates the /etc/rc.d symlink; it does not start anything
-# here, so no early-boot service-ordering side effect. The daemon itself
-# starts via rc.d (START=50) later in this same boot; if it ever misses
-# the first boot, one reboot (or /etc/init.d/usteer start) fixes it.
-[ -x /etc/init.d/usteer ] && /etc/init.d/usteer enable
+# No band-steering daemon any more: usteer was removed in v11.5
+# (slimming round 2, 2026-12-07). Roaming is 802.11r/k/v only.
 
 exit 0
