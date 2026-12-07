@@ -1,0 +1,28 @@
+#!/bin/sh
+# tailscale-status-cache -- refresh the cached `tailscale status --json`
+# snapshot used by the luci-app-tailscale-simple panel (v11.5).
+#
+# `tailscale status` takes ~8s on this box, so the panel no longer calls
+# it on every page load; a cron job runs this script every 5 minutes and
+# the panel reads the cache files. Atomic update via tmp+mv; a failed or
+# empty run leaves the previous cache in place. Also refreshes the
+# `tailscale debug prefs` snapshot (subnet-route advertised state).
+# No-op when tailscaled is not running. No secrets: `tailscale status`
+# output contains no keys/tokens (same data the panel already displayed).
+CACHE=/tmp/tailscale-status.json
+PREFS=/tmp/tailscale-prefs.txt
+TS=/tmp/tailscale-status.ts
+[ -x /usr/sbin/tailscale ] || exit 0
+pidof tailscaled >/dev/null 2>&1 || exit 0
+if tailscale status --json > "$CACHE.tmp" 2>/dev/null; then
+	if [ -s "$CACHE.tmp" ] && head -n 1 "$CACHE.tmp" | grep -q "^{"; then
+		mv "$CACHE.tmp" "$CACHE"
+		date +%s > "$TS"
+	fi
+fi
+rm -f "$CACHE.tmp"
+if tailscale debug prefs > "$PREFS.tmp" 2>/dev/null && [ -s "$PREFS.tmp" ]; then
+	mv "$PREFS.tmp" "$PREFS"
+fi
+rm -f "$PREFS.tmp"
+exit 0

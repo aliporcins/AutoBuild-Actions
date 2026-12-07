@@ -22,6 +22,17 @@
 --     即「已批准并生效」，否则仍是「广播中待批准」；
 --  2. 状态区加 Tailscale 版本号（tailscale version 首行）；
 --  3. 操作区加「刷新状态」按钮（页面重载）。
+-- 0.5.0 改动（2026-12-07，v11.5；用户 2026-12-07 08:03 批准）：
+--  1. 页面不再实时调 `tailscale status`（3000T 实测 8.31 秒，页面
+--     每次打开都卡）：cron 每 5 分钟跑 /usr/bin/tailscale-status-cache
+--     把 `tailscale status --json` + `tailscale debug prefs` 写进
+--     /tmp 缓存文件，页面只读缓存；登录态改由 `tailscale ip -4`
+--     是否拿到 100.x 地址判断（未登录时为空）。
+--  2. 状态区显示缓存时间（“缓存于 HH:MM”，超 10 分钟标过期）；
+--     「刷新状态」改成 POST action=refresh：同步重跑缓存脚本再渲染。
+--  3. 操作区加「去官网管理设备」按钮 →
+--     https://login.tailscale.com/admin/machines（节点管理/ACL/出口
+--     节点请去后台，本面板不管）。
 module("luci.controller.tailscale-simple", package.seeall)
 
 -- 与旧 CBI 页同理：新版 LuCI（ucode 桥）可能不提供全局 _，缺失时退回原串。
@@ -33,6 +44,12 @@ local BLOCKED_FILE = "/etc/tailscale-lan-blocked"
 local NFT_TABLE = "ts_lan_filter"
 local NFT_SET = "blocked_ips"
 local NFT_CHAIN = "lan_filter"
+-- Status cache (0.5.0): `tailscale status` takes ~8s on this box, so the
+-- panel no longer runs it on every page load. /usr/bin/tailscale-status-cache
+-- (cron, every 5 min) refreshes these files; the panel only reads them.
+local STATUS_CACHE = "/tmp/tailscale-status.json"
+local PREFS_CACHE = "/tmp/tailscale-prefs.txt"
+local STATUS_TS = "/tmp/tailscale-status.ts"
 
 local function trim(s)
 	return (s or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -170,7 +187,37 @@ local function fmt_last_seen(ts)
 	return string.format("%02d-%02d %02d:%02d", mo, d, h, mi)
 end
 
--- 解析 tailscale status --json 成节点表（luci.jsonc）。
+-- Read the cached `tailscale status --json` snapshot (written by
+-- /usr/bin/tailscale-status-cache, cron every 5 min). Returns the raw
+-- JSON string, or nil when no cache exists yet (first minutes after
+-- boot, or the daemon never ran).
+local function read_status_cache()
+	local f = io.open(STATUS_CACHE, "r")
+	if not f then return nil end
+	local raw = f:read("*a") or ""
+	f:close()
+	if raw == "" or raw:sub(1, 1) ~= "{" then return nil end
+	return raw
+end
+
+-- Cache age in seconds (from the timestamp file the cache script
+-- writes; falls back to the JSON file mtime when the timestamp file
+-- is missing). Returns nil when no cache exists.
+local function cache_age()
+	local f = io.open(STATUS_TS, "r")
+	if f then
+		local ts = tonumber(trim(f:read("*a") or ""))
+		f:close()
+		if ts then return os.time() - ts end
+	end
+	local sys = require("luci.sys")
+	local out = trim(sys.exec("stat -c %Y " .. STATUS_CACHE .. " 2>/dev/null"))
+	local mtime = tonumber(out)
+	if mtime then return os.time() - mtime end
+	return nil
+end
+
+-- 解析缓存的 tailscale status --json 成节点表（luci.jsonc）。
 -- 字段：TailscaleIPs[1]、DNSName 首段（显示名，iPhone 本地 HostName 是
 -- localhost，必须用 DNSName 才显示 iphone-12-mini）、OS、Online、
 -- LastSeen（离线节点才有真实时间，在线节点为零值）、ExitNodeOption。
@@ -185,11 +232,8 @@ local function parse_nodes(blocked)
 	local route_approved = nil
 	local ok, jsonc = pcall(require, "luci.jsonc")
 	if not ok or not jsonc then return nodes, nil end
-	local f = io.popen("tailscale status --json 2>/dev/null")
-	if not f then return nodes, nil end
-	local raw = f:read("*a")
-	f:close()
-	if not raw or raw == "" then return nodes, nil end
+	local raw = read_status_cache()
+	if not raw then return nodes, nil end
 	local d = jsonc.parse(raw)
 	if type(d) ~= "table" then return nodes, nil end
 
@@ -253,6 +297,8 @@ local function get_state()
 	st.routes_advertised = nil -- true/false/nil(未知)
 	st.routes_approved = nil -- true/false/nil(未知)
 	st.ts_version = nil
+	st.cache_time = nil -- 缓存快照时间 HH:MM（无缓存时为 nil）
+	st.cache_stale = false -- 缓存超过 10 分钟即过期
 	st.login_url = read_up_log_url()
 	st.up_running = up_in_progress()
 
@@ -272,14 +318,16 @@ local function get_state()
 		if ip ~= "" and ip:match("^100%.%d+%.%d+%.%d+$") then
 			st.ip4 = ip
 		end
-		local out = exec_out("tailscale status")
-		st.status_text = out
-		if out:find("Logged out", 1, true) then
-			st.logged_in = false
-		elseif st.ip4 then
-			st.logged_in = true
+		-- 0.5.0: 不再实时调 `tailscale status`（~8s）。登录态只看本机
+		-- 是否拿到 100.x 地址：未登录时 tailscale ip -4 为空。
+		st.logged_in = st.ip4 ~= nil
+		-- 缓存新鲜度（视图显示“缓存于 HH:MM”；超过 10 分钟标过期）。
+		local age = cache_age()
+		if age ~= nil then
+			st.cache_time = os.date("%H:%M", os.time() - age)
+			st.cache_stale = age > 600
 		end
-		-- 节点表（JSON 解析，含本机，本机打 is_self 标记；peers 计数不含本机）。
+		-- 节点表（读缓存 JSON，含本机，本机打 is_self 标记；peers 计数不含本机）。
 		-- lan_allowed 由被禁列表决定（本机为 nil，视图不显示勾选框）。
 		-- 第二返回值是子网路由批准状态（Self.AllowedIPs 里有本机 LAN 段即已批准）。
 		st.nodes, st.routes_approved = parse_nodes(read_blocked())
@@ -288,8 +336,10 @@ local function get_state()
 			if not nd.is_self then n = n + 1 end
 		end
 		st.peers = n
-		-- 子网路由：debug prefs 里找本机 LAN 段。
-		local prefs = exec_out("tailscale debug prefs")
+		-- 子网路由：读缓存的 debug prefs，找本机 LAN 段。
+		local pf = io.open(PREFS_CACHE, "r")
+		local prefs = ""
+		if pf then prefs = pf:read("*a") or "" pf:close() end
 		if prefs:find(LAN_ROUTE, 1, true) then
 			st.routes_advertised = true
 		elseif prefs ~= "" then
@@ -394,6 +444,16 @@ function action()
 			sys.call("(/etc/init.d/tailscale start >/dev/null 2>&1; sleep 2; tailscale up --accept-dns=false --advertise-routes=" .. LAN_ROUTE .. " >" .. UP_LOG .. " 2>&1 &) ")
 			st = get_state()
 			st.message = "已发起登录，请等几秒后刷新页面，下方会显示授权链接，点开登录你的 Tailscale 账号即可。"
+		end
+	elseif act == "refresh" then
+		-- 立即刷新：同步重跑缓存脚本（约 8 秒，进度条覆盖等待），
+		-- 再重新读缓存渲染。cron 每 5 分钟也会自动刷新。
+		sys.call("/usr/bin/tailscale-status-cache >/dev/null 2>&1")
+		st = get_state()
+		if st.cache_time then
+			st.message = "状态已刷新（缓存于 " .. st.cache_time .. "）。"
+		else
+			st.errmsg = "刷新失败：未拿到状态缓存（服务未运行或查询超时），请稍后再试。"
 		end
 	elseif act == "toggle_lan" then
 		-- 局域网访问勾选：ip 为节点 Tailscale IP（只认 100.x.x.x），

@@ -19,10 +19,15 @@
 # 0.4.3 (2026-12-04)：子网路由显示批准状态（读 Self.AllowedIPs，有
 # 192.168.3.0/24 即绿色「✓ 已批准并生效」）；状态区加 Tailscale 版本
 # 号（tailscale version 首行）；操作区加「刷新状态」按钮。
+# 0.5.0 (2026-12-07，v11.5；用户 2026-12-07 08:03 批准)：修 UI 加载慢
+# ——页面不再实时调 `tailscale status`（3000T 实测 8.31 秒），改读
+# /usr/bin/tailscale-status-cache 每 5 分钟刷新的 /tmp 缓存；「刷新
+# 状态」改成 POST 立即重查；加「去官网管理设备」按钮
+# （https://login.tailscale.com/admin/machines）。
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-tailscale-simple
-PKG_VERSION:=0.4.3
+PKG_VERSION:=0.5.0
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=handwritten

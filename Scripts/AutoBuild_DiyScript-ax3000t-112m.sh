@@ -170,6 +170,12 @@ if grep -q "^CONFIG_PACKAGE_luci-app-tailscale-simple=y" .config; then
 	cp -a "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple" package/luci-app-tailscale-simple
 	[ -d package/luci-app-tailscale-simple ] || { echo "ERROR: vendored luci-app-tailscale-simple missing from tree"; exit 1; }
 	grep -q 'PKG_NAME:=luci-app-tailscale-simple' package/luci-app-tailscale-simple/Makefile || { echo "ERROR: luci-app-tailscale-simple Makefile does not look like the panel"; exit 1; }
+	# 0.5.0 (v11.5): cached-status panel. The controller must read the
+	# cache file, never run `tailscale status --json` live on page load.
+	grep -q 'PKG_VERSION:=0.5.0' package/luci-app-tailscale-simple/Makefile || { echo "ERROR: luci-app-tailscale-simple is not 0.5.0 (cached-status panel)"; exit 1; }
+	grep -q 'STATUS_CACHE' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller missing STATUS_CACHE (cached-status panel)"; exit 1; }
+	! grep -q 'io.popen("tailscale status --json' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller still calls tailscale status --json live"; exit 1; }
+	grep -q 'admin/machines' package/luci-app-tailscale-simple/luasrc/view/tailscale-simple/overview.htm || { echo "ERROR: tailscale-simple view missing admin/machines button"; exit 1; }
 	echo "tailscale-simple OK: vendored luci-app-tailscale-simple in package/"
 fi
 
@@ -292,16 +298,18 @@ echo "platform.sh OK: new compatible matches no special branch, falls to default
 # like the AX6000 DiyScript does for its own overlay.
 mkdir -p files/etc/openclash/config files/etc/openclash/core files/etc/rc.d
 cp -a "$GITHUB_WORKSPACE/Files-ax3000t-112m/." files/
-chmod 755 files/etc/uci-defaults/99-ax3000t-addr files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/zz-fix-openclash-keepd files/etc/uci-defaults/zz-openclash-tmpcore files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/etc/uci-defaults/99-defaults-off files/etc/uci-defaults/99-tailscale-last-state files/root/led-day.sh files/root/led-night.sh files/usr/bin/proxy-switch
+chmod 755 files/etc/uci-defaults/99-ax3000t-addr files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/zz-fix-openclash-keepd files/etc/uci-defaults/zz-openclash-tmpcore files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/etc/uci-defaults/99-defaults-off files/etc/uci-defaults/99-tailscale-last-state files/root/led-day.sh files/root/led-night.sh files/usr/bin/proxy-switch files/usr/bin/tailscale-status-cache
 # v11.5-clashonly: sing-box is gone (Clash-only). Reverse gates: no
 # sing-box file may survive in the overlay, the tree files/ or crontab.
 for f in usr/bin/sing-box etc/init.d/sing-box etc/config/sing-box lib/upgrade/keep.d/sing-box usr/lib/lua/luci/controller/sing-box.lua usr/lib/lua/luci/view/sing-box/sing-box.htm etc/sing-box/config.json etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/sing-box/sub-refresh-cron.lua etc/sing-box/sb-drift-watch.lua etc/uci-defaults/99-warp-handshake-route; do
 	[ ! -e "files/$f" ] || { echo "ERROR: sing-box file must not ship in v11.5: $f"; exit 1; }
 done
 [ ! -L files/etc/rc.d/S99sing-box ] || { echo "ERROR: S99sing-box symlink must not ship in v11.5"; exit 1; }
-for f in etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/sysupgrade.conf etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-tailscale-last-state etc/config/usteer lib/upgrade/keep.d/luci-app-openclash usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch etc/openclash/GeoSite.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
+for f in etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/sysupgrade.conf etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-tailscale-last-state etc/config/usteer lib/upgrade/keep.d/luci-app-openclash usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch usr/bin/tailscale-status-cache etc/openclash/GeoSite.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay missing from tree files/: $f"; exit 1; }
 done
+[ -x files/usr/bin/tailscale-status-cache ] || { echo "ERROR: tailscale-status-cache not executable in tree files/"; exit 1; }
+sh -n files/usr/bin/tailscale-status-cache || { echo "ERROR: tailscale-status-cache fails shell syntax check"; exit 1; }
 for f in etc/openclash/GeoSite.dat etc/openclash/Country.mmdb; do
 	[ -s "files/$f" ] || { echo "ERROR: overlay file empty: $f"; exit 1; }
 done
@@ -319,6 +327,9 @@ grep -q "/etc/init.d/tailscale disable" files/etc/uci-defaults/99-tailscale-last
 # survive in the baked crontab (the drift-watch and sub-refresh lines
 # are dead with the binary and its helpers removed).
 grep -qi "sing-box" files/etc/crontabs/root && { echo "ERROR: crontab must not contain any sing-box line in v11.5"; exit 1; }
+# Tailscale status cache (0.5.0): the cron line must be present, or the
+# panel has no cache to read and shows "暂无缓存" forever.
+grep -Fq "*/5 * * * * /usr/bin/tailscale-status-cache" files/etc/crontabs/root || { echo "ERROR: crontab missing tailscale-status-cache line (*/5 * * * * /usr/bin/tailscale-status-cache)"; exit 1; }
 # OpenClash direct-ROM (2026-12-07): small_flash_memory=0 + first-boot
 # hook repoints any stale /tmp symlinks at /rom. The 57MB core + 10MB
 # GeoSite.dat + Country.mmdb + ipsets live in /rom (squashfs) and are

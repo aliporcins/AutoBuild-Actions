@@ -29,6 +29,10 @@
 	<label class="cbi-value-title">子网路由 192.168.3.0/24</label>
 	<div class="cbi-value-field"><% if routes_advertised == true and routes_approved == true then %><span style="color:#16a34a">✓ 已批准并生效</span><% elseif routes_advertised == true then %>广播中（<a href="https://login.tailscale.com/admin/machines" target="_blank">去 Tailscale 后台批准</a>后才生效）<% elseif routes_advertised == false then %>未广播<% else %>未知（服务未运行或查不到）<% end %></div>
 </div>
+<div class="cbi-value">
+	<label class="cbi-value-title">状态缓存</label>
+	<div class="cbi-value-field"><% if cache_time then %>缓存于 <%=cache_time%>（每 5 分钟自动更新）<% if cache_stale then %><span style="color:#c66a5e">，已过期，请点“刷新状态”</span><% end %><% else %>暂无缓存（开机 5 分钟内或服务未运行；可点“刷新状态”立即查询）<% end %></div>
+</div>
 
 <h3>操作</h3>
 <form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "tailscale-simple", "action")%>">
@@ -56,8 +60,12 @@
 </div>
 <% end %>
 <div class="cbi-value">
+	<label class="cbi-value-title">设备管理</label>
+	<div class="cbi-value-field"><a href="https://login.tailscale.com/admin/machines" target="_blank" class="cbi-button">去官网管理设备</a> 节点管理、ACL、出口节点请去 Tailscale 后台。</div>
+</div>
+<div class="cbi-value">
 	<label class="cbi-value-title">刷新</label>
-	<div class="cbi-value-field"><button type="button" class="cbi-button" onclick="window.location.reload()">刷新状态</button></div>
+	<div class="cbi-value-field"><form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "tailscale-simple", "action")%>" style="display:inline; margin:0;"><button type="submit" name="action" value="refresh" class="cbi-button">刷新状态</button></form> 立即重新查询（约 8 秒）；平时页面显示的是 5 分钟自动更新的缓存。</div>
 </div>
 
 <div id="ts-progress" style="display:none; margin:12px 0;">
@@ -78,7 +86,8 @@
 		start: '正在启动 Tailscale 服务，请稍候…',
 		stop: '正在停止 Tailscale 服务，请稍候（最长约 10 秒）…',
 		restart: '正在重启 Tailscale 服务，请稍候…',
-		login: '正在发起登录，请稍候…'
+		login: '正在发起登录，请稍候…',
+		refresh: '正在刷新状态，请稍候（约 8 秒）…'
 	};
 	var btns = document.querySelectorAll('form[action*="tailscale-simple"] button[name="action"]');
 	btns.forEach(function(b) {
