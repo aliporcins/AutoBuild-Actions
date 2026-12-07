@@ -10,10 +10,12 @@
 # workflow (config-gated blocks below grep it).
 #
 # Order:
-#   1. Clone the three packages that are NOT in any official feed, at pinned
+#   1. Clone the two packages that are NOT in any official feed, at pinned
 #      commits (same pins as the verified AX6000 DiyScript):
-#      luci-app-openclash (vernesong/OpenClash e553e82), luci-app-autoreboot
-#      (f8q8 d211e56), luci-app-ramfree (sbwml 54dc42d).
+#      luci-app-openclash (vernesong/OpenClash e553e82),
+#      luci-app-ramfree (sbwml 54dc42d). luci-app-autoreboot was REMOVED
+#      in v11.5 (user decision 2026-12-07 10:22): its clone block is gone
+#      and reverse gates below fail the build if it survives anywhere.
 #   2. Write the new 112m DTS + insert the filogic.mk device definition,
 #      with grep verification at every step.
 #   3. Verify platform.sh sends the new compatible down the DEFAULT NAND
@@ -56,7 +58,7 @@ echo "=== AX3000T-112m DiyScript start ==="
 # (depth 1 by SHA) with a codeload-tarball fallback.
 #
 # §1 fix (run 46808998137): the ImmortalWrt luci feed ALSO ships all three
-# of these packages (openclash 0.47.156, autoreboot/ramfree 26.315.10333),
+# of these packages (openclash 0.47.156, ramfree 26.315.10333),
 # so the old "NOT in any official feed" premise was wrong. `feeds install
 # -a` runs BEFORE this script, and the build resolves the FEED copies (log:
 # make -C feeds/luci/applications/<pkg> compile), silently ignoring the
@@ -103,45 +105,13 @@ if grep -q "^CONFIG_PACKAGE_luci-app-ramfree=y" .config; then
 	overwrite_feed_copy luci-app-ramfree 'PKG_VERSION:=1.0'
 fi
 
-# Scheduled reboot (f8q8, NOT in any official feed) -- only when selected.
-# f8q8's Makefile is package.mk-based with an explicit install section; it
-# installs ./files/root/ directly, so unlike Wenjw28's luci.mk version there
-# is NO files/-ignored-by-luci.mk trap and NO restructure is needed.
-# Upstream ships enable='1' (05:00 daily reboot); the 2026-11-23 incident was
-# a 05:00 reboot on a device whose config had just been lost, so the packaged
-# default is sedded to enable='0' -- the package stays, the schedule stays
-# off until the user turns it on in LuCI.
-if grep -q "^CONFIG_PACKAGE_luci-app-autoreboot=y" .config; then
-	git clone https://github.com/f8q8/luci-app-autoreboot /tmp/autoreboot-src
-	git -C /tmp/autoreboot-src checkout d211e5681093967015bf87167fd54a09f0727f3e
-	cp -a /tmp/autoreboot-src package/luci-app-autoreboot
-	[ "$(find package/luci-app-autoreboot/files -type f | wc -l)" -eq 4 ] || { echo "ERROR: autoreboot files/ layout changed (expected exactly 4 files)"; exit 1; }
-	for f in root/etc/config/autoreboot root/etc/init.d/autoreboot root/usr/lib/lua/luci/controller/autoreboot.lua root/usr/lib/lua/luci/model/cbi/autoreboot.lua; do
-		[ -f "package/luci-app-autoreboot/files/$f" ] || { echo "ERROR: autoreboot file missing: files/$f"; exit 1; }
-	done
-	chmod 755 package/luci-app-autoreboot/files/root/etc/init.d/autoreboot
-	sed -i "s/option enable '1'/option enable '0'/" package/luci-app-autoreboot/files/root/etc/config/autoreboot
-	grep -q "option enable '0'" package/luci-app-autoreboot/files/root/etc/config/autoreboot || { echo "ERROR: autoreboot default enable=0 did not apply"; exit 1; }
-	if grep -q "option enable '1'" package/luci-app-autoreboot/files/root/etc/config/autoreboot; then echo "ERROR: autoreboot config still contains enable '1'"; exit 1; fi
-	# Deps the Lua UI needs on ucode LuCI (f8q8 names NO deps at all).
-	sed -i 's|^\tPKGARCH:=all$|\tDEPENDS:=+luci-base +luci-compat\n\tPKGARCH:=all|' package/luci-app-autoreboot/Makefile
-	grep -q "DEPENDS:=+luci-base +luci-compat" package/luci-app-autoreboot/Makefile || { echo "ERROR: autoreboot DEPENDS fix did not apply"; exit 1; }
-	if grep -q "DEPENDS:=.*+cron" package/luci-app-autoreboot/Makefile; then echo "ERROR: autoreboot Makefile references +cron"; exit 1; fi
-	grep -q 'call BuildPackage' package/luci-app-autoreboot/Makefile || { echo "ERROR: autoreboot BuildPackage line missing"; exit 1; }
-	sed -i 's/_("Scheduled Reboot")/_("定时重启")/' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/controller/autoreboot.lua
-	grep -q '_("定时重启")' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/controller/autoreboot.lua || { echo "ERROR: autoreboot menu name fix did not apply"; exit 1; }
-	if grep -q 'Scheduled Reboot' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/controller/autoreboot.lua; then echo "ERROR: autoreboot controller still contains Scheduled Reboot"; exit 1; fi
-	sed -i 's|配置定时重启。|定时重启插件|' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua
-	grep -q '定时重启插件' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua || { echo "ERROR: autoreboot description fix did not apply"; exit 1; }
-	# The feed copy must be the fully patched clone too (Chinese menu +
-	# enable=0 + DEPENDS fix), not the feed's English JS-view package.
-	overwrite_feed_copy luci-app-autoreboot 'PKG_VERSION=1.0'
-	for d in $(find feeds -type d -name luci-app-autoreboot 2>/dev/null || true); do
-		grep -Fq '_("定时重启")' "$d/files/root/usr/lib/lua/luci/controller/autoreboot.lua" || { echo "ERROR: feed autoreboot copy $d missing 定时重启 menu"; exit 1; }
-		grep -Fq "option enable '0'" "$d/files/root/etc/config/autoreboot" || { echo "ERROR: feed autoreboot copy $d not default enable=0"; exit 1; }
-	done
-	echo "autoreboot OK: f8q8/luci-app-autoreboot d211e56 in package/, default enable=0"
-fi
+# Autoreboot REMOVED in v11.5 (user decision 2026-12-07 10:22: the LuCI
+# "定时重启" page renders empty and the user asked to drop it). Reverse
+# gate: the seed .config must not request it (the clone block that used
+# to live here is deleted, so a stray CONFIG line would silently ship
+# the feed's autoreboot instead of failing loudly).
+if grep -q "^CONFIG_PACKAGE_luci-app-autoreboot=y" .config; then echo "ERROR: luci-app-autoreboot must not be requested in v11.5 (removed 2026-12-07)"; exit 1; fi
+[ ! -d package/luci-app-autoreboot ] || { echo "ERROR: package/luci-app-autoreboot must not exist in v11.5"; exit 1; }
 
 # TOTP second factor (vendored in this repo, Lua LuCI package).
 # Same pattern as the AX6000 DiyScript: the repo's package/ dir is not
@@ -149,8 +119,8 @@ fi
 # defconfig silently drops CONFIG_PACKAGE_luci-app-totp and the build
 # ships without TOTP. The package is Lua (luci.mk + luasrc/), so it
 # builds natively on ImmortalWrt 24.10; its LUCI_DEPENDS includes
-# +luci-compat, which resolves on 24.10 (proven by luci-app-autoreboot,
-# whose DEPENDS the DiyScript patches the same way and built fine in v3).
+# +luci-compat, which resolves on 24.10 (proven by luci-app-ramfree,
+# whose DEPENDS the DiyScript patches the same way and built fine).
 if grep -q "^CONFIG_PACKAGE_luci-app-totp=y" .config; then
 	cp -a "$GITHUB_WORKSPACE/package/luci-app-totp" package/luci-app-totp
 	[ -d package/luci-app-totp ] || { echo "ERROR: vendored luci-app-totp missing from tree"; exit 1; }
@@ -305,7 +275,11 @@ for f in usr/bin/sing-box etc/init.d/sing-box etc/config/sing-box lib/upgrade/ke
 	[ ! -e "files/$f" ] || { echo "ERROR: sing-box file must not ship in v11.5: $f"; exit 1; }
 done
 [ ! -L files/etc/rc.d/S99sing-box ] || { echo "ERROR: S99sing-box symlink must not ship in v11.5"; exit 1; }
-for f in etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/sysupgrade.conf etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-tailscale-last-state etc/uci-defaults/99-openclash-auth-off etc/config/usteer lib/upgrade/keep.d/luci-app-openclash usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch usr/bin/tailscale-status-cache etc/openclash/GeoSite.dat etc/openclash/GeoIP.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
+# v11.5: autoreboot is gone too -- its config must not survive in the
+# overlay tree (the Files-ax3000t-112m/etc/config/autoreboot default is
+# deleted; the f8q8 clone block above is deleted as well).
+[ ! -e "files/etc/config/autoreboot" ] || { echo "ERROR: autoreboot config must not ship in v11.5: etc/config/autoreboot"; exit 1; }
+for f in etc/config/openclash etc/crontabs/root etc/sysupgrade.conf etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-tailscale-last-state etc/uci-defaults/99-openclash-auth-off etc/config/usteer lib/upgrade/keep.d/luci-app-openclash usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch usr/bin/tailscale-status-cache etc/openclash/GeoSite.dat etc/openclash/GeoIP.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay missing from tree files/: $f"; exit 1; }
 done
 [ -x files/usr/bin/tailscale-status-cache ] || { echo "ERROR: tailscale-status-cache not executable in tree files/"; exit 1; }
