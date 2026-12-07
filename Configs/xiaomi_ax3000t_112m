@@ -36,10 +36,13 @@
 # - Slimming round 2 (2026-12-07 10:47, user decision "按你的建议，先停掉，
 #   然后去拿掉" + "固件你再深入查查，还有没有漏的"): removed ttyd +
 #   libwebsockets-full (web terminal; user uses SSH), luci-app-package-manager
-#   (packages via opkg CLI), bash (no router-side script uses it -- all
-#   Files- scripts are #!/bin/sh, DiyScript shebang is build-time only),
-#   usteer (split 2.4G/5G SSIDs, band steering does nothing), umdns (mDNS;
-#   all devices share one subnet, discovery does not need the router).
+#   (packages via opkg CLI), usteer (split 2.4G/5G SSIDs, band steering
+#   does nothing), umdns (mDNS; all devices share one subnet, discovery
+#   does not need the router). bash was in the original removal list but
+#   is RESTORED in v11.5 run 5 (2026-12-07): luci-app-openclash DEPENDS
+#   on +bash and 12/25 of its scripts are #!/bin/bash, so defconfig
+#   re-adds it and the manifest gate would fail -- see
+#   v115-evidence/REPORT.md.
 #   Deep audit also found v2ray-geoip + v2ray-geosite are dead weight now
 #   that sing-box is gone: they install GeoIP.dat/GeoSite.dat to
 #   /usr/share/v2ray/, which nothing reads (mihomo uses /etc/openclash/;
@@ -152,6 +155,11 @@ CONFIG_LUCI_LANG_zh_Hans=y
 
 CONFIG_PACKAGE_autocore=y
 CONFIG_PACKAGE_base-files=y
+# v11.5 run 5 (2026-12-07): bash RESTORED -- luci-app-openclash DEPENDS
+# on +bash and 12/25 of its scripts are #!/bin/bash, so defconfig
+# re-adds it; the "remove bash" slimming item is unimplementable while
+# OpenClash ships (see v115-evidence/REPORT.md).
+CONFIG_PACKAGE_bash=y
 CONFIG_PACKAGE_bridger=y
 CONFIG_PACKAGE_busybox=y
 # v11.2: base64 for the subscription decode path (the decode path tries

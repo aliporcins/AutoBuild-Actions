@@ -256,7 +256,7 @@ jobs:
         # (run 47786218677: the re-add came via default-settings
         # DEPENDS:=+luci selecting the luci collection, not via the seed
         # luci line; the DiyScript now patches that DEPENDS out.)
-        for pkg in ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn libwebsockets-full luci-app-package-manager luci-i18n-package-manager-zh-cn bash usteer umdns v2ray-geoip v2ray-geosite; do
+        for pkg in ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn libwebsockets-full luci-app-package-manager luci-i18n-package-manager-zh-cn usteer umdns v2ray-geoip v2ray-geosite; do
           if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} re-added by defconfig (removed 2026-12-07 slimming round 2)"; exit 1; fi
         done
         # v11.2: do NOT gate on BUSYBOX_* symbols here. BUSYBOX_DEFAULT_*
@@ -318,10 +318,11 @@ jobs:
         # is not pinned f8q8 1.0" gate is deleted with the package.
         if grep -q '^luci-app-autoreboot - ' "$MANIFEST"; then echo "ERROR: autoreboot must not ship in v11.5"; exit 1; fi
         # v11.5 slimming round 2 (2026-12-07 10:47, user decision): ttyd,
-        # luci-app-ttyd, libwebsockets-full, luci-app-package-manager, bash,
+        # luci-app-ttyd, libwebsockets-full, luci-app-package-manager,
         # usteer, umdns, v2ray-geoip, v2ray-geosite are REMOVED -- the
-        # manifest must NOT contain any of them.
-        for pkg in ttyd luci-app-ttyd libwebsockets-full luci-app-package-manager bash usteer umdns v2ray-geoip v2ray-geosite; do
+        # manifest must NOT contain any of them. (bash was in the original
+        # list but is RESTORED in v11.5 run 5: OpenClash needs it.)
+        for pkg in ttyd luci-app-ttyd libwebsockets-full luci-app-package-manager usteer umdns v2ray-geoip v2ray-geosite; do
           if grep -q "^${pkg} - " "$MANIFEST"; then echo "ERROR: ${pkg} must not ship in v11.5 (slimming round 2)"; exit 1; fi
         done
         grep -q '^luci-app-ramfree - 1\.0' "$MANIFEST" || { echo "ERROR: shipped ramfree is not pinned sbwml 1.0"; grep '^luci-app-ramfree - ' "$MANIFEST" || true; exit 1; }

@@ -17,9 +17,12 @@
 #      in v11.5 (user decision 2026-12-07 10:22): its clone block is gone
 #      and reverse gates below fail the build if it survives anywhere.
 #      Slimming round 2 (2026-12-07 10:47, user decision): ttyd +
-#      libwebsockets-full, luci-app-package-manager, bash, usteer, umdns,
+#      libwebsockets-full, luci-app-package-manager, usteer, umdns,
 #      v2ray-geoip + v2ray-geosite are REMOVED (see Configs header for
 #      reasons); reverse gates below fail the build if any survives.
+#      (bash was in the original removal list but is RESTORED in v11.5
+#      run 5: luci-app-openclash DEPENDS on +bash and 12/25 of its
+#      scripts are #!/bin/bash -- see v115-evidence/REPORT.md.)
 #   2. Write the new 112m DTS + insert the filogic.mk device definition,
 #      with grep verification at every step.
 #   3. Verify platform.sh sends the new compatible down the DEFAULT NAND
@@ -118,12 +121,14 @@ if grep -q "^CONFIG_PACKAGE_luci-app-autoreboot=y" .config; then echo "ERROR: lu
 [ ! -d package/luci-app-autoreboot ] || { echo "ERROR: package/luci-app-autoreboot must not exist in v11.5"; exit 1; }
 
 # Slimming round 2 (2026-12-07 10:47, user decision): ttyd (+
-# libwebsockets-full), luci-app-package-manager, bash, usteer, umdns,
+# libwebsockets-full), luci-app-package-manager, usteer, umdns,
 # v2ray-geoip + v2ray-geosite are REMOVED from the seed .config. Reverse
 # gate: any of them requested must fail the build instead of silently
 # shipping the feed package. (v2ray-geoip/geosite were only used by
 # sing-box, removed in v11.5; nothing reads /usr/share/v2ray/ now.)
-for pkg in ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn libwebsockets-full luci-app-package-manager luci-i18n-package-manager-zh-cn bash usteer umdns v2ray-geoip v2ray-geosite; do
+# (bash was in the original list but is RESTORED in v11.5 run 5:
+# luci-app-openclash DEPENDS on +bash -- see v115-evidence/REPORT.md.)
+for pkg in ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn libwebsockets-full luci-app-package-manager luci-i18n-package-manager-zh-cn usteer umdns v2ray-geoip v2ray-geosite; do
 	if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} must not be requested in v11.5 (removed 2026-12-07 slimming round 2)"; exit 1; fi
 done
 
@@ -261,7 +266,7 @@ define Device/xiaomi_mi-router-ax3000t-112m-nmbm
   UBINIZE_OPTS := -E 5
   BLOCKSIZE := 128k
   PAGESIZE := 2048
-  DEVICE_PACKAGES := kmod-mt7981-firmware mt7981-wo-firmware
+  DEVICE_PACKAGES := kmod-mt7981-firmware mt7981-wo-firmware -luci-app-package-manager -block-mount -kmod-nf-nathelper -kmod-nf-nathelper-extra
   IMAGE_SIZE := 114688k
   KERNEL_IN_UBI := 1
   IMAGES += factory.bin
@@ -280,6 +285,13 @@ grep -q 'DEVICE_DTS := mt7981b-xiaomi-mi-router-ax3000t-112m-nmbm' target/linux/
 grep -q 'IMAGE_SIZE := 114688k' target/linux/mediatek/image/filogic.mk || { echo "ERROR: IMAGE_SIZE 114688k missing from filogic.mk"; exit 1; }
 grep -q 'IMAGE/factory.bin := append-ubi | check-size \$\$\$\$(IMAGE_SIZE)' target/linux/mediatek/image/filogic.mk || { echo "ERROR: factory.bin check-size line missing/wrong escaping in filogic.mk"; exit 1; }
 grep -q 'IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata' target/linux/mediatek/image/filogic.mk || { echo "ERROR: sysupgrade.bin recipe missing from filogic.mk"; exit 1; }
+# v11.5 run 5 (2026-12-07): DEVICE_PACKAGES `-pkg` entries cancel the
+# upstream DEFAULT_PACKAGES.tweak selects (include/target.mk forces
+# luci-app-package-manager + block-mount + kmod-nf-nathelper(+extra) back
+# via Kconfig select no matter what the seed .config says -- run
+# 47792058721 failed on exactly this; see v115-evidence/REPORT.md).
+# Precedent in the same file: filogic.mk uses `-wpad-openssl` the same way.
+grep -q 'DEVICE_PACKAGES := kmod-mt7981-firmware mt7981-wo-firmware -luci-app-package-manager -block-mount -kmod-nf-nathelper -kmod-nf-nathelper-extra' target/linux/mediatek/image/filogic.mk || { echo "ERROR: 112m DEVICE_PACKAGES missing -luci-app-package-manager exclusion"; exit 1; }
 echo "filogic.mk OK: device xiaomi_mi-router-ax3000t-112m-nmbm defined, IMAGE_SIZE 114688k, factory.bin + sysupgrade.bin"
 
 # ---------------------------------------------------------------- 3. platform.sh
