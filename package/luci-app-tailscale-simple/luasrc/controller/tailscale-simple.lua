@@ -51,8 +51,14 @@ local STATUS_CACHE = "/tmp/tailscale-status.json"
 local PREFS_CACHE = "/tmp/tailscale-prefs.txt"
 local STATUS_TS = "/tmp/tailscale-status.ts"
 
+-- v11.6 fix (2026-12-08, panel 0.5.0 crash): gsub returns TWO values
+-- (new string, replacement count), so the old `return s:gsub(...):gsub(...)`
+-- returned two values and `tonumber(trim(...))` in cache_age() took the
+-- count (0 or 1) as the number base -> "bad argument #2 to 'tonumber'
+-- (base out of range)" whenever /tmp/tailscale-status.ts existed.
+-- The outer parens truncate to a single return value.
 local function trim(s)
-	return (s or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	return ((s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
 local function exec_out(cmd)

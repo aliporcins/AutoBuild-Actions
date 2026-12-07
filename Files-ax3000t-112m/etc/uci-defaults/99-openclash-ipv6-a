@@ -1,0 +1,28 @@
+#!/bin/sh
+# 99-openclash-ipv6-a -- IPv6 default policy, direction A (user-approved
+# 2026-12-07 11:41): Clash takes over IPv6 (domestic direct, foreign via
+# proxy). NOT turning off LAN IPv6.
+#
+# Sets the OpenClash IPv6 options (same values as the baked
+# /etc/config/openclash; this hook covers sysupgrades that keep settings,
+# where the old config would otherwise survive without them -- same
+# pattern as 99-openclash-auth-off):
+#   ipv6_enable '1'       -- proxy IPv6 traffic (mihomo config ipv6: true)
+#   ipv6_mode '0'         -- TProxy, same mechanism as the IPv4 side
+#   enable_v6_udp_proxy '1'
+#   ipv6_dns '1'          -- resolve AAAA via the proxy DNS (needs
+#                           ip6tables, added in v11.6 -- without it the
+#                           init's ip6tables check fails and IPv6 DNS
+#                           stays filtered)
+#   china_ip6_route '1'   -- Bypass Mainland China: domestic IPv6 direct,
+#                           overseas via proxy (uses the baked
+#                           china_ip6_route.ipset)
+# Runs once (uci-defaults scripts are deleted after execution). The user
+# can change any of these in the OpenClash panel afterwards.
+uci set openclash.config.ipv6_enable='1'
+uci set openclash.config.ipv6_mode='0'
+uci set openclash.config.enable_v6_udp_proxy='1'
+uci set openclash.config.ipv6_dns='1'
+uci set openclash.config.china_ip6_route='1'
+uci commit openclash
+exit 0

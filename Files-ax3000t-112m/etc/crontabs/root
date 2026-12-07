@@ -3,5 +3,14 @@
 # Tailscale status cache (v11.5): `tailscale status` takes ~8s on this box,
 # so the panel reads a cached snapshot instead of calling it per page load.
 */5 * * * * /usr/bin/tailscale-status-cache
-# Tailscale DNS guard (v11): Tailscale 接管 resolv.conf 为 MagicDNS 后定期恢复为上级 DNS。
-*/5 * * * * grep -q 100.100.100.100 /etc/resolv.conf && printf 'nameserver 223.5.5.5\nnameserver 114.114.114.114\n' > /etc/resolv.conf
+# Tailscale DNS guard (v11.6): restore the OpenWrt-native resolv.conf
+# (symlink -> /tmp/resolv.conf) whenever Tailscale replaced it with a
+# regular file, or its content still points at MagicDNS 100.100.100.100.
+# v11.5 wrote the file back to fixed upstreams 223.5.5.5/114.114.114.114,
+# which fought Tailscale 1.94+ directManager (it rewrites the file back
+# after any outside change) -- a fight with no winner, and the root
+# cause of the 2026-12-08 offline incident. v11.6 starts tailscaled
+# with TS_ACCEPT_DNS=false (DiyScript), so Tailscale no longer takes
+# over resolv.conf; this guard only restores the symlink, never writes
+# fixed servers.
+*/5 * * * * if ! [ -L /etc/resolv.conf ] || grep -q 100.100.100.100 /etc/resolv.conf 2>/dev/null; then ln -sf /tmp/resolv.conf /etc/resolv.conf; fi

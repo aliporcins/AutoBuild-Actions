@@ -5,6 +5,55 @@
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 # Package set = oc48022 (ImageBuilder, ImmortalWrt 24.10.7, 246 entries) + zram
 # (2 more, 2026-12-04) = 248 entries.
+# v11.6 CHANGES (2026-12-08, branch build/ax3000t-112m-20261208-v11.6):
+# - ip6tables + kmod-ipt-ip6tables ADDED (user-approved 2026-12-07 11:41):
+#   the Tailscale init cleanup warns `ip6tables` not found, and OpenClash
+#   IPv6 takeover has no rules to apply without it (its init checks
+#   `ip6tables -t mangle -L` before enabling IPv6 DNS). nftables stays
+#   the firewall mode; IPv4 iptables is NOT added.
+# - Tailscale DNS fight fix (2026-12-08 00:59-01:06 live incident):
+#   tailscaled now starts with TS_ACCEPT_DNS=false (DiyScript patches the
+#   feed init), so it never takes over /etc/resolv.conf; the cron DNS
+#   guard now restores the symlink instead of writing fixed servers
+#   (the old form fought directManager and the node went offline after
+#   advertising an exit node). dnsmasq fixed upstream already covered by
+#   99-dns-fallback (223.5.5.5/223.6.6.6). Panel login already passed
+#   --accept-dns=false since v11.
+# - Tailscale panel 0.5.0 crash fix: trim() now returns a single value
+#   (outer parens); the old two-value return made tonumber() take the
+#   gsub count as the number base whenever /tmp/tailscale-status.ts
+#   existed ("bad argument #2 to 'tonumber' (base out of range)").
+# - IPv6 default policy, direction A (user-approved 2026-12-07 11:41):
+#   Clash takes over IPv6 (domestic direct, foreign via proxy), NOT
+#   turning off LAN IPv6. Baked into /etc/config/openclash
+#   (ipv6_enable=1, ipv6_mode=0 TProxy, ipv6_dns=1,
+#   china_ip6_route=1) + the 99-openclash-ipv6-a first-boot hook
+#   (covers kept-settings sysupgrades).
+# - GeoSite.dat SLIM baked in (CN+GFW only, 2,173,602 B, SHA 4ca2ec6c...):
+#   fy.yaml only references the cn and gfw lists; saves 7,925,150 B of
+#   squashfs vs the 10MB full version. If the subscription ever
+#   references other geosite lists, regenerate with geosite_slim.py first
+#   (see openwrt-build/geosite-slim/README.md) or Clash will delete the
+#   file and re-download.
+# - zram tuning (user-approved 2026-12-07 11:41): compression lzo -> zstd
+#   and device size 117MB (RAM/2048 default) -> 256MB, via the
+#   99-zram-tune first-boot hook (system.@system[0].zram_comp_algo /
+#   zram_size_mb). The zram init only applies an algorithm the kernel
+#   lists, so if this kernel has no zstd it safely stays on lzo and
+#   only the size increase applies.
+# - Trial removals (user-approved 2026-12-07 11:41; defconfig re-adds
+#   anything genuinely depended on, so a removal that does not stick is
+#   reported, not fatal): unzip, libopenssl-legacy, kmod-sched-bpf,
+#   kmod-sched-flower, rpcd-mod-rrdns, kmod-crypto-des, kmod-crypto-md5.
+#   unzip + kmod-sched-bpf are also removed from the workflow's
+#   required-package gate (they were listed there).
+# - clash_meta (57MB) is ALREADY in /rom, not /tmp (verified 2026-12-07):
+#   the v11.6 list item "don't put the core in /tmp" is already satisfied,
+#   no change.
+# - luci-app-turboacc is NOT added (user refused 2026-12-08 00:34).
+# - sing-box stays removed (v11.5 Clash-only); OpenClash 0.48.002 +
+#   mihomo v1.19.34, Tailscale 1.104.7, base64/openssl-util, GeoIP.dat
+#   baked, LAN 192.168.3.1 all unchanged.
 # v11.5-clashonly CHANGES (2026-12-07, branch build/ax3000t-112m-20261207-v11.5-clashonly):
 # - Clash-only variant (user decision 2026-12-07 09:51 "出固件"): sing-box
 #   is REMOVED from the image entirely -- binary, LuCI panel, config,
@@ -189,6 +238,14 @@ CONFIG_PACKAGE_fwtool=y
 CONFIG_PACKAGE_getrandom=y
 CONFIG_PACKAGE_hostapd-common=y
 CONFIG_PACKAGE_ip-full=y
+# v11.6 (2026-12-08): ip6tables + kmod-ipt-ip6tables ADDED -- the
+# Tailscale init cleanup warns `iptables`/`ip6tables` executable not
+# found (v11.5 live). nft is the real firewall mode (fw_mode nftables)
+# and the missing binaries are only cleanup noise, NOT the DNS/offline
+# cause -- but shipping ip6tables silences the warning and is a
+# safety net if the firewall mode ever falls back. IPv4 iptables is
+# NOT added (not approved; nftables stays the mode).
+CONFIG_PACKAGE_ip6tables=y
 CONFIG_PACKAGE_iw=y
 CONFIG_PACKAGE_iwinfo=y
 CONFIG_PACKAGE_jansson4=y
@@ -204,7 +261,6 @@ CONFIG_PACKAGE_kmod-crypto-ccm=y
 CONFIG_PACKAGE_kmod-crypto-cmac=y
 CONFIG_PACKAGE_kmod-crypto-crc32c=y
 CONFIG_PACKAGE_kmod-crypto-ctr=y
-CONFIG_PACKAGE_kmod-crypto-des=y
 CONFIG_PACKAGE_kmod-crypto-ecb=y
 CONFIG_PACKAGE_kmod-crypto-gcm=y
 CONFIG_PACKAGE_kmod-crypto-geniv=y
@@ -219,7 +275,6 @@ CONFIG_PACKAGE_kmod-crypto-lib-chacha20poly1305=y
 CONFIG_PACKAGE_kmod-crypto-lib-curve25519=y
 CONFIG_PACKAGE_kmod-crypto-lib-poly1305=y
 CONFIG_PACKAGE_kmod-crypto-manager=y
-CONFIG_PACKAGE_kmod-crypto-md5=y
 CONFIG_PACKAGE_kmod-crypto-null=y
 CONFIG_PACKAGE_kmod-crypto-rng=y
 CONFIG_PACKAGE_kmod-crypto-seqiv=y
@@ -231,6 +286,11 @@ CONFIG_PACKAGE_kmod-crypto-user=y
 CONFIG_PACKAGE_kmod-gpio-button-hotplug=y
 CONFIG_PACKAGE_kmod-hwmon-core=y
 CONFIG_PACKAGE_kmod-inet-diag=y
+# v11.6: kmod-ipt-ip6tables (IPv6 iptables kernel support, pulled by
+# ip6tables; if defconfig drops this symbol it is reported in the
+# DROPPED list and the manifest gate will show what ip6tables really
+# pulled in -- the ip6tables userspace binary is the requirement).
+CONFIG_PACKAGE_kmod-ipt-ip6tables=y
 CONFIG_PACKAGE_kmod-leds-gpio=y
 CONFIG_PACKAGE_kmod-lib-crc-ccitt=y
 CONFIG_PACKAGE_kmod-lib-crc32c=y
@@ -265,9 +325,7 @@ CONFIG_PACKAGE_kmod-ppp=y
 CONFIG_PACKAGE_kmod-pppoe=y
 CONFIG_PACKAGE_kmod-pppox=y
 CONFIG_PACKAGE_kmod-sched-act-vlan=y
-CONFIG_PACKAGE_kmod-sched-bpf=y
 CONFIG_PACKAGE_kmod-sched-core=y
-CONFIG_PACKAGE_kmod-sched-flower=y
 CONFIG_PACKAGE_kmod-slhc=y
 CONFIG_PACKAGE_kmod-thermal=y
 CONFIG_PACKAGE_kmod-tun=y
@@ -301,7 +359,6 @@ CONFIG_PACKAGE_libnftnl11=y
 CONFIG_PACKAGE_libnghttp2-14=y
 CONFIG_PACKAGE_libnl-tiny1=y
 CONFIG_PACKAGE_libopenssl-conf=y
-CONFIG_PACKAGE_libopenssl-legacy=y
 CONFIG_PACKAGE_libopenssl3=y
 CONFIG_PACKAGE_libpthread=y
 CONFIG_PACKAGE_libreadline8=y
@@ -364,7 +421,6 @@ CONFIG_PACKAGE_rpcd=y
 CONFIG_PACKAGE_rpcd-mod-file=y
 CONFIG_PACKAGE_rpcd-mod-iwinfo=y
 CONFIG_PACKAGE_rpcd-mod-luci=y
-CONFIG_PACKAGE_rpcd-mod-rrdns=y
 CONFIG_PACKAGE_rpcd-mod-ucode=y
 CONFIG_PACKAGE_shellsync=y
 CONFIG_PACKAGE_tailscale=y
@@ -388,7 +444,6 @@ CONFIG_PACKAGE_ucode-mod-uci=y
 CONFIG_PACKAGE_ucode-mod-uloop=y
 CONFIG_PACKAGE_uhttpd=y
 CONFIG_PACKAGE_uhttpd-mod-ubus=y
-CONFIG_PACKAGE_unzip=y
 CONFIG_PACKAGE_urandom-seed=y
 CONFIG_PACKAGE_urngd=y
 CONFIG_PACKAGE_usign=y

@@ -21,6 +21,21 @@ config openclash 'config'
 	option auto_update '0'
 	option update '0'
 
+# v11.6: IPv6 default policy, direction A (user-approved 2026-12-07 11:41):
+# Clash takes over IPv6 (domestic direct, foreign via proxy). NOT turning
+# off LAN IPv6. ipv6_enable=1 makes the generated mihomo config carry
+# ipv6: true and the init set up IPv6 TProxy rules; ipv6_dns=1 lets the
+# proxy DNS answer AAAA (the init's ip6tables check needs the v11.6
+# ip6tables package, otherwise IPv6 DNS stays filtered); china_ip6_route=1
+# bypasses mainland China IPv6 (baked china_ip6_route.ipset). The
+# 99-openclash-ipv6-a first-boot hook forces the same values on
+# kept-settings sysupgrades.
+	option ipv6_enable '1'
+	option ipv6_mode '0'
+	option enable_v6_udp_proxy '1'
+	option ipv6_dns '1'
+	option china_ip6_route '1'
+
 # v11.5: controller authentication OFF by default. 2026-12-07 09:18 live
 # incident: UCI openclash.@authentication[0] enabled=1 made the init
 # inject `authentication: - Clash:<password>` into the runtime config

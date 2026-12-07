@@ -190,6 +190,11 @@ if grep -q "^CONFIG_PACKAGE_luci-app-tailscale-simple=y" .config; then
 	# cache file, never run `tailscale status --json` live on page load.
 	grep -q 'PKG_VERSION:=0.5.0' package/luci-app-tailscale-simple/Makefile || { echo "ERROR: luci-app-tailscale-simple is not 0.5.0 (cached-status panel)"; exit 1; }
 	grep -q 'STATUS_CACHE' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller missing STATUS_CACHE (cached-status panel)"; exit 1; }
+	# v11.6: trim() must return a single value (outer parens). Without
+	# them gsub returns (string, count) and tonumber(trim(...)) in
+	# cache_age() takes the count as the number base -> panel crash
+	# whenever /tmp/tailscale-status.ts exists (2026-12-08).
+	grep -q 'return ((s or ""):gsub' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple trim() not single-value (v11.6 panel crash fix)"; exit 1; }
 	! grep -q 'io.popen("tailscale status --json' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller still calls tailscale status --json live"; exit 1; }
 	grep -q 'admin/machines' package/luci-app-tailscale-simple/luasrc/view/tailscale-simple/overview.htm || { echo "ERROR: tailscale-simple view missing admin/machines button"; exit 1; }
 	echo "tailscale-simple OK: vendored luci-app-tailscale-simple in package/"
@@ -321,7 +326,7 @@ echo "platform.sh OK: new compatible matches no special branch, falls to default
 # like the AX6000 DiyScript does for its own overlay.
 mkdir -p files/etc/openclash/config files/etc/openclash/core files/etc/rc.d
 cp -a "$GITHUB_WORKSPACE/Files-ax3000t-112m/." files/
-chmod 755 files/etc/uci-defaults/99-ax3000t-addr files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/zz-fix-openclash-keepd files/etc/uci-defaults/zz-openclash-tmpcore files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/etc/uci-defaults/99-defaults-off files/etc/uci-defaults/99-tailscale-last-state files/etc/uci-defaults/99-openclash-auth-off files/root/led-day.sh files/root/led-night.sh files/usr/bin/proxy-switch files/usr/bin/tailscale-status-cache
+chmod 755 files/etc/uci-defaults/99-ax3000t-addr files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/zz-fix-openclash-keepd files/etc/uci-defaults/zz-openclash-tmpcore files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/etc/uci-defaults/99-defaults-off files/etc/uci-defaults/99-tailscale-last-state files/etc/uci-defaults/99-openclash-auth-off files/etc/uci-defaults/99-zram-tune files/etc/uci-defaults/99-openclash-ipv6-a files/root/led-day.sh files/root/led-night.sh files/usr/bin/proxy-switch files/usr/bin/tailscale-status-cache
 # v11.5-clashonly: sing-box is gone (Clash-only). Reverse gates: no
 # sing-box file may survive in the overlay, the tree files/ or crontab.
 for f in usr/bin/sing-box etc/init.d/sing-box etc/config/sing-box lib/upgrade/keep.d/sing-box usr/lib/lua/luci/controller/sing-box.lua usr/lib/lua/luci/view/sing-box/sing-box.htm etc/sing-box/config.json etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/sing-box/sub-refresh-cron.lua etc/sing-box/sb-drift-watch.lua etc/uci-defaults/99-warp-handshake-route; do
@@ -336,12 +341,25 @@ done
 # must not survive in the overlay tree (Files-ax3000t-112m/etc/config/usteer
 # is deleted along with the package).
 [ ! -e "files/etc/config/usteer" ] || { echo "ERROR: usteer config must not ship in v11.5: etc/config/usteer"; exit 1; }
-for f in etc/config/openclash etc/crontabs/root etc/sysupgrade.conf etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-tailscale-last-state etc/uci-defaults/99-openclash-auth-off lib/upgrade/keep.d/luci-app-openclash usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch usr/bin/tailscale-status-cache etc/openclash/GeoSite.dat etc/openclash/GeoIP.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
+for f in etc/config/openclash etc/crontabs/root etc/sysupgrade.conf etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-tailscale-last-state etc/uci-defaults/99-openclash-auth-off etc/uci-defaults/99-zram-tune etc/uci-defaults/99-openclash-ipv6-a lib/upgrade/keep.d/luci-app-openclash usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch usr/bin/tailscale-status-cache etc/openclash/GeoSite.dat etc/openclash/GeoIP.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay missing from tree files/: $f"; exit 1; }
 done
 [ -x files/usr/bin/tailscale-status-cache ] || { echo "ERROR: tailscale-status-cache not executable in tree files/"; exit 1; }
 sh -n files/usr/bin/tailscale-status-cache || { echo "ERROR: tailscale-status-cache fails shell syntax check"; exit 1; }
 sh -n files/etc/uci-defaults/99-openclash-auth-off || { echo "ERROR: 99-openclash-auth-off fails shell syntax check"; exit 1; }
+sh -n files/etc/uci-defaults/99-zram-tune || { echo "ERROR: 99-zram-tune fails shell syntax check"; exit 1; }
+sh -n files/etc/uci-defaults/99-openclash-ipv6-a || { echo "ERROR: 99-openclash-ipv6-a fails shell syntax check"; exit 1; }
+# v11.6 direction A: the baked openclash config must carry the IPv6
+# takeover options, and the first-boot hook must force the same values
+# (covers kept-settings sysupgrades).
+grep -q "option ipv6_enable '1'" files/etc/config/openclash || { echo "ERROR: openclash config missing ipv6_enable '1' (v11.6 direction A)"; exit 1; }
+grep -q "option ipv6_dns '1'" files/etc/config/openclash || { echo "ERROR: openclash config missing ipv6_dns '1' (v11.6 direction A)"; exit 1; }
+grep -q "option china_ip6_route '1'" files/etc/config/openclash || { echo "ERROR: openclash config missing china_ip6_route '1' (v11.6 direction A)"; exit 1; }
+grep -q "openclash.config.ipv6_enable='1'" files/etc/uci-defaults/99-openclash-ipv6-a || { echo "ERROR: 99-openclash-ipv6-a missing ipv6_enable set"; exit 1; }
+grep -q "openclash.config.china_ip6_route='1'" files/etc/uci-defaults/99-openclash-ipv6-a || { echo "ERROR: 99-openclash-ipv6-a missing china_ip6_route set"; exit 1; }
+# v11.6 zram tuning: the hook must set zstd + 256MB.
+grep -q "zram_comp_algo='zstd'" files/etc/uci-defaults/99-zram-tune || { echo "ERROR: 99-zram-tune missing zstd"; exit 1; }
+grep -q "zram_size_mb='256'" files/etc/uci-defaults/99-zram-tune || { echo "ERROR: 99-zram-tune missing 256MB"; exit 1; }
 # OpenClash authentication OFF by default (v11.5, 2026-12-07 09:18 live
 # incident: enabled=1 injects `authentication:` into the runtime config
 # and every proxied request comes back 407). The baked config must carry
@@ -352,6 +370,13 @@ grep -q "openclash.@authentication\[0\].enabled='0'" files/etc/uci-defaults/99-o
 for f in etc/openclash/GeoSite.dat etc/openclash/GeoIP.dat etc/openclash/Country.mmdb; do
 	[ -s "files/$f" ] || { echo "ERROR: overlay file empty: $f"; exit 1; }
 done
+# v11.6: GeoSite.dat must be the SLIM version (CN+GFW only, 2,173,602 B)
+# -- the full 10MB version wastes 7.5MB of squashfs on this 112MB image.
+# If the subscription ever references other geosite lists, regenerate the
+# slim file with geosite_slim.py and update the SHA below (see
+# openwrt-build/geosite-slim/README.md).
+[ "$(wc -c < files/etc/openclash/GeoSite.dat)" -eq 2173602 ] || { echo "ERROR: GeoSite.dat size changed (expected slim 2173602)"; exit 1; }
+echo "4ca2ec6c2fdea20bae870d186995261d670f48b75e0e0df8486bf09ea87afb48  files/etc/openclash/GeoSite.dat" | sha256sum -c - || { echo "ERROR: GeoSite.dat SHA256 mismatch (expected slim)"; exit 1; }
 grep -q "192.168.3.1" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing LAN 192.168.3.1"; exit 1; }
 grep -q "192.168.3.1" files/etc/board.d/03_ax3000t_defaults || { echo "ERROR: board.d defaults missing LAN 192.168.3.1"; exit 1; }
 # Tailscale last state (2026-12-05): sysupgrade.conf must list the
@@ -369,6 +394,11 @@ grep -qi "sing-box" files/etc/crontabs/root && { echo "ERROR: crontab must not c
 # Tailscale status cache (0.5.0): the cron line must be present, or the
 # panel has no cache to read and shows "暂无缓存" forever.
 grep -Fq "*/5 * * * * /usr/bin/tailscale-status-cache" files/etc/crontabs/root || { echo "ERROR: crontab missing tailscale-status-cache line (*/5 * * * * /usr/bin/tailscale-status-cache)"; exit 1; }
+# v11.6: the DNS guard must restore the resolv.conf symlink, never write
+# fixed servers (the v11.5 fixed-servers form fought Tailscale
+# directManager and caused the 2026-12-08 offline incident).
+grep -Fq "ln -sf /tmp/resolv.conf /etc/resolv.conf" files/etc/crontabs/root || { echo "ERROR: crontab missing symlink-restore DNS guard (v11.6)"; exit 1; }
+! grep -q "nameserver 223.5.5.5" files/etc/crontabs/root || { echo "ERROR: crontab still writes fixed DNS servers (v11.5 DNS fight form)"; exit 1; }
 # OpenClash direct-ROM (2026-12-07): small_flash_memory=0 + first-boot
 # hook repoints any stale /tmp symlinks at /rom. The 57MB core + 10MB
 # GeoSite.dat + 16MB GeoIP.dat + Country.mmdb + ipsets live in /rom (squashfs) and are
@@ -489,6 +519,45 @@ if command -v file >/dev/null 2>&1; then
 	file files/usr/sbin/tailscale | grep -q "ARM aarch64" || { echo "ERROR: tailscale CLI is not ARM aarch64 ELF"; exit 1; }
 fi
 echo "tailscale CLI OK: 1.104.7 static binary 31913193 B, aarch64, SHA256 verified"
+
+# ---------------------------------------------------------------- 5b. tailscale init: TS_ACCEPT_DNS=false
+# v11.6 (2026-12-08 offline incident): Tailscale's default
+# accept-dns=true lets tailscaled take over /etc/resolv.conf
+# (directManager replaces the OpenWrt symlink with a regular file
+# pointing at MagicDNS 100.100.100.100). The v11.5 cron DNS guard wrote
+# the file back to fixed upstreams every 5 min, and Tailscale 1.94+
+# rewrites it back after any outside change -- a fight with no winner.
+# Advertising an exit node re-triggers the DNS reconfigure and the
+# daemon's own direct DNS queries time out, so the node goes offline
+# (restart does not help: the prefs persist in tailscaled.state).
+# Fix at the daemon level: start tailscaled with TS_ACCEPT_DNS=false,
+# so the AcceptDNS pref is false from the first boot no matter how the
+# user later runs `tailscale up` (SSH or panel; the panel already passes
+# --accept-dns=false on login, but a plain SSH `tailscale up` did not).
+# The feed init already sets env vars via procd_set_param
+# (TS_DEBUG_FIREWALL_MODE), so add the same kind of line right after it.
+# Patch the feed file in place (same precedent as the default-settings
+# DEPENDS patch above): fail fast if the anchor moved.
+TS_INIT="feeds/packages/net/tailscale/files/tailscale.init"
+[ -f "$TS_INIT" ] || { echo "ERROR: tailscale init missing: $TS_INIT (feed layout moved?)"; exit 1; }
+grep -q 'procd_set_param env TS_DEBUG_FIREWALL_MODE=' "$TS_INIT" || { echo "ERROR: tailscale init anchor moved (expected procd_set_param env TS_DEBUG_FIREWALL_MODE=) -- re-verify the feed init before patching"; exit 1; }
+python3 - <<'PYEOF' || { echo "ERROR: tailscale init TS_ACCEPT_DNS patch failed"; exit 1; }
+path = 'feeds/packages/net/tailscale/files/tailscale.init'
+src = open(path).read()
+assert 'TS_ACCEPT_DNS' not in src, 'TS_ACCEPT_DNS already present in tailscale init'
+needle = 'procd_set_param env TS_DEBUG_FIREWALL_MODE="$fw_mode"'
+assert src.count(needle) == 1, 'TS_DEBUG_FIREWALL_MODE anchor count != 1'
+idx = src.index(needle)
+line_start = src.rindex('\n', 0, idx) + 1
+indent = src[line_start:idx]
+line_end = src.index('\n', idx) + 1
+src = src[:line_end] + indent + 'procd_set_param env TS_ACCEPT_DNS=false\n' + src[line_end:]
+open(path, 'w').write(src)
+print('tailscale init patch OK')
+PYEOF
+grep -q 'procd_set_param env TS_ACCEPT_DNS=false' "$TS_INIT" || { echo "ERROR: TS_ACCEPT_DNS=false line missing from tailscale init after patch"; exit 1; }
+grep -q 'procd_set_param env TS_DEBUG_FIREWALL_MODE=' "$TS_INIT" || { echo "ERROR: TS_DEBUG_FIREWALL_MODE line lost from tailscale init after patch"; exit 1; }
+echo "tailscale init OK: TS_ACCEPT_DNS=false (v11.6 DNS fight fix), TS_DEBUG_FIREWALL_MODE intact"
 
 # ---------------------------------------------------------------- 6. hostapd patch
 # BSS Max Idle Period floor (2026-12-03): hostapd adopts the
