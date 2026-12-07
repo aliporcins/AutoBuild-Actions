@@ -55,6 +55,17 @@
 #   listed individually below (luci-light + its 8 deps: luci-proto-ipv6,
 #   luci-app-firewall, luci-mod-admin-full, luci-proto-ppp,
 #   luci-theme-bootstrap, rpcd-mod-rrdns, uhttpd, uhttpd-mod-ubus).
+#   FOLLOW-UP 2 (run 47786218677, 2026-12-07): dropping the luci line
+#   was NOT enough either -- defconfig still re-added
+#   luci-app-package-manager and the workflow's new post-defconfig
+#   reverse gate failed the run in ~1 min. True selector:
+#   default-settings (seed-selected) has DEPENDS:=+luci, and OpenWrt
+#   turns a `+dep` into a Kconfig `select`, so default-settings selects
+#   the luci collection, which selects luci-app-package-manager. A
+#   `.config` `=n` cannot stop a select, so the DiyScript now patches
+#   package/emortal/default-settings/Makefile to drop `+luci` (its
+#   99-default-settings script only uses uci/dnsmasq/ip-symlink, no LuCI
+#   runtime need; LuCI still ships via luci-light + mods below).
 #   the built-in LuCI wireless survey tab (iwinfo-driven, part of base
 #   LuCI), so there is nothing to remove for it; iwinfo stays because
 #   the whole WiFi management UI depends on it.

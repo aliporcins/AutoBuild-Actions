@@ -127,6 +127,33 @@ for pkg in ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn libwebsockets-full luci-app-p
 	if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} must not be requested in v11.5 (removed 2026-12-07 slimming round 2)"; exit 1; fi
 done
 
+# Slimming round 2 follow-up (run 47786218677, 2026-12-07): dropping the
+# seed CONFIG_PACKAGE_luci=y line was NOT enough -- `make defconfig`
+# still re-added luci-app-package-manager and the workflow's
+# post-defconfig reverse gate failed the run in ~1 min. True selector,
+# verified against upstream immortalwrt/immortalwrt openwrt-24.10:
+# default-settings (selected in the seed) has DEPENDS:=+luci, and OpenWrt
+# turns a `+dep` into a Kconfig `select`, so default-settings selects the
+# `luci` collection, whose LUCI_DEPENDS (+luci-light
+# +luci-app-package-manager, immortalwrt/luci openwrt-24.10
+# collections/luci/Makefile) selects luci-app-package-manager. A `.config`
+# `=n` cannot stop a select, so the select source itself must go.
+# Dropping `+luci` here is safe: default-settings only installs
+# files/99-default-settings (luci.main.lang=auto via uci, imm_init
+# markers, dnsmasq log-facility, /usr/bin/ip symlink, packet steering
+# for other targets) -- nothing in it needs the LuCI web UI at runtime,
+# and LuCI itself still ships via luci-light + the individually listed
+# mods/apps in the seed. The default-settings-chn DEPENDS line
+# (+default-settings +@LUCI_LANG_zh_Hans +luci-i18n-base-zh-cn) is
+# untouched: it pulls default-settings, not the luci collection.
+DS_MK="package/emortal/default-settings/Makefile"
+[ -f "$DS_MK" ] || { echo "ERROR: default-settings Makefile missing: $DS_MK"; exit 1; }
+grep -q '^  DEPENDS:=+luci$' "$DS_MK" || { echo "ERROR: default-settings DEPENDS moved (expected '  DEPENDS:=+luci') -- re-verify upstream before patching"; exit 1; }
+sed -i 's/^  DEPENDS:=+luci$/  DEPENDS:=/' "$DS_MK" || { echo "ERROR: default-settings DEPENDS patch failed"; exit 1; }
+grep -q '^  DEPENDS:=$' "$DS_MK" || { echo "ERROR: default-settings DEPENDS patch did not apply"; exit 1; }
+grep -q '^  DEPENDS:=+luci$' "$DS_MK" && { echo "ERROR: default-settings still selects luci after patch"; exit 1; }
+echo "default-settings OK: +luci dropped from DEPENDS (run 47786218677: stops defconfig re-adding luci-app-package-manager)"
+
 # TOTP second factor (vendored in this repo, Lua LuCI package).
 # Same pattern as the AX6000 DiyScript: the repo's package/ dir is not
 # the openwrt tree's package/ dir, so copy it in when selected, or make

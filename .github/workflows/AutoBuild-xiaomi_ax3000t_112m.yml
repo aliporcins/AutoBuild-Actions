@@ -253,6 +253,9 @@ jobs:
         # metapackage select -- CONFIG_PACKAGE_luci=y re-added
         # luci-app-package-manager that way and the run only failed 5h
         # later at the manifest gate. Fail here instead, in ~1 minute.
+        # (run 47786218677: the re-add came via default-settings
+        # DEPENDS:=+luci selecting the luci collection, not via the seed
+        # luci line; the DiyScript now patches that DEPENDS out.)
         for pkg in ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn libwebsockets-full luci-app-package-manager luci-i18n-package-manager-zh-cn bash usteer umdns v2ray-geoip v2ray-geosite; do
           if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} re-added by defconfig (removed 2026-12-07 slimming round 2)"; exit 1; fi
         done
