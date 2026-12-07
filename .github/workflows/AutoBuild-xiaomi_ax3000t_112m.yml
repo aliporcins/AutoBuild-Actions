@@ -244,7 +244,7 @@ jobs:
         # Fail fast on silent defconfig drops of the promised feature
         # packages. A missing symbol must abort the build, not ship an
         # image missing a promised feature.
-        for pkg in luci-app-openclash luci-app-ramfree luci-app-ttyd luci-app-firewall luci-app-package-manager luci-base luci-compat ttyd dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn umdns usteer v2ray-geoip v2ray-geosite unzip bash curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-sched-bpf kmod-tun odhcpd-ipv6only odhcp6c firewall4 openssl-util coreutils-base64; do
+        for pkg in luci-app-openclash luci-app-ramfree luci-app-firewall luci-base luci-compat dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn unzip curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-sched-bpf kmod-tun odhcpd-ipv6only odhcp6c firewall4 openssl-util coreutils-base64; do
           grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || { echo "ERROR: CONFIG_PACKAGE_${pkg} dropped by defconfig"; exit 1; }
         done
         # v11.2: do NOT gate on BUSYBOX_* symbols here. BUSYBOX_DEFAULT_*
@@ -305,8 +305,15 @@ jobs:
         # the manifest must NOT contain it. The old "shipped autoreboot
         # is not pinned f8q8 1.0" gate is deleted with the package.
         if grep -q '^luci-app-autoreboot - ' "$MANIFEST"; then echo "ERROR: autoreboot must not ship in v11.5"; exit 1; fi
+        # v11.5 slimming round 2 (2026-12-07 10:47, user decision): ttyd,
+        # luci-app-ttyd, libwebsockets-full, luci-app-package-manager, bash,
+        # usteer, umdns, v2ray-geoip, v2ray-geosite are REMOVED -- the
+        # manifest must NOT contain any of them.
+        for pkg in ttyd luci-app-ttyd libwebsockets-full luci-app-package-manager bash usteer umdns v2ray-geoip v2ray-geosite; do
+          if grep -q "^${pkg} - " "$MANIFEST"; then echo "ERROR: ${pkg} must not ship in v11.5 (slimming round 2)"; exit 1; fi
+        done
         grep -q '^luci-app-ramfree - 1\.0' "$MANIFEST" || { echo "ERROR: shipped ramfree is not pinned sbwml 1.0"; grep '^luci-app-ramfree - ' "$MANIFEST" || true; exit 1; }
-        echo "shipped versions OK: openclash 0.48.002, ramfree 1.0 (autoreboot removed)"
+        echo "shipped versions OK: openclash 0.48.002, ramfree 1.0 (autoreboot + slimming round 2 removed)"
         # The sysupgrade product must be a .bin tar (kernel + root squashfs),
         # NOT a FIT .itb. Fail the run rather than uploading a wrong-format image.
         ls bin/Firmware/*squashfs-sysupgrade.bin >/dev/null || { echo "ERROR: no squashfs-sysupgrade.bin in bin/Firmware"; exit 1; }

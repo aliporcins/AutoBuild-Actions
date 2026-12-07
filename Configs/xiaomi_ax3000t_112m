@@ -33,6 +33,18 @@
 #   and the DiyScript + workflow carry reverse gates (any autoreboot
 #   file/symbol surviving fails the build). Channel analysis ("信道分析")
 #   was also asked about the same minute: it is NOT a package -- it is
+# - Slimming round 2 (2026-12-07 10:47, user decision "按你的建议，先停掉，
+#   然后去拿掉" + "固件你再深入查查，还有没有漏的"): removed ttyd +
+#   libwebsockets-full (web terminal; user uses SSH), luci-app-package-manager
+#   (packages via opkg CLI), bash (no router-side script uses it -- all
+#   Files- scripts are #!/bin/sh, DiyScript shebang is build-time only),
+#   usteer (split 2.4G/5G SSIDs, band steering does nothing), umdns (mDNS;
+#   all devices share one subnet, discovery does not need the router).
+#   Deep audit also found v2ray-geoip + v2ray-geosite are dead weight now
+#   that sing-box is gone: they install GeoIP.dat/GeoSite.dat to
+#   /usr/share/v2ray/, which nothing reads (mihomo uses /etc/openclash/;
+#   the yaml configs carry no explicit geoip path). Removing them drops
+#   the duplicated ~26MB of geo databases from the image.
 #   the built-in LuCI wireless survey tab (iwinfo-driven, part of base
 #   LuCI), so there is nothing to remove for it; iwinfo stays because
 #   the whole WiFi management UI depends on it.
@@ -119,7 +131,6 @@ CONFIG_LUCI_LANG_zh_Hans=y
 
 CONFIG_PACKAGE_autocore=y
 CONFIG_PACKAGE_base-files=y
-CONFIG_PACKAGE_bash=y
 CONFIG_PACKAGE_bridger=y
 CONFIG_PACKAGE_busybox=y
 # v11.2: base64 for the subscription decode path (the decode path tries
@@ -275,24 +286,19 @@ CONFIG_PACKAGE_libucode20230711=y
 CONFIG_PACKAGE_libudebug=y
 CONFIG_PACKAGE_libustream-openssl20201210=y
 CONFIG_PACKAGE_libuv1=y
-CONFIG_PACKAGE_libwebsockets-full=y
 CONFIG_PACKAGE_libyaml=y
 CONFIG_PACKAGE_logd=y
 CONFIG_PACKAGE_lua=y
 CONFIG_PACKAGE_luci=y
 CONFIG_PACKAGE_luci-app-firewall=y
 CONFIG_PACKAGE_luci-app-openclash=y
-CONFIG_PACKAGE_luci-app-package-manager=y
 CONFIG_PACKAGE_luci-app-ramfree=y
 CONFIG_PACKAGE_luci-app-tailscale-simple=y
-CONFIG_PACKAGE_luci-app-ttyd=y
 CONFIG_PACKAGE_luci-base=y
 CONFIG_PACKAGE_luci-compat=y
 CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
 CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
-CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn=y
 CONFIG_PACKAGE_luci-i18n-ramfree-zh-cn=y
-CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y
 CONFIG_PACKAGE_luci-lib-base=y
 CONFIG_PACKAGE_luci-lib-chartjs=y
 CONFIG_PACKAGE_luci-lib-ip=y
@@ -332,7 +338,6 @@ CONFIG_PACKAGE_rpcd-mod-ucode=y
 CONFIG_PACKAGE_shellsync=y
 CONFIG_PACKAGE_tailscale=y
 CONFIG_PACKAGE_terminfo=y
-CONFIG_PACKAGE_ttyd=y
 CONFIG_PACKAGE_ubi-utils=y
 CONFIG_PACKAGE_uboot-envtools=y
 CONFIG_PACKAGE_ubox=y
@@ -352,16 +357,12 @@ CONFIG_PACKAGE_ucode-mod-uci=y
 CONFIG_PACKAGE_ucode-mod-uloop=y
 CONFIG_PACKAGE_uhttpd=y
 CONFIG_PACKAGE_uhttpd-mod-ubus=y
-CONFIG_PACKAGE_umdns=y
 CONFIG_PACKAGE_unzip=y
 CONFIG_PACKAGE_urandom-seed=y
 CONFIG_PACKAGE_urngd=y
 CONFIG_PACKAGE_usign=y
 # Band steering daemon (2026-12-02 roaming build): steers clients to the
 # better band (802.11v BSS-TM + neighbor reports); needs wpad-openssl.
-CONFIG_PACKAGE_usteer=y
-CONFIG_PACKAGE_v2ray-geoip=y
-CONFIG_PACKAGE_v2ray-geosite=y
 CONFIG_PACKAGE_wifi-scripts=y
 CONFIG_PACKAGE_wireless-regdb=y
 CONFIG_PACKAGE_wpad-openssl=y

@@ -16,6 +16,10 @@
 #      luci-app-ramfree (sbwml 54dc42d). luci-app-autoreboot was REMOVED
 #      in v11.5 (user decision 2026-12-07 10:22): its clone block is gone
 #      and reverse gates below fail the build if it survives anywhere.
+#      Slimming round 2 (2026-12-07 10:47, user decision): ttyd +
+#      libwebsockets-full, luci-app-package-manager, bash, usteer, umdns,
+#      v2ray-geoip + v2ray-geosite are REMOVED (see Configs header for
+#      reasons); reverse gates below fail the build if any survives.
 #   2. Write the new 112m DTS + insert the filogic.mk device definition,
 #      with grep verification at every step.
 #   3. Verify platform.sh sends the new compatible down the DEFAULT NAND
@@ -112,6 +116,16 @@ fi
 # the feed's autoreboot instead of failing loudly).
 if grep -q "^CONFIG_PACKAGE_luci-app-autoreboot=y" .config; then echo "ERROR: luci-app-autoreboot must not be requested in v11.5 (removed 2026-12-07)"; exit 1; fi
 [ ! -d package/luci-app-autoreboot ] || { echo "ERROR: package/luci-app-autoreboot must not exist in v11.5"; exit 1; }
+
+# Slimming round 2 (2026-12-07 10:47, user decision): ttyd (+
+# libwebsockets-full), luci-app-package-manager, bash, usteer, umdns,
+# v2ray-geoip + v2ray-geosite are REMOVED from the seed .config. Reverse
+# gate: any of them requested must fail the build instead of silently
+# shipping the feed package. (v2ray-geoip/geosite were only used by
+# sing-box, removed in v11.5; nothing reads /usr/share/v2ray/ now.)
+for pkg in ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn libwebsockets-full luci-app-package-manager luci-i18n-package-manager-zh-cn bash usteer umdns v2ray-geoip v2ray-geosite; do
+	if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} must not be requested in v11.5 (removed 2026-12-07 slimming round 2)"; exit 1; fi
+done
 
 # TOTP second factor (vendored in this repo, Lua LuCI package).
 # Same pattern as the AX6000 DiyScript: the repo's package/ dir is not
@@ -279,7 +293,11 @@ done
 # overlay tree (the Files-ax3000t-112m/etc/config/autoreboot default is
 # deleted; the f8q8 clone block above is deleted as well).
 [ ! -e "files/etc/config/autoreboot" ] || { echo "ERROR: autoreboot config must not ship in v11.5: etc/config/autoreboot"; exit 1; }
-for f in etc/config/openclash etc/crontabs/root etc/sysupgrade.conf etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-tailscale-last-state etc/uci-defaults/99-openclash-auth-off etc/config/usteer lib/upgrade/keep.d/luci-app-openclash usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch usr/bin/tailscale-status-cache etc/openclash/GeoSite.dat etc/openclash/GeoIP.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
+# Slimming round 2 (2026-12-07 10:47): usteer is gone too -- its config
+# must not survive in the overlay tree (Files-ax3000t-112m/etc/config/usteer
+# is deleted along with the package).
+[ ! -e "files/etc/config/usteer" ] || { echo "ERROR: usteer config must not ship in v11.5: etc/config/usteer"; exit 1; }
+for f in etc/config/openclash etc/crontabs/root etc/sysupgrade.conf etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-tailscale-last-state etc/uci-defaults/99-openclash-auth-off lib/upgrade/keep.d/luci-app-openclash usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch usr/bin/tailscale-status-cache etc/openclash/GeoSite.dat etc/openclash/GeoIP.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay missing from tree files/: $f"; exit 1; }
 done
 [ -x files/usr/bin/tailscale-status-cache ] || { echo "ERROR: tailscale-status-cache not executable in tree files/"; exit 1; }
