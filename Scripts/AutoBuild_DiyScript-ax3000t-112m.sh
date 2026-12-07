@@ -298,18 +298,26 @@ echo "platform.sh OK: new compatible matches no special branch, falls to default
 # like the AX6000 DiyScript does for its own overlay.
 mkdir -p files/etc/openclash/config files/etc/openclash/core files/etc/rc.d
 cp -a "$GITHUB_WORKSPACE/Files-ax3000t-112m/." files/
-chmod 755 files/etc/uci-defaults/99-ax3000t-addr files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/zz-fix-openclash-keepd files/etc/uci-defaults/zz-openclash-tmpcore files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/etc/uci-defaults/99-defaults-off files/etc/uci-defaults/99-tailscale-last-state files/root/led-day.sh files/root/led-night.sh files/usr/bin/proxy-switch files/usr/bin/tailscale-status-cache
+chmod 755 files/etc/uci-defaults/99-ax3000t-addr files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/zz-fix-openclash-keepd files/etc/uci-defaults/zz-openclash-tmpcore files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/etc/uci-defaults/99-defaults-off files/etc/uci-defaults/99-tailscale-last-state files/etc/uci-defaults/99-openclash-auth-off files/root/led-day.sh files/root/led-night.sh files/usr/bin/proxy-switch files/usr/bin/tailscale-status-cache
 # v11.5-clashonly: sing-box is gone (Clash-only). Reverse gates: no
 # sing-box file may survive in the overlay, the tree files/ or crontab.
 for f in usr/bin/sing-box etc/init.d/sing-box etc/config/sing-box lib/upgrade/keep.d/sing-box usr/lib/lua/luci/controller/sing-box.lua usr/lib/lua/luci/view/sing-box/sing-box.htm etc/sing-box/config.json etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/sing-box/sub-refresh-cron.lua etc/sing-box/sb-drift-watch.lua etc/uci-defaults/99-warp-handshake-route; do
 	[ ! -e "files/$f" ] || { echo "ERROR: sing-box file must not ship in v11.5: $f"; exit 1; }
 done
 [ ! -L files/etc/rc.d/S99sing-box ] || { echo "ERROR: S99sing-box symlink must not ship in v11.5"; exit 1; }
-for f in etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/sysupgrade.conf etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-tailscale-last-state etc/config/usteer lib/upgrade/keep.d/luci-app-openclash usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch usr/bin/tailscale-status-cache etc/openclash/GeoSite.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
+for f in etc/config/openclash etc/config/autoreboot etc/crontabs/root etc/sysupgrade.conf etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-tailscale-last-state etc/uci-defaults/99-openclash-auth-off etc/config/usteer lib/upgrade/keep.d/luci-app-openclash usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch usr/bin/tailscale-status-cache etc/openclash/GeoSite.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay missing from tree files/: $f"; exit 1; }
 done
 [ -x files/usr/bin/tailscale-status-cache ] || { echo "ERROR: tailscale-status-cache not executable in tree files/"; exit 1; }
 sh -n files/usr/bin/tailscale-status-cache || { echo "ERROR: tailscale-status-cache fails shell syntax check"; exit 1; }
+sh -n files/etc/uci-defaults/99-openclash-auth-off || { echo "ERROR: 99-openclash-auth-off fails shell syntax check"; exit 1; }
+# OpenClash authentication OFF by default (v11.5, 2026-12-07 09:18 live
+# incident: enabled=1 injects `authentication:` into the runtime config
+# and every proxied request comes back 407). The baked config must carry
+# an explicit disabled authentication section, and the first-boot hook
+# must force it off (covers kept-settings sysupgrades).
+grep -A2 "^config authentication" files/etc/config/openclash | grep -q "option enabled '0'" || { echo "ERROR: openclash config missing disabled authentication section"; exit 1; }
+grep -q "openclash.@authentication\[0\].enabled='0'" files/etc/uci-defaults/99-openclash-auth-off || { echo "ERROR: 99-openclash-auth-off missing authentication disable"; exit 1; }
 for f in etc/openclash/GeoSite.dat etc/openclash/Country.mmdb; do
 	[ -s "files/$f" ] || { echo "ERROR: overlay file empty: $f"; exit 1; }
 done
@@ -367,9 +375,10 @@ grep -q "openclash" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-
 grep -q "for svc in .*odhcpd" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off for-loop missing odhcpd"; exit 1; }
 ! grep -q "^for svc in .*\(miniupnpd\|etherwake\|nlbwmon\)" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off for-loop must not list removed services (miniupnpd/etherwake/nlbwmon)"; exit 1; }
 sh -n files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off fails shell syntax check"; exit 1; }
-# v11.5-clashonly: 99-defaults-off must not mention sing-box at all
-# (the binary, its panel and its cron helpers are gone from the image).
-grep -qi "sing-box" files/etc/uci-defaults/99-defaults-off && { echo "ERROR: 99-defaults-off must not mention sing-box in v11.5"; exit 1; }
+# v11.5-clashonly: 99-defaults-off must not reference sing-box in any
+# executable line (comments may still explain the removal). The binary,
+# its panel and its cron helpers are gone from the image.
+grep -v "^#" files/etc/uci-defaults/99-defaults-off | grep -qi "sing-box" && { echo "ERROR: 99-defaults-off must not reference sing-box in v11.5"; exit 1; }
 grep -Fq "list ssid_list 'AX3000T'" files/etc/config/usteer || { echo "ERROR: usteer config missing ssid_list AX3000T"; exit 1; }
 grep -q "option enabled '1'" files/etc/config/usteer || { echo "ERROR: usteer config missing enabled=1"; exit 1; }
 grep -q "ssid='AX3000T'" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing shared SSID AX3000T"; exit 1; }
