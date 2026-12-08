@@ -1,0 +1,55 @@
+#!/bin/sh
+# dns-watchdog -- dnsmasq upstream watchdog (v11.8).
+#
+# Incident (2026-12-08, live-proven): OpenClash rewrites the dnsmasq
+# upstream to 127.0.0.1#7874 (its own DNS) and sets noresolv=1 when it
+# starts, but stopping Clash from the panel does NOT restore it --
+# dnsmasq keeps forwarding every query to the dead 7874 port and the
+# whole network goes dark (domestic sites unreachable, router itself
+# still online). The baked 99-dns-fallback only adds 223.5.5.5/223.6.6.6
+# at first boot; it cannot help once OpenClash has already rewritten
+# the upstream to 7874, because the fallback servers were never in the
+# list (live check 2026-12-08: the server list held ONLY 127.0.0.1#7874).
+#
+# This watchdog (cron every 5 min) repairs exactly that state, and
+# only that state:
+#   - Clash (mihomo/clash_meta) NOT running, AND
+#   - dnsmasq upstream still contains 127.0.0.1#7874
+# Then it removes 127.0.0.1#7874, sets noresolv back to 0, restores
+# 223.5.5.5 + 223.6.6.6 as upstreams, and restarts dnsmasq.
+#
+# When Clash IS running, 7874 is correct and this script does NOTHING
+# (it must never fight a live Clash DNS). A healthy state is silent;
+# repairs are logged to syslog (logger). Idempotent.
+#
+# Testability: `dns-watchdog dry-run` prints what it WOULD do without
+# changing anything (reads live state, mutates nothing). For a fully
+# offline logic test, put a fake `uci`/`pidof` earlier in PATH.
+
+DRY_RUN=0
+[ "$1" = "dry-run" ] && DRY_RUN=1
+
+# 1. Clash running? Then 7874 is correct -- do nothing.
+if pidof clash_meta >/dev/null 2>&1 || pidof mihomo >/dev/null 2>&1; then
+	exit 0
+fi
+
+# 2. Is the dead Clash DNS still in the dnsmasq upstream list?
+if ! uci get dhcp.@dnsmasq[0].server 2>/dev/null | grep -Fxq '127.0.0.1#7874'; then
+	exit 0
+fi
+
+# 3. Repair: drop 7874, restore noresolv=0 + fallback upstreams, restart.
+if [ "$DRY_RUN" = "1" ]; then
+	echo "[dry-run] Clash not running and dnsmasq upstream still contains 127.0.0.1#7874; would run: uci delete_list dhcp.@dnsmasq[0].server='127.0.0.1#7874'; uci set dhcp.@dnsmasq[0].noresolv='0'; uci add_list dhcp.@dnsmasq[0].server='223.5.5.5'; uci add_list dhcp.@dnsmasq[0].server='223.6.6.6'; uci commit dhcp; /etc/init.d/dnsmasq restart"
+	exit 0
+fi
+uci delete_list dhcp.@dnsmasq[0].server='127.0.0.1#7874'
+uci set dhcp.@dnsmasq[0].noresolv='0'
+for srv in 223.5.5.5 223.6.6.6; do
+	uci get dhcp.@dnsmasq[0].server 2>/dev/null | grep -qx "$srv" || uci add_list dhcp.@dnsmasq[0].server="$srv"
+done
+uci commit dhcp
+/etc/init.d/dnsmasq restart >/dev/null 2>&1
+logger -t dns-watchdog "removed dead Clash DNS 127.0.0.1#7874 from dnsmasq upstream, restored noresolv=0 + 223.5.5.5/223.6.6.6, restarted dnsmasq"
+exit 0

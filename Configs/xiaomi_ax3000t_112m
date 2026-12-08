@@ -5,6 +5,35 @@
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 # Package set = oc48022 (ImageBuilder, ImmortalWrt 24.10.7, 246 entries) + zram
 # (2 more, 2026-12-04) = 248 entries.
+# v11.8 CHANGES (2026-12-08, branch build/ax3000t-112m-20261208-v11.8):
+# - DNS watchdog (new): /usr/bin/dns-watchdog + cron every 5 min.
+#   Live incident 2026-12-08: OpenClash rewrites the dnsmasq upstream
+#   to 127.0.0.1#7874 + noresolv=1 on start, but stopping Clash from
+#   the panel does NOT restore it -- dnsmasq keeps forwarding to the
+#   dead 7874 port and the whole network goes dark. The baked
+#   99-dns-fallback cannot help (it only adds the fallback upstreams
+#   at first boot; once OpenClash has rewritten the list, the
+#   fallbacks were never in it -- live check: server list held ONLY
+#   127.0.0.1#7874). The watchdog repairs exactly that state, and
+#   only when Clash is NOT running: drop 7874, noresolv back to 0,
+#   restore 223.5.5.5/223.6.6.6, restart dnsmasq. When Clash IS
+#   running, 7874 is correct and it does nothing. Dry-run mode
+#   (`dns-watchdog dry-run`) prints the planned actions without
+#   changing anything. v11.7 resolv-guard is untouched (it guards
+#   /etc/resolv.conf; this one guards the dnsmasq upstream).
+# - Tailscale remote access baked in (new uci-defaults
+#   99-tailscale-access): the two 2026-12-08 live fixes, so a fresh
+#   flash (no preserved config) has them by default -- (a) tailscale0
+#   added to the lan firewall zone (it was in NO zone, so inbound
+#   Tailscale traffic was dropped), (b) dropbear.main.Interface
+#   deleted (it pinned SSH to LAN, so SSH never answered on
+#   tailscale0). The hook finds the lan zone by name (no hardcoded
+#   index), is idempotent, and does not reload/restart anything
+#   (uci-defaults runs before firewall/dropbear start).
+# - Nothing else changes: OpenClash 0.48.002 + mihomo v1.19.34,
+#   Tailscale 1.104.7, GeoIP.dat baked, base64/openssl-util, GeoSite
+#   slim 2,173,602 B + 3MB gate, LAN 192.168.3.1, hostname ax3000t
+#   all unchanged; sing-box stays removed; no turboacc.
 # v11.7 CHANGES (2026-12-08, branch build/ax3000t-112m-20261208-v11.7):
 # - Tailscale init: TS_ACCEPT_DNS=false REMOVED (v11.6 deep audit +
 #   live ubus evidence: TS_ACCEPT_DNS is containerboot-only, tailscaled

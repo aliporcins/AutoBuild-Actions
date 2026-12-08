@@ -407,7 +407,7 @@ echo "platform.sh OK: new compatible matches no special branch, falls to default
 # like the AX6000 DiyScript does for its own overlay.
 mkdir -p files/etc/openclash/config files/etc/openclash/core files/etc/rc.d
 cp -a "$GITHUB_WORKSPACE/Files-ax3000t-112m/." files/
-chmod 755 files/etc/uci-defaults/99-ax3000t-addr files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/zz-fix-openclash-keepd files/etc/uci-defaults/zz-openclash-tmpcore files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/etc/uci-defaults/99-defaults-off files/etc/uci-defaults/99-tailscale-last-state files/etc/uci-defaults/99-openclash-auth-off files/etc/uci-defaults/99-zram-tune files/etc/uci-defaults/99-openclash-ipv6-a files/root/led-day.sh files/root/led-night.sh files/usr/bin/proxy-switch files/usr/bin/tailscale-status-cache files/usr/bin/resolv-guard
+chmod 755 files/etc/uci-defaults/99-ax3000t-addr files/etc/uci-defaults/99-dns-fallback files/etc/uci-defaults/zz-fix-openclash-keepd files/etc/uci-defaults/zz-openclash-tmpcore files/etc/uci-defaults/99-roaming files/etc/uci-defaults/99-wifi-no-kick files/etc/uci-defaults/99-defaults-off files/etc/uci-defaults/99-tailscale-last-state files/etc/uci-defaults/99-openclash-auth-off files/etc/uci-defaults/99-zram-tune files/etc/uci-defaults/99-openclash-ipv6-a files/root/led-day.sh files/root/led-night.sh files/usr/bin/proxy-switch files/usr/bin/tailscale-status-cache files/usr/bin/resolv-guard files/usr/bin/dns-watchdog files/etc/uci-defaults/99-tailscale-access
 # v11.5-clashonly: sing-box is gone (Clash-only). Reverse gates: no
 # sing-box file may survive in the overlay, the tree files/ or crontab.
 for f in usr/bin/sing-box etc/init.d/sing-box etc/config/sing-box lib/upgrade/keep.d/sing-box usr/lib/lua/luci/controller/sing-box.lua usr/lib/lua/luci/view/sing-box/sing-box.htm etc/sing-box/config.json etc/sing-box/geoip-cn.srs etc/sing-box/geosite-cn.srs etc/sing-box/geosite-nocn.srs etc/sing-box/sub-refresh-cron.lua etc/sing-box/sb-drift-watch.lua etc/uci-defaults/99-warp-handshake-route; do
@@ -422,13 +422,15 @@ done
 # must not survive in the overlay tree (Files-ax3000t-112m/etc/config/usteer
 # is deleted along with the package).
 [ ! -e "files/etc/config/usteer" ] || { echo "ERROR: usteer config must not ship in v11.5: etc/config/usteer"; exit 1; }
-for f in etc/config/openclash etc/crontabs/root etc/sysupgrade.conf etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-tailscale-last-state etc/uci-defaults/99-openclash-auth-off etc/uci-defaults/99-zram-tune etc/uci-defaults/99-openclash-ipv6-a lib/upgrade/keep.d/luci-app-openclash usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch usr/bin/tailscale-status-cache usr/bin/resolv-guard etc/openclash/GeoSite.dat etc/openclash/GeoIP.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
+for f in etc/config/openclash etc/crontabs/root etc/sysupgrade.conf etc/board.d/03_ax3000t_defaults etc/uci-defaults/99-ax3000t-addr etc/uci-defaults/99-dns-fallback etc/uci-defaults/zz-fix-openclash-keepd etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/99-roaming etc/uci-defaults/99-wifi-no-kick etc/uci-defaults/99-defaults-off etc/uci-defaults/99-tailscale-last-state etc/uci-defaults/99-openclash-auth-off etc/uci-defaults/99-zram-tune etc/uci-defaults/99-openclash-ipv6-a lib/upgrade/keep.d/luci-app-openclash usr/share/luci/menu.d/luci-mod-system.json root/led-day.sh root/led-night.sh usr/bin/proxy-switch usr/bin/tailscale-status-cache usr/bin/resolv-guard usr/bin/dns-watchdog etc/uci-defaults/99-tailscale-access etc/openclash/GeoSite.dat etc/openclash/GeoIP.dat etc/openclash/Country.mmdb etc/openclash/china_ip_route.ipset etc/openclash/china_ip6_route.ipset; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay missing from tree files/: $f"; exit 1; }
 done
 [ -x files/usr/bin/tailscale-status-cache ] || { echo "ERROR: tailscale-status-cache not executable in tree files/"; exit 1; }
 sh -n files/usr/bin/tailscale-status-cache || { echo "ERROR: tailscale-status-cache fails shell syntax check"; exit 1; }
 [ -x files/usr/bin/resolv-guard ] || { echo "ERROR: resolv-guard not executable in tree files/"; exit 1; }
 sh -n files/usr/bin/resolv-guard || { echo "ERROR: resolv-guard fails shell syntax check"; exit 1; }
+[ -x files/usr/bin/dns-watchdog ] || { echo "ERROR: dns-watchdog not executable in tree files/"; exit 1; }
+sh -n files/usr/bin/dns-watchdog || { echo "ERROR: dns-watchdog fails shell syntax check"; exit 1; }
 sh -n files/etc/uci-defaults/99-openclash-auth-off || { echo "ERROR: 99-openclash-auth-off fails shell syntax check"; exit 1; }
 sh -n files/etc/uci-defaults/99-zram-tune || { echo "ERROR: 99-zram-tune fails shell syntax check"; exit 1; }
 sh -n files/etc/uci-defaults/99-openclash-ipv6-a || { echo "ERROR: 99-openclash-ipv6-a fails shell syntax check"; exit 1; }
@@ -471,6 +473,15 @@ sh -n files/etc/uci-defaults/99-tailscale-last-state || { echo "ERROR: 99-tailsc
 grep -q "settings.enabled" files/etc/uci-defaults/99-tailscale-last-state || { echo "ERROR: 99-tailscale-last-state missing settings.enabled read"; exit 1; }
 grep -q "config_get_bool enabled settings enabled 0" files/etc/uci-defaults/99-tailscale-last-state || { echo "ERROR: 99-tailscale-last-state default must be 0 (v11.7, Tailscale off by default)"; exit 1; }
 grep -q "/etc/init.d/tailscale disable" files/etc/uci-defaults/99-tailscale-last-state || { echo "ERROR: 99-tailscale-last-state missing disable path"; exit 1; }
+# v11.8: Tailscale remote access on a fresh flash -- the 2026-12-08
+# live fixes (tailscale0 into the lan firewall zone, dropbear no longer
+# pinned to an interface) must be baked in, or a clean flash loses
+# Tailscale SSH again.
+[ -x files/etc/uci-defaults/99-tailscale-access ] || { echo "ERROR: 99-tailscale-access not executable in tree files/"; exit 1; }
+sh -n files/etc/uci-defaults/99-tailscale-access || { echo "ERROR: 99-tailscale-access fails shell syntax check"; exit 1; }
+grep -q "tailscale0" files/etc/uci-defaults/99-tailscale-access || { echo "ERROR: 99-tailscale-access missing tailscale0 zone add"; exit 1; }
+grep -q "firewall.@zone" files/etc/uci-defaults/99-tailscale-access || { echo "ERROR: 99-tailscale-access missing lan zone lookup"; exit 1; }
+grep -q "uci delete dropbear.main.Interface" files/etc/uci-defaults/99-tailscale-access || { echo "ERROR: 99-tailscale-access missing dropbear Interface removal"; exit 1; }
 # v11.5-clashonly: sing-box is gone, so no sing-box cron line may
 # survive in the baked crontab (the drift-watch and sub-refresh lines
 # are dead with the binary and its helpers removed).
@@ -488,6 +499,20 @@ grep -Fq "*/5 * * * * /usr/bin/resolv-guard" files/etc/crontabs/root || { echo "
 grep -Fq "ln -sf /tmp/resolv.conf /etc/resolv.conf" files/usr/bin/resolv-guard || { echo "ERROR: resolv-guard missing symlink restore"; exit 1; }
 ! grep -q "nameserver 223.5.5.5" files/etc/crontabs/root || { echo "ERROR: crontab still writes fixed DNS servers (v11.5 DNS fight form)"; exit 1; }
 grep -Fq "[ -e /etc/resolv.conf ]" files/usr/bin/resolv-guard || { echo "ERROR: resolv-guard missing dangling-symlink check ([ -e /etc/resolv.conf ])"; exit 1; }
+# v11.8: the dnsmasq upstream watchdog is /usr/bin/dns-watchdog (cron
+# every 5 min). It repairs the 2026-12-08 live incident (OpenClash
+# stopped without restoring dnsmasq: upstream stuck on the dead
+# 127.0.0.1#7874 with noresolv=1, whole network dark) -- but ONLY when
+# Clash is NOT running; when Clash IS running, 7874 is correct and it
+# must not touch dnsmasq.
+grep -Fq "*/5 * * * * /usr/bin/dns-watchdog" files/etc/crontabs/root || { echo "ERROR: crontab missing dns-watchdog line (*/5 * * * * /usr/bin/dns-watchdog)"; exit 1; }
+grep -Fq "pidof clash_meta" files/usr/bin/dns-watchdog || { echo "ERROR: dns-watchdog missing Clash-running guard (pidof clash_meta)"; exit 1; }
+grep -Fq "127.0.0.1#7874" files/usr/bin/dns-watchdog || { echo "ERROR: dns-watchdog missing dead-DNS detection (127.0.0.1#7874)"; exit 1; }
+grep -Fq "noresolv='0'" files/usr/bin/dns-watchdog || { echo "ERROR: dns-watchdog missing noresolv restore (noresolv='0')"; exit 1; }
+grep -Fq "223.5.5.5" files/usr/bin/dns-watchdog || { echo "ERROR: dns-watchdog missing fallback upstream 223.5.5.5"; exit 1; }
+grep -Fq "223.6.6.6" files/usr/bin/dns-watchdog || { echo "ERROR: dns-watchdog missing fallback upstream 223.6.6.6"; exit 1; }
+grep -Fq "/etc/init.d/dnsmasq restart" files/usr/bin/dns-watchdog || { echo "ERROR: dns-watchdog missing dnsmasq restart"; exit 1; }
+grep -Fq "dry-run" files/usr/bin/dns-watchdog || { echo "ERROR: dns-watchdog missing dry-run mode"; exit 1; }
 # OpenClash direct-ROM (2026-12-07): small_flash_memory=0 + first-boot
 # hook repoints any stale /tmp symlinks at /rom. The 57MB core + 10MB
 # GeoSite.dat + 16MB GeoIP.dat + Country.mmdb + ipsets live in /rom (squashfs) and are

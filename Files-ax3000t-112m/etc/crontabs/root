@@ -18,3 +18,13 @@
 # symptom. The v11.5 form (writing fixed servers into /etc/resolv.conf)
 # fought directManager and caused the 2026-12-08 offline incident.]
 */5 * * * * /usr/bin/resolv-guard
+# DNS watchdog (v11.8): /usr/bin/dns-watchdog repairs the dnsmasq
+# upstream when OpenClash stopped without restoring it (live incident
+# 2026-12-08: dnsmasq kept forwarding to the dead Clash DNS
+# 127.0.0.1#7874 with noresolv=1 and the whole network went dark, while
+# the baked 99-dns-fallback could not help because the fallback
+# upstreams were never in the list). It only acts when Clash is NOT
+# running and 7874 is still listed: it drops 7874, sets noresolv back
+# to 0, restores the 223.5.5.5/223.6.6.6 upstreams and restarts
+# dnsmasq. When Clash IS running, 7874 is correct and it does nothing.
+*/5 * * * * /usr/bin/dns-watchdog
