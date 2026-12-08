@@ -173,11 +173,20 @@ jobs:
         echo "Clang version:"
         clang --version
 
-    - name: Cache ccache (best-effort; first build is cold regardless)
+    # CACHE BRANCH RULE (2026-12-09, AX6000 fix; 同 3000T):
+    # GitHub Actions 缓存按分支隔离——一次运行只能恢复同一分支（或默认
+    # 分支）上保存的缓存。本分支 build/ax6000-ap-20261205-v8 为常驻构建
+    # 分支，此后所有 AX6000 版本都在此分支上编，不再每版开新分支，否则
+    # 缓存丢失、重新冷编。key 每提交唯一（固定 key 的条目不可覆盖，只有
+    # 分支上第一次构建能保存）；restore-keys 前缀回落到本分支最新条目
+    #（含旧固定 key 存下的缓存）。
+    - name: Cache ccache (restores latest entry on this branch)
       uses: actions/cache@v4
       with:
         path: ~/.ccache
-        key: ccache-nss-6.18-xiaomi_ax6000_nss
+        key: ccache-nss-6.18-xiaomi_ax6000_nss-${{ github.sha }}
+        restore-keys: |
+          ccache-nss-6.18-xiaomi_ax6000_nss
         save-always: true
 
     - name: Load Custom Variables

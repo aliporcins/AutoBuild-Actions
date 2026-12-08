@@ -107,13 +107,22 @@ local function ensure_nft()
 	return sys.call("nft list table inet " .. NFT_TABLE .. " >/dev/null 2>&1") == 0
 end
 
+-- set 里是否精确含有某 IP：逐个提取输出里的 IPv4 地址再逐字比对，
+-- 不能用子串查找（100.89.39.3 会误匹配 100.89.39.34）。
+local function set_contains(out, ip)
+	for elem in out:gmatch("(%d+%.%d+%.%d+%.%d+)") do
+		if elem == ip then return true end
+	end
+	return false
+end
+
 -- 立即拦截某 IP 的局域网访问（加进 set）。返回 true 表示 set 里已有该 IP。
 local function nft_block(ip)
 	local sys = require("luci.sys")
 	if not ensure_nft() then return false end
 	sys.call("nft add element inet " .. NFT_TABLE .. " " .. NFT_SET .. " '{ " .. ip .. " }' 2>/dev/null")
 	local out = exec_out("nft list set inet " .. NFT_TABLE .. " " .. NFT_SET)
-	return out:find(ip, 1, true) ~= nil
+	return set_contains(out, ip)
 end
 
 -- 立即放行某 IP 的局域网访问（从 set 里删掉）。返回 true 表示 set 里已无该 IP。
@@ -122,7 +131,7 @@ local function nft_unblock(ip)
 	if not ensure_nft() then return false end
 	sys.call("nft delete element inet " .. NFT_TABLE .. " " .. NFT_SET .. " '{ " .. ip .. " }' 2>/dev/null")
 	local out = exec_out("nft list set inet " .. NFT_TABLE .. " " .. NFT_SET)
-	return out:find(ip, 1, true) == nil
+	return not set_contains(out, ip)
 end
 
 -- 月份天数（fmt_last_seen 的日期进位用）
