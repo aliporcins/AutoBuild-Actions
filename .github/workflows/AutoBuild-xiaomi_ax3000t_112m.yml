@@ -133,13 +133,6 @@ jobs:
         free -m
         echo "CPU Cores: $(nproc)"
 
-    - name: Cache ccache (best-effort; first build is cold regardless)
-      uses: actions/cache@v4
-      with:
-        path: ~/.ccache
-        key: ccache-immortalwrt-24.10-xiaomi_ax3000t_112m
-        save-always: true
-
     - name: Load Custom Variables
       run: |
         if [ -n "${{ github.event.inputs.Tempoary_CONFIG }}" ]
@@ -208,6 +201,12 @@ jobs:
         cd openwrt
         ./scripts/feeds update -a
         ./scripts/feeds install -a
+
+    - name: Restore ccache (best-effort; first build is cold regardless)
+      uses: actions/cache/restore@v4
+      with:
+        path: openwrt/.ccache
+        key: ccache-immortalwrt-24.10-xiaomi_ax3000t_112m
 
     - name: Run Diy Scripts
       run: |
@@ -375,3 +374,17 @@ jobs:
           repository: ${{ github.repository }}
           retain_days: 3
           keep_minimum_runs: 0
+
+    - name: Save ccache
+      if: always()
+      continue-on-error: true
+      uses: actions/cache/save@v4
+      with:
+        path: openwrt/.ccache
+        key: ccache-immortalwrt-24.10-xiaomi_ax3000t_112m
+
+    - name: Show ccache stats
+      if: always()
+      run: |
+        cd openwrt
+        CCACHE_DIR=$PWD/.ccache ccache --show-stats || true
