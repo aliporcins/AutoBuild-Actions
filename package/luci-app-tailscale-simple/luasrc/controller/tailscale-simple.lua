@@ -1,6 +1,6 @@
 -- LuCI 控制器：Tailscale 极简面板（手写，2026-12-03 用户定；2026-12-04 优化版）
--- 只做五件事：状态显示、启停、登录（显示授权链接）、子网路由显示、
--- 局域网访问勾选（0.4.0 新增）。
+-- 只做六件事：状态显示、启停、登录（显示授权链接）、子网路由显示、
+-- 局域网访问勾选（0.4.0 新增）、资源占用显示（v11.7 新增）。
 -- 不管理节点、不碰 ACL、不做出口节点选择、不调任何外部接口。
 -- 不写任何密钥/令牌到页面或文件；授权链接只在运行时从 tailscale up
 -- 的输出里取，从不写死。
@@ -33,6 +33,10 @@
 --  3. 操作区加「去官网管理设备」按钮 →
 --     https://login.tailscale.com/admin/machines（节点管理/ACL/出口
 --     节点请去后台，本面板不管）。
+-- v11.7 改动（2026-12-08）：状态区加「资源占用」显示（tailscaled RSS +
+-- CPU%、系统可用内存 + Swap、clash_meta RSS），读
+-- /tmp/tailscale-resource.json（tailscale-status-cache 每 5 分钟写一次，
+-- 与状态缓存同节奏；「刷新状态」也重跑它）。
 module("luci.controller.tailscale-simple", package.seeall)
 
 -- 与旧 CBI 页同理：新版 LuCI（ucode 桥）可能不提供全局 _，缺失时退回原串。
@@ -50,6 +54,7 @@ local NFT_CHAIN = "lan_filter"
 local STATUS_CACHE = "/tmp/tailscale-status.json"
 local PREFS_CACHE = "/tmp/tailscale-prefs.txt"
 local STATUS_TS = "/tmp/tailscale-status.ts"
+local RESOURCE_CACHE = "/tmp/tailscale-resource.json"
 
 -- v11.6 fix (2026-12-08, panel 0.5.0 crash): gsub returns TWO values
 -- (new string, replacement count), so the old `return s:gsub(...):gsub(...)`
@@ -135,13 +140,43 @@ local function ensure_nft()
 	return sys.call("nft list table inet " .. NFT_TABLE .. " >/dev/null 2>&1") == 0
 end
 
+-- IPv4 点分十进制转数值（区间比较用）。
+local function ip_to_num(ip)
+	local a, b, c, d = ip:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+	if not a then return nil end
+	return tonumber(a) * 16777216 + tonumber(b) * 65536 + tonumber(c) * 256 + tonumber(d)
+end
+
+-- `nft list set` 的输出里是否精确包含某 IP（v11.7：边界匹配）。
+-- 旧代码用 plain 子串查找（find(ip, 1, true)），100.89.39.3 会误匹配已有的
+-- .34，导致即使 nft 已成功删除仍判失败并回滚状态文件。元素以逗号分隔，
+-- 逐个精确比对；interval set 会把相邻 IP 合并成 100.89.39.3-100.89.39.4
+-- 形式的区间，区间按数值范围判。
+local function set_contains(out, ip)
+	local num = ip_to_num(ip)
+	if not num then return false end
+	local elems = out:match("elements%s*=%s*{(.-)}")
+	if not elems then return false end
+	for el in elems:gmatch("[^,]+") do
+		el = el:gsub("^%s+", ""):gsub("%s+$", "")
+		local lo, hi = el:match("^(%d+%.%d+%.%d+%.%d+)%s*%-%s*(%d+%.%d+%.%d+%.%d+)$")
+		if lo and hi then
+			local lon, hin = ip_to_num(lo), ip_to_num(hi)
+			if lon and hin and num >= lon and num <= hin then return true end
+		elseif el == ip then
+			return true
+		end
+	end
+	return false
+end
+
 -- 立即拦截某 IP 的局域网访问（加进 set）。返回 true 表示 set 里已有该 IP。
 local function nft_block(ip)
 	local sys = require("luci.sys")
 	if not ensure_nft() then return false end
 	sys.call("nft add element inet " .. NFT_TABLE .. " " .. NFT_SET .. " '{ " .. ip .. " }' 2>/dev/null")
 	local out = exec_out("nft list set inet " .. NFT_TABLE .. " " .. NFT_SET)
-	return out:find(ip, 1, true) ~= nil
+	return set_contains(out, ip)
 end
 
 -- 立即放行某 IP 的局域网访问（从 set 里删掉）。返回 true 表示 set 里已无该 IP。
@@ -150,7 +185,7 @@ local function nft_unblock(ip)
 	if not ensure_nft() then return false end
 	sys.call("nft delete element inet " .. NFT_TABLE .. " " .. NFT_SET .. " '{ " .. ip .. " }' 2>/dev/null")
 	local out = exec_out("nft list set inet " .. NFT_TABLE .. " " .. NFT_SET)
-	return out:find(ip, 1, true) == nil
+	return not set_contains(out, ip)
 end
 
 -- 月份天数（fmt_last_seen 的日期进位用）
@@ -204,6 +239,58 @@ local function read_status_cache()
 	f:close()
 	if raw == "" or raw:sub(1, 1) ~= "{" then return nil end
 	return raw
+end
+
+-- 读资源快照 /tmp/tailscale-resource.json（tailscale-status-cache
+-- 每 5 分钟写一次；v11.7）。返回 MB 值 + 颜色的表，文件缺失/损坏/
+-- 字段缺失时返回 nil（视图显示“暂无资源数据”）。
+-- 颜色阈值（按 2026-12-08 实测数定）：可用内存 >40MB 绿 / 20-40MB 黄 /
+-- <20MB 红；tailscaled RSS <50MB 绿 / 50-80MB 黄 / >80MB 红；
+-- Swap 已用 <5MB 绿 / 5-20MB 黄 / >20MB 红。
+local function read_resource()
+	local ok, jsonc = pcall(require, "luci.jsonc")
+	if not ok or not jsonc then return nil end
+	local f = io.open(RESOURCE_CACHE, "r")
+	if not f then return nil end
+	local raw = f:read("*a") or ""
+	f:close()
+	local d = jsonc.parse(raw)
+	if type(d) ~= "table" then return nil end
+	local res = {}
+	local function kb_to_mb(kb)
+		return math.floor(kb / 1024 * 10 + 0.5) / 10
+	end
+	if type(d.ts_rss_kb) == "number" then
+		res.ts_rss_mb = kb_to_mb(d.ts_rss_kb)
+		if res.ts_rss_mb < 50 then res.ts_rss_color = "#16a34a"
+		elseif res.ts_rss_mb <= 80 then res.ts_rss_color = "#d97706"
+		else res.ts_rss_color = "#dc2626" end
+	end
+	if type(d.ts_cpu_pct) == "number" then res.ts_cpu_pct = d.ts_cpu_pct end
+	if type(d.mem_avail_kb) == "number" then
+		res.mem_avail_mb = kb_to_mb(d.mem_avail_kb)
+		if res.mem_avail_mb > 40 then res.mem_avail_color = "#16a34a"
+		elseif res.mem_avail_mb >= 20 then res.mem_avail_color = "#d97706"
+		else res.mem_avail_color = "#dc2626" end
+	end
+	if type(d.mem_total_kb) == "number" then
+		res.mem_total_mb = kb_to_mb(d.mem_total_kb)
+	end
+	if type(d.swap_total_kb) == "number" and type(d.swap_free_kb) == "number" then
+		res.swap_used_mb = kb_to_mb(d.swap_total_kb - d.swap_free_kb)
+		if res.swap_used_mb < 5 then res.swap_color = "#16a34a"
+		elseif res.swap_used_mb <= 20 then res.swap_color = "#d97706"
+		else res.swap_color = "#dc2626" end
+	end
+	if type(d.clash_rss_kb) == "number" then
+		res.clash_rss_mb = kb_to_mb(d.clash_rss_kb)
+	end
+	if res.ts_rss_mb and res.clash_rss_mb then
+		res.both_mb = math.floor((res.ts_rss_mb + res.clash_rss_mb) * 10 + 0.5) / 10
+	end
+	-- 至少要有 tailscaled RSS 或系统内存，否则算无数据。
+	if res.ts_rss_mb == nil and res.mem_avail_mb == nil then return nil end
+	return res
 end
 
 -- Cache age in seconds (from the timestamp file the cache script
@@ -305,6 +392,7 @@ local function get_state()
 	st.ts_version = nil
 	st.cache_time = nil -- 缓存快照时间 HH:MM（无缓存时为 nil）
 	st.cache_stale = false -- 缓存超过 10 分钟即过期
+	st.res = nil -- 资源占用（v11.7；无快照时为 nil，视图显示“暂无资源数据”）
 	st.login_url = read_up_log_url()
 	st.up_running = up_in_progress()
 
@@ -351,6 +439,8 @@ local function get_state()
 		elseif prefs ~= "" then
 			st.routes_advertised = false
 		end
+		-- 资源占用（v11.7）：读 /tmp/tailscale-resource.json 快照。
+		st.res = read_resource()
 	else
 		st.status_text = "tailscaled 未运行。"
 	end

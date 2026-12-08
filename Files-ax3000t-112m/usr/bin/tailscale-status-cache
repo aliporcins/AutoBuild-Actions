@@ -6,13 +6,74 @@
 # it on every page load; a cron job runs this script every 5 minutes and
 # the panel reads the cache files. Atomic update via tmp+mv; a failed or
 # empty run leaves the previous cache in place. Also refreshes the
-# `tailscale debug prefs` snapshot (subnet-route advertised state).
-# No-op when tailscaled is not running. No secrets: `tailscale status`
-# output contains no keys/tokens (same data the panel already displayed).
+# `tailscale debug prefs` snapshot (subnet-route advertised state) and,
+# since v11.7, a resource snapshot (/tmp/tailscale-resource.json) for
+# the panel's "资源占用" section (tailscaled RSS + CPU%, Clash RSS,
+# system memory + Swap). The resource part runs even when tailscaled
+# is stopped; the status/prefs parts are a no-op then.
+# No secrets: `tailscale status` output contains no keys/tokens (same
+# data the panel already displayed).
 CACHE=/tmp/tailscale-status.json
 PREFS=/tmp/tailscale-prefs.txt
 TS=/tmp/tailscale-status.ts
 [ -x /usr/sbin/tailscale ] || exit 0
+
+# Resource snapshot (v11.7): the panel's "资源占用" section reads this
+# file (same 5-min cadence as the status cache; the panel "刷新状态"
+# action re-runs this script, so it refreshes too). Atomic tmp+mv; a
+# failed or empty run leaves the previous snapshot in place.
+# Runs even when tailscaled is stopped (the snapshot is then fresh the
+# moment the daemon starts, and it still covers Clash/system memory).
+# Fields: ts_pid, ts_rss_kb (tailscaled VmRSS), ts_cpu_pct (lifetime
+# average CPU% from /proc/<pid>/stat utime+stime vs uptime, CLK_TCK=100;
+# null on failure), clash_rss_kb (clash_meta VmRSS, null when not
+# running), mem_total_kb, mem_avail_kb, swap_total_kb, swap_free_kb
+# (from /proc/meminfo).
+RES=/tmp/tailscale-resource.json
+TS_PID=$(pidof tailscaled 2>/dev/null | awk '{print $1}')
+if [ -n "$TS_PID" ]; then
+	TS_RSS=$(awk '/^VmRSS:/ {print $2}' "/proc/$TS_PID/status" 2>/dev/null)
+	UPTIME=$(awk '{print $1}' /proc/uptime 2>/dev/null)
+	TS_CPU=$(awk -v up="$UPTIME" '
+		{
+			sub(/^.*\) /, "")
+			utime = $12; stime = $13; start = $20
+		}
+		END {
+			if (utime == "" || start == "" || up == "") exit 1
+			secs = up - start / 100
+			if (secs <= 0) exit 1
+			printf "%.1f", (utime + stime) / 100 / secs * 100
+		}' "/proc/$TS_PID/stat" 2>/dev/null)
+else
+	TS_RSS=""
+	TS_CPU=""
+fi
+CLASH_PID=$(pidof clash_meta 2>/dev/null | awk '{print $1}')
+if [ -n "$CLASH_PID" ]; then
+	CLASH_RSS=$(awk '/^VmRSS:/ {print $2}' "/proc/$CLASH_PID/status" 2>/dev/null)
+else
+	CLASH_RSS=""
+fi
+MEM_TOTAL=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null)
+MEM_AVAIL=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null)
+SWAP_TOTAL=$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo 2>/dev/null)
+SWAP_FREE=$(awk '/^SwapFree:/ {print $2}' /proc/meminfo 2>/dev/null)
+num_or_null() { if [ -n "$1" ]; then printf '%s' "$1"; else printf 'null'; fi; }
+printf '{"ts_pid":%s,"ts_rss_kb":%s,"ts_cpu_pct":%s,"clash_rss_kb":%s,"mem_total_kb":%s,"mem_avail_kb":%s,"swap_total_kb":%s,"swap_free_kb":%s}\n' \
+	"$(num_or_null "$TS_PID")" \
+	"$(num_or_null "$TS_RSS")" \
+	"$(num_or_null "$TS_CPU")" \
+	"$(num_or_null "$CLASH_RSS")" \
+	"$(num_or_null "$MEM_TOTAL")" \
+	"$(num_or_null "$MEM_AVAIL")" \
+	"$(num_or_null "$SWAP_TOTAL")" \
+	"$(num_or_null "$SWAP_FREE")" > "$RES.tmp"
+if [ -s "$RES.tmp" ] && head -n 1 "$RES.tmp" | grep -q "^{"; then
+	mv "$RES.tmp" "$RES"
+fi
+rm -f "$RES.tmp"
+
 pidof tailscaled >/dev/null 2>&1 || exit 0
 if tailscale status --json > "$CACHE.tmp" 2>/dev/null; then
 	if [ -s "$CACHE.tmp" ] && head -n 1 "$CACHE.tmp" | grep -q "^{"; then

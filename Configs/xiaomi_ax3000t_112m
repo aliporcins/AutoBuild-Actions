@@ -5,20 +5,68 @@
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 # Package set = oc48022 (ImageBuilder, ImmortalWrt 24.10.7, 246 entries) + zram
 # (2 more, 2026-12-04) = 248 entries.
+# v11.7 CHANGES (2026-12-08, branch build/ax3000t-112m-20261208-v11.7):
+# - Tailscale init: TS_ACCEPT_DNS=false REMOVED (v11.6 deep audit +
+#   live ubus evidence: TS_ACCEPT_DNS is containerboot-only, tailscaled
+#   never reads it; the line clobbered TS_DEBUG_FIREWALL_MODE and
+#   crash-looped the daemon 2026-12-08 13:42-13:47). Correct post-flash
+#   step is `tailscale set --accept-dns=false` (writes the pref into
+#   tailscaled.state). DiyScript 5b now gates against re-adding it.
+# - odhcpd no longer disabled on every flash (99-defaults-off): this box
+#   is now the main router (PPPoE, LAN 192.168.3.1, wan_6 PD); odhcpd
+#   provides LAN IPv6/RA and must stay on.
+# - Tailscale default boot state OFF (99-tailscale-last-state default
+#   enabled 1 -> 0): matches the user decision "off by default, start
+#   manually". Kept-settings upgrades still follow the recorded
+#   settings.enabled (panel Start/Stop writes it).
+# - resolv.conf guard rewritten (v11.6 blind spot: [ -L ] is true for a
+#   dangling symlink, so a missing /tmp/resolv.conf was never repaired):
+#   new /usr/bin/resolv-guard (cron every 5 min) checks the target too
+#   and rebuilds it from /tmp/resolv.conf.auto or the fallback upstreams.
+# - Tailscale panel nft_block/unblock exact match (v11.6 deep audit):
+#   plain substring made 100.89.39.3 match an existing .34 and report
+#   failure + roll back the state file. Now boundary-checked.
+# - overwrite/default template aligned to IPv6 direction A
+#   (IPV6_ENABLE/IPV6_DNS/CHINA_IP6_ROUTE 0 -> 1, EN_MODE fake-ip-mix
+#   -> fake-ip). Inert unless a config_overwrite section is enabled.
+# - iptables-nft ADDED alongside ip6tables-nft (NOT a replacement:
+#   verified against upstream iptables Makefile, immortalwrt
+#   openwrt-24.10: iptables-nft PROVIDES only iptables, NOT ip6tables,
+#   so swapping would lose /usr/sbin/ip6tables and break the OpenClash
+#   IPv6 check. Both install together -- disjoint ALTERNATIVES, shared
+#   xtables-nft-multi. Safety net if the firewall mode ever falls back.)
+# - Tailscale panel gains a resource display (status section, same
+#   5-min cache): tailscaled RSS + CPU%, system available memory +
+#   Swap, clash_meta RSS when running, red warning when both run.
+#   Colours: available >40MB green / 20-40MB amber / <20MB red;
+#   tailscaled RSS <50MB green / 50-80MB amber / >80MB red;
+#   Swap <5MB green / 5-20MB amber / >20MB red.
+# - default.yaml: the `- geosite:fakeip-filter` reference removed
+#   (upstream Loyalsoldier geosite has no such category; upstream
+#   template bug, fy.yaml never triggered it).
+# - openclash_geo.sh: GeoSite updates now refuse files over 3MB
+#   (slim is 2,173,602 B; upstream full is ~10MB) so a panel "update"
+#   can no longer silently replace the slim version.
+# - sing-box stays removed; OpenClash 0.48.002 + mihomo v1.19.34,
+#   Tailscale 1.104.7, base64/openssl-util, GeoIP.dat baked,
+#   LAN 192.168.3.1 all unchanged; no turboacc.
 # v11.6 CHANGES (2026-12-08, branch build/ax3000t-112m-20261208-v11.6):
 # - ip6tables-nft + kmod-ip6tables ADDED (user-approved 2026-12-07 11:41):
 #   the Tailscale init cleanup warns `ip6tables` not found, and OpenClash
 #   IPv6 takeover has no rules to apply without it (its init checks
 #   `ip6tables -t mangle -L` before enabling IPv6 DNS). nftables stays
-#   the firewall mode; IPv4 iptables is NOT added.
+#   the firewall mode; IPv4 iptables was NOT added in v11.6 -- it was
+#   added in v11.7 (see v11.7 header: iptables-nft alongside ip6tables-nft).
 # - Tailscale DNS fight fix (2026-12-08 00:59-01:06 live incident):
-#   tailscaled now starts with TS_ACCEPT_DNS=false (DiyScript patches the
-#   feed init), so it never takes over /etc/resolv.conf; the cron DNS
-#   guard now restores the symlink instead of writing fixed servers
+#   [v11.7 CORRECTION: the "TS_ACCEPT_DNS=false in the init" claim was
+#   wrong -- see v11.7 header. The real v11.6 improvement is the cron
+#   DNS guard restoring the symlink instead of writing fixed servers
 #   (the old form fought directManager and the node went offline after
-#   advertising an exit node). dnsmasq fixed upstream already covered by
-#   99-dns-fallback (223.5.5.5/223.6.6.6). Panel login already passed
-#   --accept-dns=false since v11.
+#   advertising an exit node). Correct post-flash step is
+#   `tailscale set --accept-dns=false`.]
+#   dnsmasq fixed upstream already covered by 99-dns-fallback
+#   (223.5.5.5/223.6.6.6). Panel login already passed --accept-dns=false
+#   since v11.
 # - Tailscale panel 0.5.0 crash fix: trim() now returns a single value
 #   (outer parens); the old two-value return made tonumber() take the
 #   gsub count as the number base whenever /tmp/tailscale-status.ts
@@ -243,8 +291,13 @@ CONFIG_PACKAGE_ip-full=y
 # found (v11.5 live). nft is the real firewall mode (fw_mode nftables)
 # and the missing binaries are only cleanup noise, NOT the DNS/offline
 # cause -- but shipping ip6tables silences the warning and is a
-# safety net if the firewall mode ever falls back. IPv4 iptables is
-# NOT added (not approved; nftables stays the mode).
+# safety net if the firewall mode ever falls back.
+# v11.7 (2026-12-08): iptables-nft ADDED alongside ip6tables-nft (the
+# IPv4 binary was still missing, so the `iptables` half of the cleanup
+# warning stayed). Verified against upstream iptables Makefile
+# (immortalwrt openwrt-24.10): iptables-nft PROVIDES only iptables, NOT
+# ip6tables -- it is NOT a superset, so ip6tables-nft stays. Both
+# install together (disjoint ALTERNATIVES, shared xtables-nft-multi).
 # (2026-12-08 fix, run 47947911782: the seed first used the VIRTUAL
 # name CONFIG_PACKAGE_ip6tables=y, but upstream has no such package --
 # only ip6tables-nft / ip6tables-zz-legacy PROVIDE ip6tables, and
@@ -252,6 +305,7 @@ CONFIG_PACKAGE_ip-full=y
 # so defconfig dropped it and the gate failed. Gate on the real
 # provider ip6tables-nft; its ALTERNATIVES install /usr/sbin/ip6tables.)
 CONFIG_PACKAGE_ip6tables-nft=y
+CONFIG_PACKAGE_iptables-nft=y
 CONFIG_PACKAGE_iw=y
 CONFIG_PACKAGE_iwinfo=y
 CONFIG_PACKAGE_jansson4=y

@@ -10,11 +10,16 @@
 # keep.d, and sysupgrade.conf lists it explicitly). On first boot
 # after an upgrade, apply the recorded state to the symlink.
 # Runs once (uci-defaults scripts are deleted after execution).
-# If the option is absent (upgrades from before this change),
-# default to enabled = image default.
+# If the option is absent (upgrades from before this change, or a
+# fresh flash -- the baked /etc/config/tailscale carries no enabled
+# option), default to DISABLED (v11.7, user decision 2026-12-08:
+# Tailscale is off by default, started manually; the v11.5/v11.6
+# default of 1 auto-started it after every flash, against that
+# decision). A kept-settings upgrade still follows the recorded
+# settings.enabled (the panel Start/Stop actions write it).
 . /lib/functions.sh
 config_load tailscale
-config_get_bool enabled settings enabled 1
+config_get_bool enabled settings enabled 0
 if [ "$enabled" = "1" ]; then
 	/etc/init.d/tailscale enable >/dev/null 2>&1
 else

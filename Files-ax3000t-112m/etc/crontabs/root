@@ -3,14 +3,18 @@
 # Tailscale status cache (v11.5): `tailscale status` takes ~8s on this box,
 # so the panel reads a cached snapshot instead of calling it per page load.
 */5 * * * * /usr/bin/tailscale-status-cache
-# Tailscale DNS guard (v11.6): restore the OpenWrt-native resolv.conf
-# (symlink -> /tmp/resolv.conf) whenever Tailscale replaced it with a
-# regular file, or its content still points at MagicDNS 100.100.100.100.
-# v11.5 wrote the file back to fixed upstreams 223.5.5.5/114.114.114.114,
-# which fought Tailscale 1.94+ directManager (it rewrites the file back
-# after any outside change) -- a fight with no winner, and the root
-# cause of the 2026-12-08 offline incident. v11.6 starts tailscaled
-# with TS_ACCEPT_DNS=false (DiyScript), so Tailscale no longer takes
-# over resolv.conf; this guard only restores the symlink, never writes
-# fixed servers.
-*/5 * * * * if ! [ -L /etc/resolv.conf ] || grep -q 100.100.100.100 /etc/resolv.conf 2>/dev/null; then ln -sf /tmp/resolv.conf /etc/resolv.conf; fi
+# Tailscale DNS guard (v11.7): /usr/bin/resolv-guard restores the
+# OpenWrt-native resolv.conf (symlink -> /tmp/resolv.conf) whenever
+# Tailscale replaced it with a regular file, its content still points
+# at MagicDNS 100.100.100.100, or the symlink is DANGLING (v11.6 blind
+# spot: [ -L ] is true for a dangling symlink, so a missing
+# /tmp/resolv.conf was never repaired). The guard rebuilds the target
+# from /tmp/resolv.conf.auto or the fallback upstreams; it never writes
+# fixed servers into /etc/resolv.conf itself. Repairs are logged.
+# [v11.7 CORRECTION: the v11.6 comment claiming "TS_ACCEPT_DNS=false
+# stops Tailscale taking over resolv.conf" was wrong -- TS_ACCEPT_DNS is
+# containerboot-only, tailscaled never reads it. The correct fix is
+# `tailscale set --accept-dns=false`; this guard only repairs the
+# symptom. The v11.5 form (writing fixed servers into /etc/resolv.conf)
+# fought directManager and caused the 2026-12-08 offline incident.]
+*/5 * * * * /usr/bin/resolv-guard

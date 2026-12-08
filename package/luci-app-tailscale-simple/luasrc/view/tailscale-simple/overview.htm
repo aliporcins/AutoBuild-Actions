@@ -1,6 +1,6 @@
 <%+header%>
 <h2>Tailscale</h2>
-<p>只做四件事：看状态、启停服务、登录授权、看子网路由。节点管理、ACL、出口节点请去 Tailscale 后台。</p>
+<p>只做五件事：看状态、启停服务、登录授权、看子网路由、看资源占用。节点管理、ACL、出口节点请去 Tailscale 后台。</p>
 <% if message and type(message) == "string" and message ~= "" then %><div class="alert-message success"><%=message%></div><% end %>
 <% if errmsg and type(errmsg) == "string" and errmsg ~= "" then %><div class="alert-message error"><%=errmsg%></div><% end %>
 
@@ -33,6 +33,38 @@
 	<label class="cbi-value-title">状态缓存</label>
 	<div class="cbi-value-field"><% if cache_time then %>缓存于 <%=cache_time%>（每 5 分钟自动更新）<% if cache_stale then %><span style="color:#c66a5e">，已过期，请点“刷新状态”</span><% end %><% else %>暂无缓存（开机 5 分钟内或服务未运行；可点“刷新状态”立即查询）<% end %></div>
 </div>
+
+<% if running and res then %>
+<h3>资源占用</h3>
+<div class="cbi-value">
+	<label class="cbi-value-title">tailscaled 内存</label>
+	<div class="cbi-value-field"><% if res.ts_rss_mb then %><span style="color:<%=res.ts_rss_color%>"><%=res.ts_rss_mb%> MB</span><% if res.ts_cpu_pct then %>（CPU <%=res.ts_cpu_pct%>%）<% end %><% else %>—<% end %></div>
+</div>
+<div class="cbi-value">
+	<label class="cbi-value-title">系统可用内存</label>
+	<div class="cbi-value-field"><% if res.mem_avail_mb and res.mem_total_mb then %><span style="color:<%=res.mem_avail_color%>"><%=res.mem_avail_mb%> MB / <%=res.mem_total_mb%> MB</span><% elseif res.mem_avail_mb then %><span style="color:<%=res.mem_avail_color%>"><%=res.mem_avail_mb%> MB</span><% else %>—<% end %></div>
+</div>
+<div class="cbi-value">
+	<label class="cbi-value-title">Swap 已用</label>
+	<div class="cbi-value-field"><% if res.swap_used_mb then %><span style="color:<%=res.swap_color%>"><%=res.swap_used_mb%> MB</span><% else %>—<% end %></div>
+</div>
+<% if res.clash_rss_mb then %>
+<div class="cbi-value">
+	<label class="cbi-value-title">clash_meta 内存</label>
+	<div class="cbi-value-field"><%=res.clash_rss_mb%> MB（OpenClash 在运行）</div>
+</div>
+<% end %>
+<% if res.both_mb then %>
+<div class="cbi-value">
+	<div class="cbi-value-field"><span style="color:#dc2626">Tailscale 与 Clash 同时运行，可用内存不足（两者共占约 <%=res.both_mb%> MB；3000T 只有 234 MB 内存，只开一个才稳定）。</span></div>
+</div>
+<% end %>
+<% elseif running then %>
+<h3>资源占用</h3>
+<div class="cbi-value">
+	<div class="cbi-value-field">暂无资源数据（缓存未生成；可点“刷新状态”立即查询）。</div>
+</div>
+<% end %>
 
 <h3>操作</h3>
 <form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "tailscale-simple", "action")%>">

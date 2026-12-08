@@ -12,15 +12,20 @@
 # in LuCI, which re-creates the link):
 #   openclash  - S99 link was in the image although its config enable='0'
 #                already gated the start; the init still ran once per boot.
-#   odhcpd     - DHCPv6 + RA server; useless in AP mode (the main router
-#                192.168.2.1 does DHCPv6/RA, this box has no prefix to
-#                advertise -- it only logs "No default route present").
-#                Package stays installed; re-enable in LuCI if this box
-#                ever becomes the main router (then it MUST be on).
+#
+# v11.7 (2026-12-08): odhcpd is NO LONGER disabled here. The AP-mode
+# premise is gone -- this box is now the main router (PPPoE, LAN
+# 192.168.3.1, wan_6 PD) and odhcpd provides LAN IPv6/RA; disabling it
+# on every flash broke LAN IPv6 distribution until the user manually
+# re-enabled it (live-proven on the v11.6 flash, 2026-12-08 13:39).
+# The package stays installed either way; if this box ever goes back
+# to AP mode, re-add odhcpd to the loop below.
 #
 # Added 2026-12-04 (odhcpd): 256MB box, memory was critical
 # (ruby alloc rejected 2026-12-04); off by default, package stays so
 # it can be re-enabled in LuCI.
+# [v11.7: the above 2026-12-04 note is kept for history; the disable
+# itself is removed -- see the v11.7 note above.]
 #
 # v11.4-clash (2026-12-07): miniupnpd, etherwake and nlbwmon were removed
 # from the image entirely, so they are no longer listed here (v11.3 did
@@ -33,7 +38,7 @@
 # sysupgrade-preserved crontab that still carries the old sing-box
 # cron lines; they are no-ops when the lines are already absent.
 
-for svc in openclash odhcpd; do
+for svc in openclash; do
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable
 done
 
