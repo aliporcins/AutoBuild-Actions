@@ -272,7 +272,7 @@ if grep -q "^CONFIG_PACKAGE_luci-app-tailscale-simple=y" .config; then
 	! grep -q 'out:find(ip, 1, true)' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller still uses plain substring nft match (v11.7)"; exit 1; }
 	# v11.7: resource display -- the cache script must write the resource
 	# snapshot, the controller must read it, the view must show the section.
-	grep -q 'tailscale-resource.json' files/usr/bin/tailscale-status-cache || { echo "ERROR: tailscale-status-cache missing resource snapshot (v11.7)"; exit 1; }
+	grep -q 'tailscale-resource.json' "$GITHUB_WORKSPACE/Files-ax3000t-112m/usr/bin/tailscale-status-cache" || { echo "ERROR: tailscale-status-cache missing resource snapshot (v11.7)"; exit 1; }
 	grep -q 'RESOURCE_CACHE' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller missing RESOURCE_CACHE (v11.7)"; exit 1; }
 	grep -q 'read_resource' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller missing read_resource (v11.7)"; exit 1; }
 	grep -q '资源占用' package/luci-app-tailscale-simple/luasrc/view/tailscale-simple/overview.htm || { echo "ERROR: tailscale-simple view missing resource section (v11.7)"; exit 1; }
