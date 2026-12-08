@@ -6,7 +6,7 @@
 # Package set = oc48022 (ImageBuilder, ImmortalWrt 24.10.7, 246 entries) + zram
 # (2 more, 2026-12-04) = 248 entries.
 # v11.6 CHANGES (2026-12-08, branch build/ax3000t-112m-20261208-v11.6):
-# - ip6tables + kmod-ipt-ip6tables ADDED (user-approved 2026-12-07 11:41):
+# - ip6tables-nft + kmod-ip6tables ADDED (user-approved 2026-12-07 11:41):
 #   the Tailscale init cleanup warns `ip6tables` not found, and OpenClash
 #   IPv6 takeover has no rules to apply without it (its init checks
 #   `ip6tables -t mangle -L` before enabling IPv6 DNS). nftables stays
@@ -238,14 +238,20 @@ CONFIG_PACKAGE_fwtool=y
 CONFIG_PACKAGE_getrandom=y
 CONFIG_PACKAGE_hostapd-common=y
 CONFIG_PACKAGE_ip-full=y
-# v11.6 (2026-12-08): ip6tables + kmod-ipt-ip6tables ADDED -- the
+# v11.6 (2026-12-08): ip6tables-nft + kmod-ip6tables ADDED -- the
 # Tailscale init cleanup warns `iptables`/`ip6tables` executable not
 # found (v11.5 live). nft is the real firewall mode (fw_mode nftables)
 # and the missing binaries are only cleanup noise, NOT the DNS/offline
 # cause -- but shipping ip6tables silences the warning and is a
 # safety net if the firewall mode ever falls back. IPv4 iptables is
 # NOT added (not approved; nftables stays the mode).
-CONFIG_PACKAGE_ip6tables=y
+# (2026-12-08 fix, run 47947911782: the seed first used the VIRTUAL
+# name CONFIG_PACKAGE_ip6tables=y, but upstream has no such package --
+# only ip6tables-nft / ip6tables-zz-legacy PROVIDE ip6tables, and
+# package-metadata.pl emits no Kconfig symbol for a PROVIDES name,
+# so defconfig dropped it and the gate failed. Gate on the real
+# provider ip6tables-nft; its ALTERNATIVES install /usr/sbin/ip6tables.)
+CONFIG_PACKAGE_ip6tables-nft=y
 CONFIG_PACKAGE_iw=y
 CONFIG_PACKAGE_iwinfo=y
 CONFIG_PACKAGE_jansson4=y
@@ -286,11 +292,14 @@ CONFIG_PACKAGE_kmod-crypto-user=y
 CONFIG_PACKAGE_kmod-gpio-button-hotplug=y
 CONFIG_PACKAGE_kmod-hwmon-core=y
 CONFIG_PACKAGE_kmod-inet-diag=y
-# v11.6: kmod-ipt-ip6tables (IPv6 iptables kernel support, pulled by
-# ip6tables; if defconfig drops this symbol it is reported in the
-# DROPPED list and the manifest gate will show what ip6tables really
-# pulled in -- the ip6tables userspace binary is the requirement).
-CONFIG_PACKAGE_kmod-ipt-ip6tables=y
+# v11.6: kmod-ip6tables (IPv6 iptables kernel support, pulled by
+# ip6tables-nft; if defconfig drops this symbol it is reported in the
+# DROPPED list and the manifest gate will show what ip6tables-nft
+# really pulled in -- the ip6tables userspace binary is the requirement).
+# (2026-12-08 fix, run 47947911782: kmod-ipt-ip6tables does not exist
+# upstream -- no such symbol in the iptables Makefile or netfilter.mk;
+# the real kernel package is kmod-ip6tables, a DEPENDS of ip6tables-nft.)
+CONFIG_PACKAGE_kmod-ip6tables=y
 CONFIG_PACKAGE_kmod-leds-gpio=y
 CONFIG_PACKAGE_kmod-lib-crc-ccitt=y
 CONFIG_PACKAGE_kmod-lib-crc32c=y

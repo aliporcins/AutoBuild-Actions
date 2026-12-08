@@ -246,9 +246,13 @@ jobs:
         # image missing a promised feature.
         # v11.6 (2026-12-08): unzip + kmod-sched-bpf are REMOVED from
         # this gate -- they are trial removals in the seed Config
-        # (slimming); ip6tables is ADDED (v11.6 hygiene: Tailscale
+        # (slimming); ip6tables-nft is ADDED (v11.6 hygiene: Tailscale
         # cleanup warning). kmod-sched-core stays (required).
-        for pkg in luci-app-openclash luci-app-ramfree luci-app-firewall luci-base luci-compat dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-tun odhcpd-ipv6only odhcp6c firewall4 ip6tables openssl-util coreutils-base64; do
+        # (2026-12-08 fix, run 47947911782: gate on ip6tables-nft, NOT
+        # the virtual name ip6tables -- upstream has no such package,
+        # only ip6tables-nft/-zz-legacy PROVIDE it, so there is no
+        # CONFIG_PACKAGE_ip6tables symbol and defconfig drops it.)
+        for pkg in luci-app-openclash luci-app-ramfree luci-app-firewall luci-base luci-compat dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-tun odhcpd-ipv6only odhcp6c firewall4 ip6tables-nft openssl-util coreutils-base64; do
           grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || { echo "ERROR: CONFIG_PACKAGE_${pkg} dropped by defconfig"; exit 1; }
         done
         # v11.5 slimming round 2, reverse gate on the POST-defconfig .config
