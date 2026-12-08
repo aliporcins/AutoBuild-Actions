@@ -591,6 +591,34 @@ file files/etc/openclash/core/clash_meta | grep -q "ARM aarch64" || { echo "ERRO
 file files/etc/openclash/core/clash_meta | grep -q "ELF 64-bit" || { echo "ERROR: clash_meta is not 64-bit ELF"; exit 1; }
 echo "clash_meta OK: mihomo v1.19.34, 57344126 B, aarch64 ELF, SHA256 verified"
 
+# v11.9: OpenClash chown copy-up + version-compare fixes (overlay files).
+# The two overlay files must be the v11.8-shipped 0.48.002 files plus only
+# the planned v11.9 hunks; any other difference means the upstream package
+# drifted and the overlay must be rebased, not silently shipped.
+[ -f files/etc/init.d/openclash ] || { echo "ERROR: v11.9 overlay init.d/openclash missing"; exit 1; }
+[ -x files/etc/init.d/openclash ] || { echo "ERROR: v11.9 overlay init.d/openclash not executable"; exit 1; }
+[ -f files/usr/share/openclash/openclash_core.sh ] || { echo "ERROR: v11.9 overlay openclash_core.sh missing"; exit 1; }
+[ -x files/usr/share/openclash/openclash_core.sh ] || { echo "ERROR: v11.9 overlay openclash_core.sh not executable"; exit 1; }
+sh -n files/etc/init.d/openclash || { echo "ERROR: v11.9 overlay init.d/openclash fails sh -n"; exit 1; }
+sh -n files/usr/share/openclash/openclash_core.sh || { echo "ERROR: v11.9 overlay openclash_core.sh fails sh -n"; exit 1; }
+[ "$(grep -c "stat -c '%u:%g'" files/etc/init.d/openclash || true)" -eq 2 ] || { echo "ERROR: v11.9 init must contain exactly 2 stat guards (861 + 619)"; exit 1; }
+grep -q '\[ ! -d "/etc/openclash/core" \] && mv "/tmp/etc/openclash/core"' files/etc/init.d/openclash || { echo "ERROR: v11.9 init missing 582 mv guard"; exit 1; }
+grep -q '/rom/etc/openclash/core/clash_meta -v' files/etc/init.d/openclash || { echo "ERROR: v11.9 init missing /rom insurance"; exit 1; }
+grep -q 'version_is_newer() {' files/usr/share/openclash/openclash_core.sh || { echo "ERROR: v11.9 core.sh missing version_is_newer"; exit 1; }
+grep -q 'version_is_newer "$CORE_LV" "$CORE_CV"' files/usr/share/openclash/openclash_core.sh || { echo "ERROR: v11.9 core.sh missing version_is_newer call"; exit 1; }
+! grep -q 'CORE_CV" != "$CORE_LV' files/usr/share/openclash/openclash_core.sh || { echo "ERROR: v11.9 core.sh still has old version comparison"; exit 1; }
+[ -z "$(grep 'chown root:root' files/etc/init.d/openclash | grep -v "stat -c" || true)" ] || { echo "ERROR: v11.9 init has unguarded bare chown root:root"; exit 1; }
+# Drift gate: overlay vs upstream package source must differ only by the
+# planned hunks (init 18 changed lines, core.sh 15, measured 2026-12-09
+# against the v11.8-shipped files). Any extra difference fails the build.
+[ -f "$OC_ROOT/etc/init.d/openclash" ] || { echo "ERROR: upstream openclash init missing ($OC_ROOT)"; exit 1; }
+[ -f "$OC_ROOT/usr/share/openclash/openclash_core.sh" ] || { echo "ERROR: upstream openclash_core.sh missing ($OC_ROOT)"; exit 1; }
+INIT_DIFF_LINES="$(diff -U0 "$OC_ROOT/etc/init.d/openclash" files/etc/init.d/openclash | grep -c '^[+-][^+-]' || true)"
+[ "$INIT_DIFF_LINES" -le 24 ] || { echo "ERROR: v11.9 init drifted from upstream ($INIT_DIFF_LINES changed lines, max 24)"; exit 1; }
+CORE_DIFF_LINES="$(diff -U0 "$OC_ROOT/usr/share/openclash/openclash_core.sh" files/usr/share/openclash/openclash_core.sh | grep -c '^[+-][^+-]' || true)"
+[ "$CORE_DIFF_LINES" -le 30 ] || { echo "ERROR: v11.9 core.sh drifted from upstream ($CORE_DIFF_LINES changed lines, max 30)"; exit 1; }
+echo "v11.9 openclash overlay OK: init + core.sh syntax/guards/drift gates passed"
+
 # Tailscale 1.104.7 arm64 static binaries (pkgs.tailscale.com, v4).
 # The 24.10 feed ships tailscale 1.80.3 and its Go is 1.23, while
 # 1.104.x needs Go 1.27 (go.mod: go 1.27.4), so the daemon cannot be

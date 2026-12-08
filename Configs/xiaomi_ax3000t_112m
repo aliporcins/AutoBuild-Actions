@@ -5,6 +5,47 @@
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 # Package set = oc48022 (ImageBuilder, ImmortalWrt 24.10.7, 246 entries) + zram
 # (2 more, 2026-12-04) = 248 entries.
+# v11.9 CHANGES (2026-12-09, branch build/ax3000t-112m-20261208-v11.9):
+# - OpenClash clash_meta overlay rewrite fixed (root cause found
+#   2026-12-08 live + sandbox evidence): every start rewrote the 57MB
+#   core into the overlay, NOT because of the downloader -- the init
+#   script's unconditional `chown root:root "$CLASH"` in start_run_core()
+#   (line 861) follows the /etc/openclash/clash symlink onto the
+#   /rom-baked binary, and overlayfs copies the WHOLE lower-layer file
+#   up on any chown/chmod, even when the value does not change
+#   (sandbox kernel probe: same-value chown on a 5MB lower file
+#   immediately materialised a same-size upper copy). Fix: chown only
+#   when `stat -c '%u:%g'` is not already 0:0 (861 + the 619-620
+#   not-executable branch; the 658 chmod stays as-is, it only fires
+#   when the core is not executable). The 575-581 geo/ipset mv lines
+#   are untouched (fresh-boot no-ops, file-to-file, no nesting risk).
+# - Version comparison fixed (second cause): openclash_core.sh compared
+#   the binary's release version (v1.19.34) against the upstream
+#   core_version commit tag (alpha-gbc76c13) -- two different name
+#   spaces, never equal, so ANY call downloaded the core again. New
+#   version_is_newer() only downloads when both sides parse as semver
+#   and latest is strictly newer; an unparseable latest (commit tag)
+#   means "cannot establish newer", keep local. Local core missing
+#   (CORE_CV empty), a real newer semver, or an explicit
+#   DIRECT_CORE_URL still download exactly as before.
+# - Startup insurance: before the init 625 download gate, if the
+#   /rom-baked core exists and runs (`-v` exits 0), startup never
+#   downloads; the old gate survives as the elif fallback (no /rom
+#   core or it does not run). LuCI manual update paths (coreup /
+#   core_download / one_key_update / Oix login) call openclash_core.sh
+#   directly and are unaffected.
+# - 582 mv guard: the /tmp core is only restored when the /etc core
+#   dir is absent; otherwise mv targets the existing dir and rewrites
+#   the 57MB core into the overlay (busybox cross-device copy merges
+#   into the existing dir; GNU mv refuses noisily instead -- either
+#   way the unguarded mv must not run). DiyScript fail-fast gates
+#   added (overlay files present/executable/sh -n, guard greps, no
+#   bare chown, drift vs upstream package source: init <= 24,
+#   core.sh <= 30 changed lines).
+# - Nothing else changes: OpenClash 0.48.002 + mihomo v1.19.34,
+#   Tailscale 1.104.7, GeoIP.dat baked, base64/openssl-util, GeoSite
+#   slim 2,173,602 B + 3MB gate, LAN 192.168.3.1, hostname ax3000t
+#   all unchanged; sing-box stays removed; no turboacc.
 # v11.8 CHANGES (2026-12-08, branch build/ax3000t-112m-20261208-v11.8):
 # - DNS watchdog (new): /usr/bin/dns-watchdog + cron every 5 min.
 #   Live incident 2026-12-08: OpenClash rewrites the dnsmasq upstream
