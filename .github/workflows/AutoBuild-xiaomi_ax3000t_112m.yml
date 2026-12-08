@@ -208,6 +208,12 @@ jobs:
         path: openwrt/.ccache
         key: ccache-immortalwrt-24.10-xiaomi_ax3000t_112m
 
+    - name: Restore dl cache (best-effort; first build is cold regardless)
+      uses: actions/cache/restore@v4
+      with:
+        path: openwrt/dl
+        key: dl-immortalwrt-24.10-xiaomi_ax3000t_112m
+
     - name: Run Diy Scripts
       run: |
         chmod +x Scripts/AutoBuild_DiyScript-ax3000t-112m.sh
@@ -222,7 +228,12 @@ jobs:
     - name: Pre-download Libraries
       run: |
         cd openwrt
-        ./scripts/feeds install -a
+        # v11.6 (2026-12-08): no second `feeds install -a` here -- Clone
+        # already installed all feeds, and the DiyScript only overwrites
+        # feed-copy CONTENT in place (its own comment: the post-Diy
+        # install "only re-links symlinks; it never restores feed
+        # content"). The symlinks are unchanged, so re-installing is a
+        # no-op; `make defconfig` below reads through them directly.
         make defconfig
         echo "=== DIAG: targetinfo / config-target (run 3 debug) ==="
         ls logs/target/linux/mediatek/ 2>/dev/null || echo "DIAG: no logs/target/linux/mediatek/ dir (dump did not fail loudly)"
@@ -382,6 +393,14 @@ jobs:
       with:
         path: openwrt/.ccache
         key: ccache-immortalwrt-24.10-xiaomi_ax3000t_112m
+
+    - name: Save dl cache
+      if: always()
+      continue-on-error: true
+      uses: actions/cache/save@v4
+      with:
+        path: openwrt/dl
+        key: dl-immortalwrt-24.10-xiaomi_ax3000t_112m
 
     - name: Show ccache stats
       if: always()
