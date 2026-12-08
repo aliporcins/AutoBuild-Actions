@@ -202,17 +202,33 @@ jobs:
         ./scripts/feeds update -a
         ./scripts/feeds install -a
 
-    - name: Restore ccache (best-effort; first build is cold regardless)
+    # CACHE BRANCH RULE (2026-12-09, v11.9 fix): GitHub Actions cache is
+    # scoped to the branch -- a run can only restore caches saved on the
+    # SAME branch (or the default branch). The old fixed key looked
+    # branch-independent but v11.7/v11.8/v11.9 each ran on a NEW branch,
+    # so every build was cold (restore finished in 0s, nothing found).
+    # RULE: all future 3000T versions MUST be built as commits on THIS
+    # branch (build/ax3000t-112m-20261208-v11.9). Never open a new branch
+    # per version, or the cache is lost and the build goes cold again.
+    # Keys below are unique per commit so each build SAVES a fresh entry
+    # (a fixed key is immutable: only the first build on a branch would
+    # ever save); restore-keys falls back to the latest entry on this
+    # branch, including the old fixed-key entry saved by the v11.9 run.
+    - name: Restore ccache (restores latest entry on this branch)
       uses: actions/cache/restore@v4
       with:
         path: openwrt/.ccache
-        key: ccache-immortalwrt-24.10-xiaomi_ax3000t_112m
+        key: ccache-immortalwrt-24.10-xiaomi_ax3000t_112m-${{ github.sha }}
+        restore-keys: |
+          ccache-immortalwrt-24.10-xiaomi_ax3000t_112m
 
-    - name: Restore dl cache (best-effort; first build is cold regardless)
+    - name: Restore dl cache (restores latest entry on this branch)
       uses: actions/cache/restore@v4
       with:
         path: openwrt/dl
-        key: dl-immortalwrt-24.10-xiaomi_ax3000t_112m
+        key: dl-immortalwrt-24.10-xiaomi_ax3000t_112m-${{ github.sha }}
+        restore-keys: |
+          dl-immortalwrt-24.10-xiaomi_ax3000t_112m
 
     - name: Run Diy Scripts
       run: |
@@ -394,7 +410,7 @@ jobs:
       uses: actions/cache/save@v4
       with:
         path: openwrt/.ccache
-        key: ccache-immortalwrt-24.10-xiaomi_ax3000t_112m
+        key: ccache-immortalwrt-24.10-xiaomi_ax3000t_112m-${{ github.sha }}
 
     - name: Save dl cache
       if: always()
@@ -402,7 +418,7 @@ jobs:
       uses: actions/cache/save@v4
       with:
         path: openwrt/dl
-        key: dl-immortalwrt-24.10-xiaomi_ax3000t_112m
+        key: dl-immortalwrt-24.10-xiaomi_ax3000t_112m-${{ github.sha }}
 
     - name: Show ccache stats
       if: always()
