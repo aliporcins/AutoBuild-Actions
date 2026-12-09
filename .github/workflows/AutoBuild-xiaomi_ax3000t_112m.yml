@@ -5,7 +5,7 @@
 #   ImmortalWrt 24.10, mediatek/filogic, single UBI 112MB  #
 #   with kernel/rootfs UBI volumes, sysupgrade .bin.       #
 #   Independent of the AX6000 NSS workflow: own Config,    #
-#   own DiyScript, own release tag (ax3000t-112m).         #
+#   own DiyScript, own release tag (ax3000t-112m-clean).         #
 ###########################################################
 
 name: xiaomi_ax3000t_112m
@@ -202,18 +202,17 @@ jobs:
         ./scripts/feeds update -a
         ./scripts/feeds install -a
 
-    # CACHE BRANCH RULE (2026-12-09, v11.9 fix): GitHub Actions cache is
+    # CACHE BRANCH RULE (2026-12-09, v12.2-clean): GitHub Actions cache is
     # scoped to the branch -- a run can only restore caches saved on the
-    # SAME branch (or the default branch). The old fixed key looked
-    # branch-independent but v11.7/v11.8/v11.9 each ran on a NEW branch,
-    # so every build was cold (restore finished in 0s, nothing found).
-    # RULE: all future 3000T versions MUST be built as commits on THIS
-    # branch (build/ax3000t-112m-20261208-v11.9). Never open a new branch
-    # per version, or the cache is lost and the build goes cold again.
+    # SAME branch (or the default branch). This branch
+    # (build/ax3000t-112m-20261209-v12.2-clean) is NEW, so the first build
+    # is COLD (no ccache/dl restore; expect ~4-5h). Later v12.2-clean
+    # rebuilds MUST be commits on THIS branch, never a new branch per
+    # version, or the cache is lost and the build goes cold again.
     # Keys below are unique per commit so each build SAVES a fresh entry
     # (a fixed key is immutable: only the first build on a branch would
     # ever save); restore-keys falls back to the latest entry on this
-    # branch, including the old fixed-key entry saved by the v11.9 run.
+    # branch.
     - name: Restore ccache (restores latest entry on this branch)
       uses: actions/cache/restore@v4
       with:
@@ -270,30 +269,18 @@ jobs:
         # Fail fast on silent defconfig drops of the promised feature
         # packages. A missing symbol must abort the build, not ship an
         # image missing a promised feature.
-        # v11.6 (2026-12-08): unzip + kmod-sched-bpf are REMOVED from
-        # this gate -- they are trial removals in the seed Config
-        # (slimming); ip6tables-nft is ADDED (v11.6 hygiene: Tailscale
-        # cleanup warning). kmod-sched-core stays (required).
-        # v11.7 (2026-12-08): iptables-nft ADDED alongside ip6tables-nft
-        # (not a replacement -- upstream PROVIDES only iptables).
-        # (2026-12-08 fix, run 47947911782: gate on ip6tables-nft, NOT
-        # the virtual name ip6tables -- upstream has no such package,
-        # only ip6tables-nft/-zz-legacy PROVIDE it, so there is no
-        # CONFIG_PACKAGE_ip6tables symbol and defconfig drops it.)
-        for pkg in luci-app-openclash luci-app-ramfree luci-app-firewall luci-base luci-compat dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-tun odhcpd-ipv6only odhcp6c firewall4 ip6tables-nft iptables-nft openssl-util coreutils-base64; do
+        # v12.2-clean (2026-12-09): required list is the clean package
+        # set (standard LuCI metapackage `luci`, feed tailscale daemon,
+        # upstream OpenClash 0.48.002). No ramfree, no custom panels.
+        for pkg in luci luci-app-openclash luci-app-firewall luci-base luci-compat tailscale dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-tun odhcpd-ipv6only odhcp6c firewall4 ip6tables-nft iptables-nft openssl-util coreutils-base64; do
           grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || { echo "ERROR: CONFIG_PACKAGE_${pkg} dropped by defconfig"; exit 1; }
         done
-        # v11.5 slimming round 2, reverse gate on the POST-defconfig .config
-        # (run 47743350624): the DiyScript seed gate only checks the seed
-        # file, so it cannot see a package defconfig RE-ADDS via a
-        # metapackage select -- CONFIG_PACKAGE_luci=y re-added
-        # luci-app-package-manager that way and the run only failed 5h
-        # later at the manifest gate. Fail here instead, in ~1 minute.
-        # (run 47786218677: the re-add came via default-settings
-        # DEPENDS:=+luci selecting the luci collection, not via the seed
-        # luci line; the DiyScript now patches that DEPENDS out.)
-        for pkg in ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn libwebsockets-full luci-app-package-manager luci-i18n-package-manager-zh-cn usteer umdns v2ray-geoip v2ray-geosite; do
-          if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} re-added by defconfig (removed 2026-12-07 slimming round 2)"; exit 1; fi
+        # v12.2-clean reverse gate on the POST-defconfig .config: none of
+        # the removed packages may be selected (a metapackage select or a
+        # stale seed line would re-add them silently). Fail here, in
+        # ~1 minute, not 5h later at the manifest gate.
+        for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-simple luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
+          if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} selected by defconfig (must not ship in v12.2-clean)"; exit 1; fi
         done
         # v11.2: do NOT gate on BUSYBOX_* symbols here. BUSYBOX_DEFAULT_*
         # symbols are promptless, so Kconfig drops any .config assignment
@@ -342,27 +329,20 @@ jobs:
         [ -n "$(ls -A bin/Firmware)" ] || { echo "ERROR: bin/Firmware is empty"; exit 1; }
         ls -la bin/Firmware/
         sha256sum bin/Firmware/*
-        # §1 gate (run 46808998137): the luci feed ships older versions of the
-        # three DiyScript-cloned packages; the DiyScript force-overwrites the
-        # feed copies with the pinned clones. Verify the SHIPPED manifest
-        # carries the pinned versions -- fail the run rather than uploading
-        # a silently-wrong image.
+        # v12.2-clean: the DiyScript clones official upstream OpenClash
+        # v0.48.002 and force-overwrites the luci feed's older 0.47.156
+        # copy. Verify the SHIPPED manifest carries 0.48.002 -- fail the
+        # run rather than uploading a silently-wrong image.
         MANIFEST=$(ls bin/Firmware/*ax3000t-112m-nmbm.manifest) || { echo "ERROR: no .manifest in bin/Firmware"; exit 1; }
-        grep -q '^luci-app-openclash - 0\.48\.002$' "$MANIFEST" || { echo "ERROR: shipped openclash is not pinned 0.48.002"; grep '^luci-app-openclash - ' "$MANIFEST" || true; exit 1; }
-        # v11.5: autoreboot is REMOVED (user decision 2026-12-07 10:22) --
-        # the manifest must NOT contain it. The old "shipped autoreboot
-        # is not pinned f8q8 1.0" gate is deleted with the package.
-        if grep -q '^luci-app-autoreboot - ' "$MANIFEST"; then echo "ERROR: autoreboot must not ship in v11.5"; exit 1; fi
-        # v11.5 slimming round 2 (2026-12-07 10:47, user decision): ttyd,
-        # luci-app-ttyd, libwebsockets-full, luci-app-package-manager,
-        # usteer, umdns, v2ray-geoip, v2ray-geosite are REMOVED -- the
-        # manifest must NOT contain any of them. (bash was in the original
-        # list but is RESTORED in v11.5 run 5: OpenClash needs it.)
-        for pkg in ttyd luci-app-ttyd libwebsockets-full luci-app-package-manager usteer umdns v2ray-geoip v2ray-geosite; do
-          if grep -q "^${pkg} - " "$MANIFEST"; then echo "ERROR: ${pkg} must not ship in v11.5 (slimming round 2)"; exit 1; fi
+        grep -q '^luci-app-openclash - 0\.48\.002$' "$MANIFEST" || { echo "ERROR: shipped openclash is not 0.48.002"; grep '^luci-app-openclash - ' "$MANIFEST" || true; exit 1; }
+        grep -q '^tailscale - ' "$MANIFEST" || { echo "ERROR: tailscale missing from shipped manifest"; exit 1; }
+        # v12.2-clean: none of the removed packages may ship. (Standard
+        # LuCI -- including luci-app-package-manager -- DOES ship; it is
+        # part of the clean build, not a removal.)
+        for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-simple luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
+          if grep -q "^${pkg} - " "$MANIFEST"; then echo "ERROR: ${pkg} must not ship in v12.2-clean"; exit 1; fi
         done
-        grep -q '^luci-app-ramfree - 1\.0' "$MANIFEST" || { echo "ERROR: shipped ramfree is not pinned sbwml 1.0"; grep '^luci-app-ramfree - ' "$MANIFEST" || true; exit 1; }
-        echo "shipped versions OK: openclash 0.48.002, ramfree 1.0 (autoreboot + slimming round 2 removed)"
+        echo "shipped versions OK: openclash 0.48.002, tailscale present, removed packages absent"
         # The sysupgrade product must be a .bin tar (kernel + root squashfs),
         # NOT a FIT .itb. Fail the run rather than uploading a wrong-format image.
         ls bin/Firmware/*squashfs-sysupgrade.bin >/dev/null || { echo "ERROR: no squashfs-sysupgrade.bin in bin/Firmware"; exit 1; }
@@ -391,7 +371,7 @@ jobs:
         repo_token: ${{ secrets.GITHUB_TOKEN }}
         file: openwrt/bin/Firmware/*
         file_glob: true
-        tag: ax3000t-112m
+        tag: ax3000t-112m-clean
         overwrite: true
 
     - name: Delete old Workflow Runs

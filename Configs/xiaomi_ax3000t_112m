@@ -1,400 +1,51 @@
 # Xiaomi Mi Router AX3000T (112M UBI with NMBM-Enabled layout) -- seed .config
 # for aliporcins/AutoBuild-Actions, workflow AutoBuild-xiaomi_ax3000t_112m.yml.
 # ImmortalWrt 24.10 (immortalwrt/immortalwrt:openwrt-24.10), mediatek/filogic,
-# new device xiaomi_mi-router-ax3000t-112m-nmbm (single UBI 112MB @ 0x600000,
+# device xiaomi_mi-router-ax3000t-112m-nmbm (single UBI 112MB @ 0x600000,
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
-# Package set = oc48022 (ImageBuilder, ImmortalWrt 24.10.7, 246 entries) + zram
-# (2 more, 2026-12-04) = 248 entries.
-# v12.0 CHANGES (2026-12-09, branch build/ax3000t-112m-20261208-v11.9):
-# - OpenClash core mv round-trip fixed (v11.9 fix insufficient,
-#   live-proven 2026-12-09): the init's do_run_file() moved the core dir
-#   between /etc and /tmp on every start (584 mv-back + 604 mv-away); the
-#   v11.9 584 guard ([ ! -d /etc/openclash/core ]) passed exactly because
-#   the move-away had just made /etc core "absent", so the 57MB core was
-#   rewritten into the 33.6MB overlay on every start (99% overlay after
-#   one restart; overlay core mtime Dec 8 10:09 = /rom mtime, proving
-#   mv/copy-up, not a download). Fix: EFFECTIVE_CORE selection at the top
-#   of do_run_file() -- prefer a runnable /tmp core (panel-updated),
-#   else the /rom-baked core in place via /etc, else fall through to the
-#   download logic; both core mv's deleted, meta_core_path set from
-#   EFFECTIVE_CORE. Panel core updates keep working (new core runs from
-#   /tmp, never written to overlay); /tmp is tmpfs so an updated core is
-#   lost on reboot and the baked version runs again (physical limit, do
-#   not try to persist it -- change the baked core by rebuilding).
-# - chmod guards: the 621 + 663 chmod 4755 calls now check
-#   `stat -c '%a'` first; calling chmod on a /rom file copies the whole
-#   57MB core into the overlay even when the perms are already right.
-#   chown stat guards (v11.9) and the /rom download insurance unchanged.
-# - sh: out of range fixed (6 errors on the 2026-12-09 restart): add_cron
-#   tested six uci options that do not exist in the baked config
-#   (geo/geosite/geoip/geoasn/chnr_auto_update, auto_restart) with
-#   [ "" -eq 1 ], which busybox ash reports as "sh: out of range".
-#   All numeric uci tests in add_cron now use `|| echo 0` (empty = 0,
-#   disabled, same outcome, no error); ipv6_enable gets the same
-#   fallback in get_config (hardening, same bug class).
-# - Firmware default small_flash_memory back to 1 (baked config +
-#   zz-openclash-tmpcore): Geo data (~28MB) lives in /tmp (tmpfs) and
-#   is symlinked from /etc, keeping the overlay clean. The tmpcore hook
-#   now sets '1' only when the option is absent/empty -- a kept-settings
-#   upgrade keeps the user's own value (v11.9's unconditional set to
-#   '0' is what forced the live router onto Branch A). The EFFECTIVE_CORE
-#   guard protects the core in either branch. DiyScript gates updated
-#   (EFFECTIVE_CORE present, /tmp preferred, core mv's absent, no forced
-#   meta_core_path, chmod perms guards, || echo 0 guards, drift bound
-#   init <= 90, core.sh <= 30).
-# - Nothing else changes: OpenClash 0.48.002 + mihomo v1.19.34,
-#   Tailscale 1.104.7, GeoIP.dat baked, base64/openssl-util, GeoSite
-#   slim + 3MB gate, LAN 192.168.3.1, hostname ax3000t all unchanged;
-#   sing-box stays removed; no turboacc.
-# v12.1 CHANGES (2026-12-09, branch build/ax3000t-112m-20261208-v11.9):
-# - Line-900 chown root cause (PROVEN by SSH deep inspection
-#   2026-12-09 16:42-16:47): the `stat` binary does NOT exist on the
-#   router (exit 127, no busybox stat applet; coreutils 9.7 ships no
-#   stat), so all 4 `stat -c` guards in the init script were dead and
-#   the line-900 chown fired on EVERY start, copying the whole 57MB
-#   /rom core into the overlay via overlayfs copy-up (overlay 6% ->
-#   84% after one start; upper file 755 proves chown, not chmod).
-#   Fix: the line-900 chown is DELETED (baked core is already
-#   root:root); the two remaining chmod 4755 guards (do_run_file
-#   not-executable branch + meta_core_path line) use a stat-free
-#   `ls -L` perms check instead of `stat -c '%a'`; the companion
-#   chown in the not-executable branch is also deleted. After this
-#   change the init contains ZERO `stat -c` invocations and ZERO
-#   `chown root:root` (DiyScript gates enforce both; note bare
-#   `grep -c stat` still counts 18 false positives -- status,
-#   check_core_status, conntrack, state, and the word "stat" in
-#   comments -- so the gate matches the `stat -c` command form).
-# - GeoSite.dat baked is now the FULL 4,356,022 B version (user's
-#   file, SHA256 3fee9b84efce1ef142974a18b48b9b12d2cf8ccb8017dd4ec16e3906bcb7da69),
-#   replacing the 2,173,602 B slim version that lacks geolocation-!cn
-#   (masque.yaml failed to start with "list geolocation-!cn not
-#   found"). Proven 2026-12-09 16:38: Clash started and routed
-#   geolocation-!cn traffic (youtube/github -> Korea node) with this
-#   file before the startup auto-update overwrote it with the 11.7MB
-#   upstream full version. Baking it removes the dependency on that
-#   auto-update; the 3MB panel-update gate stays (it now protects the
-#   baked 4.15MB file from being replaced by the ~10MB upstream file).
-# - "检查更新" guide popup: autoOpenGuide() in the OpenClash panel
-#   status.js never checked oc_guide_done, so clicking "跳过引导" did
-#   not stop the guide from auto-opening on every UI visit while the
-#   core was reported missing. One-line patch (DiyScript section 1b,
-#   item 11, applied to the pinned e553e82 clone at build time):
-#   return early when localStorage oc_guide_done === '1', mirroring
-#   the bubble logic at status.js:3406.
-# - Crontab uci-defaults: zz-openclash-tmpcore now idempotently merges
-#   the resolv-guard + dns-watchdog */5 lines into /etc/crontabs/root
-#   (grep before append), fixing the v11.9 kept-settings upgrade that
-#   restored the old crontab and wiped both lines (live-proven
-#   2026-12-09 12:12, restored by hand from /rom that day).
-# - Nothing else changes: OpenClash 0.48.002 + mihomo v1.19.34,
-#   Tailscale 1.104.7, LAN 192.168.3.1, hostname ax3000t, masque.yaml,
-#   subscriptions all unchanged; sing-box stays removed; no turboacc.
-# v11.9 CHANGES (2026-12-09, branch build/ax3000t-112m-20261208-v11.9):
-# - OpenClash clash_meta overlay rewrite fixed (root cause found
-#   2026-12-08 live + sandbox evidence): every start rewrote the 57MB
-#   core into the overlay, NOT because of the downloader -- the init
-#   script's unconditional `chown root:root "$CLASH"` in start_run_core()
-#   (line 861) follows the /etc/openclash/clash symlink onto the
-#   /rom-baked binary, and overlayfs copies the WHOLE lower-layer file
-#   up on any chown/chmod, even when the value does not change
-#   (sandbox kernel probe: same-value chown on a 5MB lower file
-#   immediately materialised a same-size upper copy). Fix: chown only
-#   when `stat -c '%u:%g'` is not already 0:0 (861 + the 619-620
-#   not-executable branch; the 658 chmod stays as-is, it only fires
-#   when the core is not executable). The 575-581 geo/ipset mv lines
-#   are untouched (fresh-boot no-ops, file-to-file, no nesting risk).
-# - Version comparison fixed (second cause): openclash_core.sh compared
-#   the binary's release version (v1.19.34) against the upstream
-#   core_version commit tag (alpha-gbc76c13) -- two different name
-#   spaces, never equal, so ANY call downloaded the core again. New
-#   version_is_newer() only downloads when both sides parse as semver
-#   and latest is strictly newer; an unparseable latest (commit tag)
-#   means "cannot establish newer", keep local. Local core missing
-#   (CORE_CV empty), a real newer semver, or an explicit
-#   DIRECT_CORE_URL still download exactly as before.
-# - Startup insurance: before the init 625 download gate, if the
-#   /rom-baked core exists and runs (`-v` exits 0), startup never
-#   downloads; the old gate survives as the elif fallback (no /rom
-#   core or it does not run). LuCI manual update paths (coreup /
-#   core_download / one_key_update / Oix login) call openclash_core.sh
-#   directly and are unaffected.
-# - 582 mv guard: the /tmp core is only restored when the /etc core
-#   dir is absent; otherwise mv targets the existing dir and rewrites
-#   the 57MB core into the overlay (busybox cross-device copy merges
-#   into the existing dir; GNU mv refuses noisily instead -- either
-#   way the unguarded mv must not run). DiyScript fail-fast gates
-#   added (overlay files present/executable/sh -n, guard greps, no
-#   bare chown, drift vs upstream package source: init <= 24,
-#   core.sh <= 30 changed lines).
-# - Nothing else changes: OpenClash 0.48.002 + mihomo v1.19.34,
-#   Tailscale 1.104.7, GeoIP.dat baked, base64/openssl-util, GeoSite
-#   slim 2,173,602 B + 3MB gate, LAN 192.168.3.1, hostname ax3000t
-#   all unchanged; sing-box stays removed; no turboacc.
-# v11.8 CHANGES (2026-12-08, branch build/ax3000t-112m-20261208-v11.8):
-# - DNS watchdog (new): /usr/bin/dns-watchdog + cron every 5 min.
-#   Live incident 2026-12-08: OpenClash rewrites the dnsmasq upstream
-#   to 127.0.0.1#7874 + noresolv=1 on start, but stopping Clash from
-#   the panel does NOT restore it -- dnsmasq keeps forwarding to the
-#   dead 7874 port and the whole network goes dark. The baked
-#   99-dns-fallback cannot help (it only adds the fallback upstreams
-#   at first boot; once OpenClash has rewritten the list, the
-#   fallbacks were never in it -- live check: server list held ONLY
-#   127.0.0.1#7874). The watchdog repairs exactly that state, and
-#   only when Clash is NOT running: drop 7874, noresolv back to 0,
-#   restore 223.5.5.5/223.6.6.6, restart dnsmasq. When Clash IS
-#   running, 7874 is correct and it does nothing. Dry-run mode
-#   (`dns-watchdog dry-run`) prints the planned actions without
-#   changing anything. v11.7 resolv-guard is untouched (it guards
-#   /etc/resolv.conf; this one guards the dnsmasq upstream).
-# - Tailscale remote access baked in (new uci-defaults
-#   99-tailscale-access): the two 2026-12-08 live fixes, so a fresh
-#   flash (no preserved config) has them by default -- (a) tailscale0
-#   added to the lan firewall zone (it was in NO zone, so inbound
-#   Tailscale traffic was dropped), (b) dropbear.main.Interface
-#   deleted (it pinned SSH to LAN, so SSH never answered on
-#   tailscale0). The hook finds the lan zone by name (no hardcoded
-#   index), is idempotent, and does not reload/restart anything
-#   (uci-defaults runs before firewall/dropbear start).
-# - Nothing else changes: OpenClash 0.48.002 + mihomo v1.19.34,
-#   Tailscale 1.104.7, GeoIP.dat baked, base64/openssl-util, GeoSite
-#   slim 2,173,602 B + 3MB gate, LAN 192.168.3.1, hostname ax3000t
-#   all unchanged; sing-box stays removed; no turboacc.
-# v11.7 CHANGES (2026-12-08, branch build/ax3000t-112m-20261208-v11.7):
-# - Tailscale init: TS_ACCEPT_DNS=false REMOVED (v11.6 deep audit +
-#   live ubus evidence: TS_ACCEPT_DNS is containerboot-only, tailscaled
-#   never reads it; the line clobbered TS_DEBUG_FIREWALL_MODE and
-#   crash-looped the daemon 2026-12-08 13:42-13:47). Correct post-flash
-#   step is `tailscale set --accept-dns=false` (writes the pref into
-#   tailscaled.state). DiyScript 5b now gates against re-adding it.
-# - odhcpd no longer disabled on every flash (99-defaults-off): this box
-#   is now the main router (PPPoE, LAN 192.168.3.1, wan_6 PD); odhcpd
-#   provides LAN IPv6/RA and must stay on.
-# - Tailscale default boot state OFF (99-tailscale-last-state default
-#   enabled 1 -> 0): matches the user decision "off by default, start
-#   manually". Kept-settings upgrades still follow the recorded
-#   settings.enabled (panel Start/Stop writes it).
-# - resolv.conf guard rewritten (v11.6 blind spot: [ -L ] is true for a
-#   dangling symlink, so a missing /tmp/resolv.conf was never repaired):
-#   new /usr/bin/resolv-guard (cron every 5 min) checks the target too
-#   and rebuilds it from /tmp/resolv.conf.auto or the fallback upstreams.
-# - Tailscale panel nft_block/unblock exact match (v11.6 deep audit):
-#   plain substring made 100.89.39.3 match an existing .34 and report
-#   failure + roll back the state file. Now boundary-checked.
-# - overwrite/default template aligned to IPv6 direction A
-#   (IPV6_ENABLE/IPV6_DNS/CHINA_IP6_ROUTE 0 -> 1, EN_MODE fake-ip-mix
-#   -> fake-ip). Inert unless a config_overwrite section is enabled.
-# - iptables-nft ADDED alongside ip6tables-nft (NOT a replacement:
-#   verified against upstream iptables Makefile, immortalwrt
-#   openwrt-24.10: iptables-nft PROVIDES only iptables, NOT ip6tables,
-#   so swapping would lose /usr/sbin/ip6tables and break the OpenClash
-#   IPv6 check. Both install together -- disjoint ALTERNATIVES, shared
-#   xtables-nft-multi. Safety net if the firewall mode ever falls back.)
-# - Tailscale panel gains a resource display (status section, same
-#   5-min cache): tailscaled RSS + CPU%, system available memory +
-#   Swap, clash_meta RSS when running, red warning when both run.
-#   Colours: available >40MB green / 20-40MB amber / <20MB red;
-#   tailscaled RSS <50MB green / 50-80MB amber / >80MB red;
-#   Swap <5MB green / 5-20MB amber / >20MB red.
-# - default.yaml: the `- geosite:fakeip-filter` reference removed
-#   (upstream Loyalsoldier geosite has no such category; upstream
-#   template bug, fy.yaml never triggered it).
-# - openclash_geo.sh: GeoSite updates now refuse files over 3MB
-#   (slim is 2,173,602 B; upstream full is ~10MB) so a panel "update"
-#   can no longer silently replace the slim version.
-# - sing-box stays removed; OpenClash 0.48.002 + mihomo v1.19.34,
-#   Tailscale 1.104.7, base64/openssl-util, GeoIP.dat baked,
-#   LAN 192.168.3.1 all unchanged; no turboacc.
-# v11.6 CHANGES (2026-12-08, branch build/ax3000t-112m-20261208-v11.6):
-# - ip6tables-nft + kmod-ip6tables ADDED (user-approved 2026-12-07 11:41):
-#   the Tailscale init cleanup warns `ip6tables` not found, and OpenClash
-#   IPv6 takeover has no rules to apply without it (its init checks
-#   `ip6tables -t mangle -L` before enabling IPv6 DNS). nftables stays
-#   the firewall mode; IPv4 iptables was NOT added in v11.6 -- it was
-#   added in v11.7 (see v11.7 header: iptables-nft alongside ip6tables-nft).
-# - Tailscale DNS fight fix (2026-12-08 00:59-01:06 live incident):
-#   [v11.7 CORRECTION: the "TS_ACCEPT_DNS=false in the init" claim was
-#   wrong -- see v11.7 header. The real v11.6 improvement is the cron
-#   DNS guard restoring the symlink instead of writing fixed servers
-#   (the old form fought directManager and the node went offline after
-#   advertising an exit node). Correct post-flash step is
-#   `tailscale set --accept-dns=false`.]
-#   dnsmasq fixed upstream already covered by 99-dns-fallback
-#   (223.5.5.5/223.6.6.6). Panel login already passed --accept-dns=false
-#   since v11.
-# - Tailscale panel 0.5.0 crash fix: trim() now returns a single value
-#   (outer parens); the old two-value return made tonumber() take the
-#   gsub count as the number base whenever /tmp/tailscale-status.ts
-#   existed ("bad argument #2 to 'tonumber' (base out of range)").
-# - IPv6 default policy, direction A (user-approved 2026-12-07 11:41):
-#   Clash takes over IPv6 (domestic direct, foreign via proxy), NOT
-#   turning off LAN IPv6. Baked into /etc/config/openclash
-#   (ipv6_enable=1, ipv6_mode=0 TProxy, ipv6_dns=1,
-#   china_ip6_route=1) + the 99-openclash-ipv6-a first-boot hook
-#   (covers kept-settings sysupgrades).
-# - GeoSite.dat SLIM baked in (CN+GFW only, 2,173,602 B, SHA 4ca2ec6c...):
-#   fy.yaml only references the cn and gfw lists; saves 7,925,150 B of
-#   squashfs vs the 10MB full version. If the subscription ever
-#   references other geosite lists, regenerate with geosite_slim.py first
-#   (see openwrt-build/geosite-slim/README.md) or Clash will delete the
-#   file and re-download.
-# - zram tuning (user-approved 2026-12-07 11:41): compression lzo -> zstd
-#   and device size 117MB (RAM/2048 default) -> 256MB, via the
-#   99-zram-tune first-boot hook (system.@system[0].zram_comp_algo /
-#   zram_size_mb). The zram init only applies an algorithm the kernel
-#   lists, so if this kernel has no zstd it safely stays on lzo and
-#   only the size increase applies.
-# - Trial removals (user-approved 2026-12-07 11:41; defconfig re-adds
-#   anything genuinely depended on, so a removal that does not stick is
-#   reported, not fatal): unzip, libopenssl-legacy, kmod-sched-bpf,
-#   kmod-sched-flower, rpcd-mod-rrdns, kmod-crypto-des, kmod-crypto-md5.
-#   unzip + kmod-sched-bpf are also removed from the workflow's
-#   required-package gate (they were listed there).
-# - clash_meta (57MB) is ALREADY in /rom, not /tmp (verified 2026-12-07):
-#   the v11.6 list item "don't put the core in /tmp" is already satisfied,
-#   no change.
-# - luci-app-turboacc is NOT added (user refused 2026-12-08 00:34).
-# - sing-box stays removed (v11.5 Clash-only); OpenClash 0.48.002 +
-#   mihomo v1.19.34, Tailscale 1.104.7, base64/openssl-util, GeoIP.dat
-#   baked, LAN 192.168.3.1 all unchanged.
-# v11.5-clashonly CHANGES (2026-12-07, branch build/ax3000t-112m-20261207-v11.5-clashonly):
-# - Clash-only variant (user decision 2026-12-07 09:51 "出固件"): sing-box
-#   is REMOVED from the image entirely -- binary, LuCI panel, config,
-#   geo data, drift-watch cron, sub-refresh helper, keep.d, and the
-#   99-warp-handshake-route hook (it existed only for the sing-box TUN
-#   rule 9001). The DiyScript carries reverse gates: any sing-box file
-#   left in the overlay/tree/crontab fails the build. 9090 now belongs
-#   to OpenClash alone (the sing-box clash_api clash on 9090 is gone).
-# - Tailscale panel 0.4.3 -> 0.5.0: status no longer calls
-#   `tailscale status` on every page load (8.31s on this box). A cron
-#   refreshes /tmp/tailscale-status.json every 5 minutes and the panel
-#   reads the cache; a "刷新状态" button re-runs the fetch on demand,
-#   and a "去官网管理设备" button links to
-#   https://login.tailscale.com/admin/machines (approved 2026-12-07 08:03).
-# - OpenClash authentication OFF by default (2026-12-07 09:18 live
-#   incident: UCI openclash.@authentication[0] enabled=1 made the init
-#   inject `authentication: - Clash:<password>` into the runtime config
-#   and every proxied request came back 407). The firmware config now
-#   carries an explicit disabled authentication section, and the
-#   99-openclash-auth-off first-boot hook forces it off again (covers
-#   kept-settings sysupgrades that preserve the old enabled=1).
-# - Autoreboot REMOVED (user decision 2026-12-07 10:22, LuCI screenshot:
-#   the "定时重启" page renders empty -- "此区域暂无内容" -- and the user
-#   asked to drop it). CONFIG_PACKAGE_luci-app-autoreboot is gone from
-#   the list below, Files-ax3000t-112m/etc/config/autoreboot is deleted,
-#   and the DiyScript + workflow carry reverse gates (any autoreboot
-#   file/symbol surviving fails the build). Channel analysis ("信道分析")
-#   was also asked about the same minute: it is NOT a package -- it is
-# - Slimming round 2 (2026-12-07 10:47, user decision "按你的建议，先停掉，
-#   然后去拿掉" + "固件你再深入查查，还有没有漏的"): removed ttyd +
-#   libwebsockets-full (web terminal; user uses SSH), luci-app-package-manager
-#   (packages via opkg CLI), usteer (split 2.4G/5G SSIDs, band steering
-#   does nothing), umdns (mDNS; all devices share one subnet, discovery
-#   does not need the router). bash was in the original removal list but
-#   is RESTORED in v11.5 run 5 (2026-12-07): luci-app-openclash DEPENDS
-#   on +bash and 12/25 of its scripts are #!/bin/bash, so defconfig
-#   re-adds it and the manifest gate would fail -- see
-#   v115-evidence/REPORT.md.
-#   Deep audit also found v2ray-geoip + v2ray-geosite are dead weight now
-#   that sing-box is gone: they install GeoIP.dat/GeoSite.dat to
-#   /usr/share/v2ray/, which nothing reads (mihomo uses /etc/openclash/;
-#   the yaml configs carry no explicit geoip path). Removing them drops
-#   the duplicated ~26MB of geo databases from the image.
-#   FOLLOW-UP (run 47743350624, 2026-12-07): deleting only the
-#   luci-app-package-manager line did NOT drop it -- CONFIG_PACKAGE_luci=y
-#   (the luci metapackage) force-selects it (immortalwrt/luci
-#   openwrt-24.10 collections/luci/Makefile: LUCI_DEPENDS =
-#   +luci-light +luci-app-package-manager), so defconfig re-added it and
-#   the Checkout Firmware manifest gate failed the run. Fix: drop the
-#   luci metapackage line as well; every other constituent is already
-#   listed individually below (luci-light + its 8 deps: luci-proto-ipv6,
-#   luci-app-firewall, luci-mod-admin-full, luci-proto-ppp,
-#   luci-theme-bootstrap, rpcd-mod-rrdns, uhttpd, uhttpd-mod-ubus).
-#   FOLLOW-UP 2 (run 47786218677, 2026-12-07): dropping the luci line
-#   was NOT enough either -- defconfig still re-added
-#   luci-app-package-manager and the workflow's new post-defconfig
-#   reverse gate failed the run in ~1 min. True selector:
-#   default-settings (seed-selected) has DEPENDS:=+luci, and OpenWrt
-#   turns a `+dep` into a Kconfig `select`, so default-settings selects
-#   the luci collection, which selects luci-app-package-manager. A
-#   `.config` `=n` cannot stop a select, so the DiyScript now patches
-#   package/emortal/default-settings/Makefile to drop `+luci` (its
-#   99-default-settings script only uses uci/dnsmasq/ip-symlink, no LuCI
-#   runtime need; LuCI still ships via luci-light + mods below).
-#   the built-in LuCI wireless survey tab (iwinfo-driven, part of base
-#   LuCI), so there is nothing to remove for it; iwinfo stays because
-#   the whole WiFi management UI depends on it.
-# - UNCHANGED from v11.4: OpenClash 0.48.002 + mihomo v1.19.34 stable
-#   (DiyScript §5 pin, byte-verified), Direct-ROM (small_flash_memory=0),
-#   Tailscale 1.104.7 static, base64 / openssl-util (v11.2),
-#   ramfree. Package list below is v11.4 minus luci-app-autoreboot
-#   (one line) -- defconfig cannot drop anything new.
-# v11.4-clash CHANGES (2026-12-07, branch build/ax3000t-112m-20261206-v11.4-clash):
-# - Dual-proxy variant. User decision 2026-12-07 00:04: one firmware
-#   with only Clash + Tailscale; v11.3 (sing-box-only) CANCELLED
-#   2026-12-07 00:20 by user -- this is now the ONLY 3000T firmware.
-#   2026-12-07 00:32 user decision: sing-box is BACK in this variant
-#   (per the 2026-12-06 rule: both Clash and sing-box ship, only one
-#   runs at a time). So this is Clash + sing-box + Tailscale.
-# - REMOVED to slim the 112m image (same list as v11.3, EXCEPT OpenClash
-#   and sing-box stay): TOTP second factor (luci-app-totp), bandwidth
-#   monitor (nlbwmon + luci-app-nlbwmon), Wake-on-LAN (etherwake +
-#   luci-app-wol), UPnP (miniupnpd-nftables + luci-app-upnp), Cloudflare
-#   Zero Trust tunnel (cloudflared + luci-app-cloudflared), and their
-#   luci-i18n-*-zh-cn packs.
-# - KEPT: OpenClash (luci-app-openclash 0.48.002 + mihomo v1.19.34 +
-#   GeoSite/Country.mmdb + ipsets + keep.d + first-boot hooks), sing-box
-#   (lx.41 binary + panel + geo data + drift-watch cron + keep.d),
-#   Tailscale (+ panel), base64 / openssl-util (v11.2), autoreboot,
-#   ramfree.
-#   No channel-analysis package was ever in this config (nothing to
-#   remove for it). 99-warp-handshake-route stays (harmless without WARP);
-#   proxy-switch stays (OpenClash-only since oc48011).
-# - Direct-ROM (2026-12-07, user decision 00:20): OpenClash reads the
-#   57MB core + GeoSite.dat + Country.mmdb + ipsets straight from /rom
-#   (small_flash_memory=0; zz-openclash-tmpcore repoints any stale
-#   /tmp symlinks at /rom and strips the old rc.local copy hook).
-#   Live-proven 2026-12-07 00:18: GeoIP(cn) DIRECT works, LAN clients
-#   route via HK node, /tmp/etc/openclash/ drops 64.9MB -> 16KB.
-#   Trade-off: panel core updates can't fit the 17.9MB overlay; the
-#   core is pinned in firmware (mihomo v1.19.34, DiyScript §5).
-# - Mihomo v1.19.34 stable (2026-11-27, linux-arm64; replaces the
-#   Prerelease-Alpha 8800161 pin; .gz SHA256 + binary SHA256/size
-#   verified locally 2026-12-07 from the GitHub asset before pinning).
-# - The DiyScript OpenClash clone + mihomo download stay UNCONDITIONAL
-#   (v11.2 behaviour); the v11.3 config-gating was NOT carried over.
-#   The workflow defconfig gate + manifest check keep luci-app-openclash.
-# v4 CHANGES (2026-12-04, branch build/ax3000t-112m-20261204-v4):
-# - luci-app-tailscale-simple 0.2.0: restart button, title without
-#   "极简", node table, "最后在线" column (JSON last-seen), status dots,
-#   admin link for subnet routes, login link only when logged out.
-# - Tailscale daemon 1.80.3 -> 1.104.7 static binary (DiyScript §5
-#   downloads the official arm64 tarball; the 24.10 feed Go is 1.23
-#   but 1.104.x needs Go 1.27, so it cannot be built from source).
-# - Clash core is mihomo v1.19.34 stable (2026-12-07 user decision:
-#   latest stable; replaces the Prerelease-Alpha pin). It is baked
-#   into the image (/rom) by the DiyScript; the slim keep.d + the
-#   zz-fix-openclash-keepd first-boot script keep it OUT of the
-#   sysupgrade backup and drop any stale overlay copy, so the 28MB
-#   overlay is no longer filled by the 57MB core (2026-12-04 user
-#   report: overlay 99% full, core update failed No space left).
-# zram ADDED 2026-12-04 (kmod-zram + zram-swap; 256MB box, memory was
-# critical -- ruby alloc rejected 2026-12-04; zram-swap defaults give
-# ~117MB compressed swap (ram/2048), lzo, no extra config needed).
-# luci-app-totp ADDED 2026-12-03 (user decision; vendored package in repo
-# under package/luci-app-totp/, Lua LuCI -- works on ImmortalWrt 24.10
-# natively; the DiyScript copies it into the tree when selected).
-# Tailscale + cloudflared ADDED 2026-12-03 (user decision; this box may
-# become the main router at the other house). Tailscale panel is a
-# HANDWRITTEN minimal Lua package (luci-app-tailscale-simple, vendored in
-# repo under package/luci-app-tailscale-simple/) -- 2026-12-03 user
-# decision. No luci-app-tailscale* exists in the openwrt-24.10 /
-# immortalwrt-24.10 feeds, and luci-app-tailscale-community is ucode-only
-# (never had a Lua version), so a minimal panel was hand-written instead.
-# The mihomo core is NOT a feed package: it is downloaded hash-verified
-# at build time by the DiyScript (v11.5: sing-box is gone, so the mihomo
-# core is the only build-time binary download besides Tailscale).
-# luci-app-openclash / luci-app-autoreboot / luci-app-ramfree are NOT in the
-# official feeds either; the DiyScript clones them at pinned commits.
+#
+# v12.2-clean (2026-12-09, branch build/ax3000t-112m-20261209-v12.2-clean):
+# CLEAN BUILD, built from pristine ImmortalWrt 24.10 source. NOT based on
+# v12.1: no Files-ax3000t-112m overlay, no custom uci-defaults, no rc.local
+# hooks, no /tmp symlink scheme, no baked mihomo core, no baked Geo files,
+# no vendored packages, no DiyScript content patches. Only the package
+# list below is added to the pristine source, plus the 112m device
+# definition itself (DTS + filogic.mk entry, written by the DiyScript --
+# upstream ImmortalWrt 24.10 has no 112m-nmbm profile; without it there
+# is no target to build).
+#
+# Package set: base system + standard LuCI (CONFIG_PACKAGE_luci=y, the
+# full metapackage including luci-app-package-manager) + Chinese
+# (default-settings-chn, CONFIG_LUCI_LANG_zh_Hans=y) + OpenClash
+# (luci-app-openclash, official immortalwrt luci feed, 0.47.156, used
+# as-is) + Tailscale daemon (tailscale, official packages feed, 1.80.3,
+# used as-is) + router essentials (wireless drivers, PPPoE, firewall4,
+# dnsmasq-full, openssl-util + coreutils-base64 for the OpenClash
+# subscription decode path).
+#
+# What is NOT in this build (deliberately):
+# - sing-box, daed, AdGuardHome, PassWall, UPnP, bandwidth monitor,
+#   Cloudflare tunnel, autoreboot, usteer, umdns, ttyd, v2ray-geoip /
+#   v2ray-geosite, luci-app-ramfree, luci-app-tailscale-simple,
+#   luci-app-totp -- none of these are selected (workflow reverse-gates
+#   fail the build if any of them survives defconfig).
+# - NO Tailscale LuCI panel: luci-app-tailscale does NOT exist in the
+#   immortalwrt-24.10 or openwrt-24.10 luci feeds (verified 404 on both,
+#   branches openwrt-24.10 and master, 2026-12-09), and neither does
+#   luci-app-tailscale-community. This build ships the tailscale daemon
+#   only; manage it via SSH (`tailscale up`, `tailscale status`).
+# - NO baked mihomo core and NO baked Geo files: stock OpenClash
+#   downloads the core on first run (System -> OpenClash -> update);
+#   Geo data is downloaded by OpenClash itself on start.
+#
+# Defaults after flashing (pristine ImmortalWrt, no customisation):
+# LAN 192.168.1.1, hostname OpenWrt, WiFi OFF by default. To reach LuCI
+# after flashing, set a PC to a 192.168.1.x static address, open
+# http://192.168.1.1, then change LAN to 192.168.3.1 (Tongda network)
+# and hostname to ax3000t in LuCI (Network -> Interfaces / System).
+# The v12.1 router currently runs 192.168.3.1; this clean build does
+# NOT carry that address over (no custom scripts by design).
+#
 CONFIG_TARGET_mediatek=y
 CONFIG_TARGET_mediatek_filogic=y
 CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-112m-nmbm=y
@@ -592,18 +243,13 @@ CONFIG_PACKAGE_libuv1=y
 CONFIG_PACKAGE_libyaml=y
 CONFIG_PACKAGE_logd=y
 CONFIG_PACKAGE_lua=y
-# NOTE: no CONFIG_PACKAGE_luci=y -- the luci metapackage selects
-# luci-app-package-manager (removed in slimming round 2, run 47743350624);
-# all other constituents are listed individually below.
+CONFIG_PACKAGE_luci=y
 CONFIG_PACKAGE_luci-app-firewall=y
 CONFIG_PACKAGE_luci-app-openclash=y
-CONFIG_PACKAGE_luci-app-ramfree=y
-CONFIG_PACKAGE_luci-app-tailscale-simple=y
 CONFIG_PACKAGE_luci-base=y
 CONFIG_PACKAGE_luci-compat=y
 CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
 CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
-CONFIG_PACKAGE_luci-i18n-ramfree-zh-cn=y
 CONFIG_PACKAGE_luci-lib-base=y
 CONFIG_PACKAGE_luci-lib-chartjs=y
 CONFIG_PACKAGE_luci-lib-ip=y
@@ -673,7 +319,3 @@ CONFIG_PACKAGE_zlib=y
 CONFIG_PACKAGE_zoneinfo-asia=y
 CONFIG_PACKAGE_zram-swap=y
 
-# Explicitly excluded in the oc48022 ImageBuilder package list (-prefix):
-# CONFIG_PACKAGE_block-mount is not set
-# CONFIG_PACKAGE_kmod-nf-nathelper is not set
-# CONFIG_PACKAGE_kmod-nf-nathelper-extra is not set
