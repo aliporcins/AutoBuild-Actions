@@ -86,7 +86,6 @@ cp -a /tmp/openclash-src/luci-app-openclash package/luci-app-openclash
 [ -d package/luci-app-openclash ] || { echo "ERROR: luci-app-openclash missing from tree"; exit 1; }
 grep -q 'PKG_NAME:=luci-app-openclash' package/luci-app-openclash/Makefile || { echo "ERROR: luci-app-openclash Makefile does not look like OpenClash"; exit 1; }
 grep -q 'PKG_VERSION:=0.48.002' package/luci-app-openclash/Makefile || { echo "ERROR: luci-app-openclash is not 0.48.002 (upstream moved?)"; exit 1; }
-overwrite_feed_copy luci-app-openclash 'PKG_VERSION:=0.48.002'
 echo "openclash OK: vernesong/OpenClash v0.48.002 (official release tag, unmodified)"
 
 # ---------------------------------------------------------------- 1b. OpenClash guide auto-open fix (user-requested)
@@ -110,6 +109,21 @@ print('status.js guide fix OK')
 PYEOF
 grep -q 'return; // disabled: guide no longer auto-opens (v12.2-clean)' "$STATUS_JS" || { echo "ERROR: status.js guide fix missing after patch"; exit 1; }
 echo "status.js OK: autoOpenGuide() returns immediately (guide no longer auto-opens)"
+# Feed sync MUST come AFTER the patch (run 48325685258 lesson): the build
+# compiles feeds/luci/applications/luci-app-openclash, not package/. If
+# the feed copy is overwritten before the patch, it keeps the UNPATCHED
+# status.js and the guide fix silently never ships (the package/-only
+# self-check above passes while the firmware lacks the fix). Overwrite
+# the feed copies with the PATCHED tree, then verify the fix in EVERY
+# feed copy, not just package/.
+overwrite_feed_copy luci-app-openclash 'PKG_VERSION:=0.48.002'
+FEED_FIXED=0
+for d in $(find feeds -type d -name luci-app-openclash 2>/dev/null || true); do
+	FEED_FIXED=$((FEED_FIXED+1))
+	grep -q 'return; // disabled: guide no longer auto-opens (v12.2-clean)' "$d/root/www/luci-static/resources/openclash/js/status.js" || { echo "ERROR: status.js guide fix missing in feed copy $d (build would ship unpatched UI)"; exit 1; }
+done
+[ "$FEED_FIXED" -ge 1 ] || { echo "ERROR: no feed copy of luci-app-openclash found after overwrite (build path unknown)"; exit 1; }
+echo "feed status.js OK: guide fix present in package/ + all $FEED_FIXED feed copie(s)"
 
 # ---------------------------------------------------------------- 2. DTS + filogic.mk
 # The stock DTS chain is: mt7981b-xiaomi-mi-router-ax3000t.dts includes
