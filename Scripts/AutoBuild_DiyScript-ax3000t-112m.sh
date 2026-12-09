@@ -144,8 +144,8 @@ PYEOF
 echo "openclash default.yaml OK: fakeip-filter reference removed"
 
 # (item 10) openclash_geo.sh: GeoSite updates must refuse files over
-# 3MB (slim is 2,173,602 B; upstream full is ~10MB) so a panel "update"
-# can no longer silently replace the slim version with the full one.
+# 3MB (baked is 4,356,022 B; upstream full is ~10MB) so a panel "update"
+# can no longer silently replace the baked version with the full one.
 # New elif sits between the min-size check and the success branch, and
 # only fires for type=geosite (GeoIP/ASN/MMDB updates are unaffected).
 GEO_SH="$OC_ROOT/usr/share/openclash/openclash_geo.sh"
@@ -160,7 +160,7 @@ anchor = '''      elif [ $(du -b "/tmp/$tmpfile" 2>/dev/null | awk '{print $1}' 
 '''
 assert src.count(anchor) == 1, 'openclash_geo.sh min-size elif block count != 1'
 gate = anchor + '''      elif [ "$type" = "geosite" ] && [ $(du -b "/tmp/$tmpfile" 2>/dev/null | awk '{print $1}' || echo "$min_size") -gt 3145728 ]; then
-         LOG_OUT "【$name】Download Failed: GeoSite.dat too large (> 3MB, slim is 2,173,602 B) -- refusing to replace the slim version..."
+         LOG_OUT "【$name】Download Failed: GeoSite.dat too large (> 3MB, baked is 4,356,022 B) -- refusing to replace the baked version..."
          rm -rf "/tmp/$tmpfile"
 '''
 src = src.replace(anchor, gate, 1)
@@ -169,6 +169,39 @@ print('openclash_geo.sh patch OK')
 PYEOF
 grep -q '3145728' "$GEO_SH" || { echo "ERROR: openclash_geo.sh GeoSite size gate missing after patch"; exit 1; }
 echo "openclash_geo.sh OK: GeoSite size gate (3MB) added"
+
+# (item 11) status.js: autoOpenGuide() must respect oc_guide_done (v12.1).
+# The new-user guide auto-opens on every UI visit while the core is
+# reported missing, and it never checks oc_guide_done (set to '1' by
+# Guide.close() when the user clicks Skip) -- so "跳过引导" does not stop
+# it (live-proven 2026-12-09: the 2/6 guide reappeared on every UI open
+# even after Clash was running). One-line fix, mirroring the bubble
+# logic at status.js:3406 which does check oc_guide_done.
+# Note: the panel JS is NOT in this repo's Files- tree -- it ships from
+# the pinned upstream OpenClash clone, so it is patched here at build
+# time, same pattern as items 9/10 above. Fail fast on anchor drift.
+STATUS_JS="$OC_ROOT/www/luci-static/resources/openclash/js/status.js"
+[ -f "$STATUS_JS" ] || { echo "ERROR: OpenClash status.js missing (pinned tree moved?)"; exit 1; }
+python3 - "$STATUS_JS" <<'PYEOF' || { echo "ERROR: status.js autoOpenGuide patch failed"; exit 1; }
+import sys
+path = sys.argv[1]
+src = open(path).read()
+anchor = '''    function autoOpenGuide() {
+        if (autoGuideChecked || coreMissing !== true || !ConfigFileManager.configListLoaded) return;
+        autoGuideChecked = true;
+        if (localStorage.getItem('oc_guide_autostart') === '0') return;
+        openGuide(ConfigFileManager.configList.length > 0);
+    }
+'''
+assert src.count(anchor) == 1, 'autoOpenGuide anchor count != 1 (expected exactly 1)'
+fixed = anchor.replace("        if (localStorage.getItem('oc_guide_autostart') === '0') return;\n",
+                       "        if (localStorage.getItem('oc_guide_done') === '1') return;\n        if (localStorage.getItem('oc_guide_autostart') === '0') return;\n", 1)
+src = src.replace(anchor, fixed, 1)
+open(path, 'w').write(src)
+print('status.js patch OK')
+PYEOF
+grep -q "localStorage.getItem('oc_guide_done') === '1') return;" "$STATUS_JS" || { echo "ERROR: status.js autoOpenGuide patch missing after patch"; exit 1; }
+echo "openclash status.js OK: autoOpenGuide respects oc_guide_done (v12.1)"
 
 overwrite_feed_copy luci-app-openclash 'PKG_VERSION:=0.48.002'
 
@@ -455,13 +488,15 @@ grep -q "openclash.@authentication\[0\].enabled='0'" files/etc/uci-defaults/99-o
 for f in etc/openclash/GeoSite.dat etc/openclash/GeoIP.dat etc/openclash/Country.mmdb; do
 	[ -s "files/$f" ] || { echo "ERROR: overlay file empty: $f"; exit 1; }
 done
-# v11.6: GeoSite.dat must be the SLIM version (CN+GFW only, 2,173,602 B)
-# -- the full 10MB version wastes 7.5MB of squashfs on this 112MB image.
-# If the subscription ever references other geosite lists, regenerate the
-# slim file with geosite_slim.py and update the SHA below (see
-# openwrt-build/geosite-slim/README.md).
-[ "$(wc -c < files/etc/openclash/GeoSite.dat)" -eq 2173602 ] || { echo "ERROR: GeoSite.dat size changed (expected slim 2173602)"; exit 1; }
-echo "4ca2ec6c2fdea20bae870d186995261d670f48b75e0e0df8486bf09ea87afb48  files/etc/openclash/GeoSite.dat" | sha256sum -c - || { echo "ERROR: GeoSite.dat SHA256 mismatch (expected slim)"; exit 1; }
+# v12.1: GeoSite.dat is the FULL 4,356,022 B version (user's file,
+# SHA256 3fee9b84...), proven 2026-12-09 to load geolocation-!cn
+# correctly (the 2,173,602 B slim version lacks that category, so
+# masque.yaml failed to start with "list geolocation-!cn not found").
+# It costs ~2MB more squashfs than the slim version, but it removes
+# the dependency on the startup auto-update (which kept overwriting
+# the user's file with the 11.7MB upstream full version).
+[ "$(wc -c < files/etc/openclash/GeoSite.dat)" -eq 4356022 ] || { echo "ERROR: GeoSite.dat size changed (expected full 4356022)"; exit 1; }
+echo "3fee9b84efce1ef142974a18b48b9b12d2cf8ccb8017dd4ec16e3906bcb7da69  files/etc/openclash/GeoSite.dat" | sha256sum -c - || { echo "ERROR: GeoSite.dat SHA256 mismatch (expected full 4.15MB)"; exit 1; }
 grep -q "192.168.3.1" files/etc/uci-defaults/99-ax3000t-addr || { echo "ERROR: 99-ax3000t-addr missing LAN 192.168.3.1"; exit 1; }
 grep -q "192.168.3.1" files/etc/board.d/03_ax3000t_defaults || { echo "ERROR: board.d defaults missing LAN 192.168.3.1"; exit 1; }
 # Tailscale last state (2026-12-05): sysupgrade.conf must list the
@@ -515,11 +550,11 @@ grep -Fq "/etc/init.d/dnsmasq restart" files/usr/bin/dns-watchdog || { echo "ERR
 grep -Fq "dry-run" files/usr/bin/dns-watchdog || { echo "ERROR: dns-watchdog missing dry-run mode"; exit 1; }
 # OpenClash v12.0 (2026-12-09): small_flash_memory=1, Geo data in /tmp,
 # core runs from /rom in place (EFFECTIVE_CORE, never moved).
-# GeoSite.dat (11.7MB) + GeoIP.dat (16MB) + Country.mmdb + ipsets are
-# baked into /rom (squashfs) and moved to /tmp (tmpfs) on start by
-# do_run_file() Branch B (small_flash_memory=1), then symlinked from
-# /etc -- the 33.6MB overlay cannot hold them. GeoIP.dat is baked in
-# because mihomo fatals on startup when it can't download it
+# GeoSite.dat (4,356,022 B baked full, v12.1) + GeoIP.dat (16MB) +
+# Country.mmdb + ipsets are baked into /rom (squashfs) and moved to /tmp
+# (tmpfs) on start by do_run_file() Branch B (small_flash_memory=1), then
+# symlinked from /etc -- the 33.6MB overlay cannot hold them. GeoIP.dat
+# is baked in because mihomo fatals on startup when it can't download it
 # ("can't initial GeoIP", cdn.jsdelivr.net reset by GFW, live-proven
 # 2026-12-07 10:00). The 57MB core is NOT copied anywhere: do_run_file()
 # picks EFFECTIVE_CORE (a runnable /tmp core first, else the /rom-baked
@@ -528,6 +563,11 @@ grep -Fq "dry-run" files/usr/bin/dns-watchdog || { echo "ERROR: dns-watchdog mis
 grep -q "option small_flash_memory '1'" files/etc/config/openclash || { echo "ERROR: v12.0 baked openclash config must set small_flash_memory '1'"; exit 1; }
 grep -q "uci set openclash.config.small_flash_memory='1'" files/etc/uci-defaults/zz-openclash-tmpcore || { echo "ERROR: v12.0 zz-openclash-tmpcore must set small_flash_memory='1'"; exit 1; }
 grep -q "small-flash default (v12.0)" files/etc/uci-defaults/zz-openclash-tmpcore || { echo "ERROR: v12.0 zz-openclash-tmpcore missing v12.0 marker"; exit 1; }
+# v12.1: the crontab merge must be idempotent (grep before append) and
+# cover both DNS-guard jobs, or a kept-settings upgrade wipes them again
+# (live-proven 2026-12-09 12:12, v11.9 flash).
+grep -Fq "grep -Fq '/usr/bin/resolv-guard' /etc/crontabs/root" files/etc/uci-defaults/zz-openclash-tmpcore || { echo "ERROR: v12.1 zz-openclash-tmpcore missing idempotent resolv-guard merge"; exit 1; }
+grep -Fq "grep -Fq '/usr/bin/dns-watchdog' /etc/crontabs/root" files/etc/uci-defaults/zz-openclash-tmpcore || { echo "ERROR: v12.1 zz-openclash-tmpcore missing idempotent dns-watchdog merge"; exit 1; }
 # v12.0 gates (blocking): the hook must not contain a real copy
 # command from /rom to /tmp, must not carry the old tmpcopy marker,
 # and must not set small_flash_memory='0' (v11.9 direct-ROM) or
@@ -607,7 +647,14 @@ echo "clash_meta OK: mihomo v1.19.34, 57344126 B, aarch64 ELF, SHA256 verified"
 [ -x files/usr/share/openclash/openclash_core.sh ] || { echo "ERROR: v12.0 overlay openclash_core.sh not executable"; exit 1; }
 sh -n files/etc/init.d/openclash || { echo "ERROR: v12.0 overlay init.d/openclash fails sh -n"; exit 1; }
 sh -n files/usr/share/openclash/openclash_core.sh || { echo "ERROR: v12.0 overlay openclash_core.sh fails sh -n"; exit 1; }
-[ "$(grep -c "stat -c '%u:%g'" files/etc/init.d/openclash || true)" -eq 2 ] || { echo "ERROR: v12.0 init must contain exactly 2 stat guards (chown)"; exit 1; }
+# v12.1: the `stat` binary does not exist on the router (exit 127), so
+# any stat-based guard is dead and always fires its chmod/chown -- which
+# copies the whole 57MB /rom core into the overlay (live-proven
+# 2026-12-09, overlay 6% -> 84%). The init must not invoke `stat` at
+# all. (Note: grep -c "stat" alone counts 13+ false positives -- words
+# like status, check_core_status, conntrack, state -- so the gate
+# matches the `stat -c` command invocation specifically.)
+[ "$(grep -c "stat -c" files/etc/init.d/openclash || true)" -eq 0 ] || { echo "ERROR: v12.1 init must not invoke the stat command (stat binary missing on router; stat-based guards are dead)"; exit 1; }
 # v12.0 EFFECTIVE_CORE gates (blocking): the init must pick the core without
 # moving it -- prefer a runnable /tmp core (panel-updated), else the /rom
 # core in place. Both core mv's must be gone, and meta_core_path must never
@@ -620,11 +667,11 @@ grep -q 'EFFECTIVE_CORE="/etc/openclash/core/clash_meta"' files/etc/init.d/openc
 ! grep -q 'meta_core_path="/etc/openclash/core/clash_meta"' files/etc/init.d/openclash || { echo "ERROR: v12.0 init must not force meta_core_path to /etc unconditionally (kills panel core updates)"; exit 1; }
 ! grep -q 'meta_core_path="/tmp/etc/openclash/core/clash_meta"' files/etc/init.d/openclash || { echo "ERROR: v12.0 init must not force meta_core_path to /tmp unconditionally"; exit 1; }
 grep -q '/rom/etc/openclash/core/clash_meta -v' files/etc/init.d/openclash || { echo "ERROR: v12.0 init missing /rom insurance"; exit 1; }
-# v12.0 chmod gates: every chmod 4755 on the core must be preceded by a
-# perms check (stat -c '%a'); a bare chmod on a /rom file copies the whole
-# 57MB core into the overlay even when the perms are already right.
-[ "$(grep -c "stat -c '%a'" files/etc/init.d/openclash || true)" -eq 2 ] || { echo "ERROR: v12.0 init must contain exactly 2 chmod perms guards (stat -c '%a')"; exit 1; }
-[ -z "$(grep 'chmod 4755' files/etc/init.d/openclash | grep -v "stat -c '%a'" || true)" ] || { echo "ERROR: v12.0 init has bare chmod 4755 without perms guard"; exit 1; }
+# v12.1 chmod gates: every chmod 4755 on the core must be preceded by a
+# stat-free perms check (ls -L parse on the same line); a bare chmod on
+# a /rom file copies the whole 57MB core into the overlay even when the
+# perms are already right.
+[ -z "$(grep 'chmod 4755' files/etc/init.d/openclash | grep -v 'ls -L -l' || true)" ] || { echo "ERROR: v12.1 init has chmod 4755 without stat-free perms guard (ls -L)"; exit 1; }
 # v12.0 sh: out of range gates: the six uci options missing from the baked
 # config must be read with || echo 0, else busybox ash reports [ "" -eq 1 ]
 # as "sh: out of range" (exactly the 6 errors on the 2026-12-09 restart).
@@ -634,12 +681,17 @@ done
 grep -q 'version_is_newer() {' files/usr/share/openclash/openclash_core.sh || { echo "ERROR: v12.0 core.sh missing version_is_newer"; exit 1; }
 grep -q 'version_is_newer "$CORE_LV" "$CORE_CV"' files/usr/share/openclash/openclash_core.sh || { echo "ERROR: v12.0 core.sh missing version_is_newer call"; exit 1; }
 ! grep -q 'CORE_CV" != "$CORE_LV' files/usr/share/openclash/openclash_core.sh || { echo "ERROR: v12.0 core.sh still has old version comparison"; exit 1; }
-[ -z "$(grep 'chown root:root' files/etc/init.d/openclash | grep -v "stat -c" || true)" ] || { echo "ERROR: v12.0 init has unguarded bare chown root:root"; exit 1; }
+# v12.1: no chown on the core at all. The firmware-baked core is already
+# root:root; any chown on the /rom lower-layer file copies the whole
+# 57MB core into the overlay (the v12.0 line-900 root cause).
+! grep -q 'chown root:root' files/etc/init.d/openclash || { echo "ERROR: v12.1 init must not chown the core (copy-up); the baked core is already root:root"; exit 1; }
 # Drift gate: overlay vs upstream package source must differ only by the
 # planned hunks. v11.9 measured 18 changed lines (init) / 15 (core.sh)
 # against the v11.8-shipped files; v12.0 adds 64 changed lines vs v11.9,
-# so the init bound is 18 + 64 + 8 margin = 90. core.sh is unchanged
-# in v12.0, bound stays 30. Any extra difference fails the build.
+# so the init bound is 18 + 64 + 8 margin = 90. v12.1 changes the init
+# by +17/-10 lines vs v12.0 (stat removal), so the bound stays 90.
+# core.sh is unchanged in v12.0 and v12.1, bound stays 30. Any extra
+# difference fails the build.
 [ -f "$OC_ROOT/etc/init.d/openclash" ] || { echo "ERROR: upstream openclash init missing ($OC_ROOT)"; exit 1; }
 [ -f "$OC_ROOT/usr/share/openclash/openclash_core.sh" ] || { echo "ERROR: upstream openclash_core.sh missing ($OC_ROOT)"; exit 1; }
 INIT_DIFF_LINES="$(diff -U0 "$OC_ROOT/etc/init.d/openclash" files/etc/init.d/openclash | grep -c '^[+-][^+-]' || true)"

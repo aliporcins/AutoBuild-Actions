@@ -46,6 +46,49 @@
 #   Tailscale 1.104.7, GeoIP.dat baked, base64/openssl-util, GeoSite
 #   slim + 3MB gate, LAN 192.168.3.1, hostname ax3000t all unchanged;
 #   sing-box stays removed; no turboacc.
+# v12.1 CHANGES (2026-12-09, branch build/ax3000t-112m-20261208-v11.9):
+# - Line-900 chown root cause (PROVEN by SSH deep inspection
+#   2026-12-09 16:42-16:47): the `stat` binary does NOT exist on the
+#   router (exit 127, no busybox stat applet; coreutils 9.7 ships no
+#   stat), so all 4 `stat -c` guards in the init script were dead and
+#   the line-900 chown fired on EVERY start, copying the whole 57MB
+#   /rom core into the overlay via overlayfs copy-up (overlay 6% ->
+#   84% after one start; upper file 755 proves chown, not chmod).
+#   Fix: the line-900 chown is DELETED (baked core is already
+#   root:root); the two remaining chmod 4755 guards (do_run_file
+#   not-executable branch + meta_core_path line) use a stat-free
+#   `ls -L` perms check instead of `stat -c '%a'`; the companion
+#   chown in the not-executable branch is also deleted. After this
+#   change the init contains ZERO `stat -c` invocations and ZERO
+#   `chown root:root` (DiyScript gates enforce both; note bare
+#   `grep -c stat` still counts 18 false positives -- status,
+#   check_core_status, conntrack, state, and the word "stat" in
+#   comments -- so the gate matches the `stat -c` command form).
+# - GeoSite.dat baked is now the FULL 4,356,022 B version (user's
+#   file, SHA256 3fee9b84efce1ef142974a18b48b9b12d2cf8ccb8017dd4ec16e3906bcb7da69),
+#   replacing the 2,173,602 B slim version that lacks geolocation-!cn
+#   (masque.yaml failed to start with "list geolocation-!cn not
+#   found"). Proven 2026-12-09 16:38: Clash started and routed
+#   geolocation-!cn traffic (youtube/github -> Korea node) with this
+#   file before the startup auto-update overwrote it with the 11.7MB
+#   upstream full version. Baking it removes the dependency on that
+#   auto-update; the 3MB panel-update gate stays (it now protects the
+#   baked 4.15MB file from being replaced by the ~10MB upstream file).
+# - "检查更新" guide popup: autoOpenGuide() in the OpenClash panel
+#   status.js never checked oc_guide_done, so clicking "跳过引导" did
+#   not stop the guide from auto-opening on every UI visit while the
+#   core was reported missing. One-line patch (DiyScript section 1b,
+#   item 11, applied to the pinned e553e82 clone at build time):
+#   return early when localStorage oc_guide_done === '1', mirroring
+#   the bubble logic at status.js:3406.
+# - Crontab uci-defaults: zz-openclash-tmpcore now idempotently merges
+#   the resolv-guard + dns-watchdog */5 lines into /etc/crontabs/root
+#   (grep before append), fixing the v11.9 kept-settings upgrade that
+#   restored the old crontab and wiped both lines (live-proven
+#   2026-12-09 12:12, restored by hand from /rom that day).
+# - Nothing else changes: OpenClash 0.48.002 + mihomo v1.19.34,
+#   Tailscale 1.104.7, LAN 192.168.3.1, hostname ax3000t, masque.yaml,
+#   subscriptions all unchanged; sing-box stays removed; no turboacc.
 # v11.9 CHANGES (2026-12-09, branch build/ax3000t-112m-20261208-v11.9):
 # - OpenClash clash_meta overlay rewrite fixed (root cause found
 #   2026-12-08 live + sandbox evidence): every start rewrote the 57MB
