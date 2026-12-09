@@ -5,6 +5,47 @@
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 # Package set = oc48022 (ImageBuilder, ImmortalWrt 24.10.7, 246 entries) + zram
 # (2 more, 2026-12-04) = 248 entries.
+# v12.0 CHANGES (2026-12-09, branch build/ax3000t-112m-20261208-v11.9):
+# - OpenClash core mv round-trip fixed (v11.9 fix insufficient,
+#   live-proven 2026-12-09): the init's do_run_file() moved the core dir
+#   between /etc and /tmp on every start (584 mv-back + 604 mv-away); the
+#   v11.9 584 guard ([ ! -d /etc/openclash/core ]) passed exactly because
+#   the move-away had just made /etc core "absent", so the 57MB core was
+#   rewritten into the 33.6MB overlay on every start (99% overlay after
+#   one restart; overlay core mtime Dec 8 10:09 = /rom mtime, proving
+#   mv/copy-up, not a download). Fix: EFFECTIVE_CORE selection at the top
+#   of do_run_file() -- prefer a runnable /tmp core (panel-updated),
+#   else the /rom-baked core in place via /etc, else fall through to the
+#   download logic; both core mv's deleted, meta_core_path set from
+#   EFFECTIVE_CORE. Panel core updates keep working (new core runs from
+#   /tmp, never written to overlay); /tmp is tmpfs so an updated core is
+#   lost on reboot and the baked version runs again (physical limit, do
+#   not try to persist it -- change the baked core by rebuilding).
+# - chmod guards: the 621 + 663 chmod 4755 calls now check
+#   `stat -c '%a'` first; calling chmod on a /rom file copies the whole
+#   57MB core into the overlay even when the perms are already right.
+#   chown stat guards (v11.9) and the /rom download insurance unchanged.
+# - sh: out of range fixed (6 errors on the 2026-12-09 restart): add_cron
+#   tested six uci options that do not exist in the baked config
+#   (geo/geosite/geoip/geoasn/chnr_auto_update, auto_restart) with
+#   [ "" -eq 1 ], which busybox ash reports as "sh: out of range".
+#   All numeric uci tests in add_cron now use `|| echo 0` (empty = 0,
+#   disabled, same outcome, no error); ipv6_enable gets the same
+#   fallback in get_config (hardening, same bug class).
+# - Firmware default small_flash_memory back to 1 (baked config +
+#   zz-openclash-tmpcore): Geo data (~28MB) lives in /tmp (tmpfs) and
+#   is symlinked from /etc, keeping the overlay clean. The tmpcore hook
+#   now sets '1' only when the option is absent/empty -- a kept-settings
+#   upgrade keeps the user's own value (v11.9's unconditional set to
+#   '0' is what forced the live router onto Branch A). The EFFECTIVE_CORE
+#   guard protects the core in either branch. DiyScript gates updated
+#   (EFFECTIVE_CORE present, /tmp preferred, core mv's absent, no forced
+#   meta_core_path, chmod perms guards, || echo 0 guards, drift bound
+#   init <= 90, core.sh <= 30).
+# - Nothing else changes: OpenClash 0.48.002 + mihomo v1.19.34,
+#   Tailscale 1.104.7, GeoIP.dat baked, base64/openssl-util, GeoSite
+#   slim + 3MB gate, LAN 192.168.3.1, hostname ax3000t all unchanged;
+#   sing-box stays removed; no turboacc.
 # v11.9 CHANGES (2026-12-09, branch build/ax3000t-112m-20261208-v11.9):
 # - OpenClash clash_meta overlay rewrite fixed (root cause found
 #   2026-12-08 live + sandbox evidence): every start rewrote the 57MB

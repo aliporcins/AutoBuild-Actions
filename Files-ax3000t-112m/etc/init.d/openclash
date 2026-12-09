@@ -72,21 +72,27 @@ cron_append()
 
 add_cron()
 {
+   # v12.0: the numeric tests below use $(uci_get_config "X" || echo 0).
+   # Six of these options (geo/geosite/geoip/geoasn/chnr_auto_update,
+   # auto_restart) do not exist in the baked config, so a kept-settings
+   # router expands them to "" and busybox ash reports [ "" -eq 1 ] as
+   # "sh: out of range" -- exactly the 6 errors seen on the 2026-12-09
+   # restart. Empty now means 0 (disabled), same outcome, no error.
    [ "$(tail -n1 /etc/crontabs/root | wc -l)" -eq 0 ] && [ -n "$(cat /etc/crontabs/root 2>/dev/null)" ] && echo >> /etc/crontabs/root
    [ -z "$(grep "openclash.sh" "$CRON_FILE" 2>/dev/null)" ] && {
-      [ "$(uci_get_config "auto_update")" -eq 1 ] && [ "$(uci_get_config "config_auto_update_mode")" -ne 1 ] && echo "0 $(uci_get_config "auto_update_time" || 1) * * $(uci_get_config "config_update_week_time" || 0) /usr/share/openclash/openclash.sh #openclash-cron-task" >> $CRON_FILE
+      [ "$(uci_get_config "auto_update" || echo 0)" -eq 1 ] && [ "$(uci_get_config "config_auto_update_mode" || echo 0)" -ne 1 ] && echo "0 $(uci_get_config "auto_update_time" || 1) * * $(uci_get_config "config_update_week_time" || 0) /usr/share/openclash/openclash.sh #openclash-cron-task" >> $CRON_FILE
    }
    [ -z "$(grep "openclash_geo.sh" "$CRON_FILE" 2>/dev/null)" ] && {
-      [ "$(uci_get_config "geo_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "geo_update_day_time" || 1) * * $(uci_get_config "geo_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh ipdb #openclash-cron-task" >> $CRON_FILE
-      [ "$(uci_get_config "geosite_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "geosite_update_day_time" || 1) * * $(uci_get_config "geosite_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh geosite #openclash-cron-task" >> $CRON_FILE
-      [ "$(uci_get_config "geoip_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "geoip_update_day_time" || 1) * * $(uci_get_config "geoip_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh geoip #openclash-cron-task" >> $CRON_FILE
-      [ "$(uci_get_config "geoasn_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "geoasn_update_day_time" || 1) * * $(uci_get_config "geoasn_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh geoasn #openclash-cron-task" >> $CRON_FILE
+      [ "$(uci_get_config "geo_auto_update" || echo 0)" -eq 1 ] && echo "0 $(uci_get_config "geo_update_day_time" || 1) * * $(uci_get_config "geo_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh ipdb #openclash-cron-task" >> $CRON_FILE
+      [ "$(uci_get_config "geosite_auto_update" || echo 0)" -eq 1 ] && echo "0 $(uci_get_config "geosite_update_day_time" || 1) * * $(uci_get_config "geosite_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh geosite #openclash-cron-task" >> $CRON_FILE
+      [ "$(uci_get_config "geoip_auto_update" || echo 0)" -eq 1 ] && echo "0 $(uci_get_config "geoip_update_day_time" || 1) * * $(uci_get_config "geoip_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh geoip #openclash-cron-task" >> $CRON_FILE
+      [ "$(uci_get_config "geoasn_auto_update" || echo 0)" -eq 1 ] && echo "0 $(uci_get_config "geoasn_update_day_time" || 1) * * $(uci_get_config "geoasn_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh geoasn #openclash-cron-task" >> $CRON_FILE
    }
    [ -z "$(grep "openclash_chnroute.sh" "$CRON_FILE" 2>/dev/null)" ] && {
-      [ "$(uci_get_config "chnr_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "chnr_update_day_time" || 1) * * $(uci_get_config "chnr_update_week_time" || 0) /usr/share/openclash/openclash_chnroute.sh #openclash-cron-task" >> $CRON_FILE
+      [ "$(uci_get_config "chnr_auto_update" || echo 0)" -eq 1 ] && echo "0 $(uci_get_config "chnr_update_day_time" || 1) * * $(uci_get_config "chnr_update_week_time" || 0) /usr/share/openclash/openclash_chnroute.sh #openclash-cron-task" >> $CRON_FILE
    }
    [ -z "$(grep -E "dispatch_restart #openclash-cron-task|/etc/init.d/openclash restart #openclash-cron-task" "$CRON_FILE" 2>/dev/null)" ] && {
-      [ "$(uci_get_config "auto_restart")" -eq 1 ] && echo "0 $(uci_get_config "auto_restart_day_time" || 1) * * $(uci_get_config "auto_restart_week_time" || 0) /etc/init.d/openclash restart #openclash-cron-task" >> $CRON_FILE
+      [ "$(uci_get_config "auto_restart" || echo 0)" -eq 1 ] && echo "0 $(uci_get_config "auto_restart_day_time" || 1) * * $(uci_get_config "auto_restart_week_time" || 0) /etc/init.d/openclash restart #openclash-cron-task" >> $CRON_FILE
    }
 
    config_load "openclash"
@@ -555,6 +561,25 @@ do_run_file()
    source "/etc/openwrt_release"
    [ "$small_flash_memory" == "1" ] || [ -n "$(echo $core_version |grep mips)" ] || [ -n "$(echo $DISTRIB_ARCH |grep mips)" ] || [ -n "$(opkg status libc 2>/dev/null |grep 'Architecture' |awk -F ': ' '{print $2}' |grep mips)" ] || [ -n "$(apk list libc 2>/dev/null |grep mips)" ] && mkdir -p /tmp/etc/openclash && CACHE_PATH="/tmp/etc/openclash/cache.db"
 
+   # v12.0: EFFECTIVE_CORE -- pick the core to run without moving anything.
+   # Prefer a runnable core already in /tmp (panel-updated core; with
+   # small_flash_memory=1 the updater downloads there); else use the
+   # /rom-baked core in place via /etc (the overlay resolves it to /rom,
+   # no copy); else leave empty and fall through to the download logic
+   # below. The two mv's that used to shuttle the core dir between /etc
+   # and /tmp are deleted: every start rewrote the 57MB core into the
+   # 33.6MB overlay (v11.9 99% overlay, live-proven 2026-12-09).
+   # NOTE: /tmp is tmpfs, so a panel-updated core is lost on reboot and the
+   # firmware-baked version runs again. That is a physical limit (the 57MB
+   # core cannot fit the 33.6MB overlay); to change the baked version,
+   # rebuild the firmware. Do not try to persist the updated core.
+   EFFECTIVE_CORE=""
+   if [ -x /tmp/etc/openclash/core/clash_meta ] && /tmp/etc/openclash/core/clash_meta -v >/dev/null 2>&1; then
+      EFFECTIVE_CORE="/tmp/etc/openclash/core/clash_meta"
+   elif [ -x /rom/etc/openclash/core/clash_meta ] && /rom/etc/openclash/core/clash_meta -v >/dev/null 2>&1; then
+      EFFECTIVE_CORE="/etc/openclash/core/clash_meta"
+   fi
+
    [ -f "/etc/openclash/geosite.dat" ] && {
       mv "/etc/openclash/geosite.dat" "/etc/openclash/GeoSite.dat"
    }
@@ -564,7 +589,7 @@ do_run_file()
    }
 
    if [ "$small_flash_memory" != "1" ]; then
-      meta_core_path="/etc/openclash/core/clash_meta"
+      meta_core_path="${EFFECTIVE_CORE:-/etc/openclash/core/clash_meta}"
       ipdb_path="/etc/openclash/Country.mmdb"
       chnr_path="/etc/openclash/china_ip_route.ipset"
       chnr6_path="/etc/openclash/china_ip6_route.ipset"
@@ -579,14 +604,16 @@ do_run_file()
       mv "/tmp/etc/openclash/GeoIP.dat" "$geoip_path"
       mv "/tmp/etc/openclash/ASN.mmdb" "$asn_path"
       mv "/tmp/etc/openclash/Model.bin" "$lgbm_path"
-      # v11.9: only restore the /tmp core when the /etc core dir is absent;
-      # otherwise mv targets the existing dir and rewrites the 57MB core.
-      [ -d "/tmp/etc/openclash/core" ] && [ ! -d "/etc/openclash/core" ] && mv "/tmp/etc/openclash/core" "/etc/openclash/core"
-      if [ "$CACHE_PATH" != "/tmp/etc/openclash/cache.db" ]; then
+      # v12.0: the /tmp->/etc core mv is deleted. EFFECTIVE_CORE already points
+      # at the runnable core (or empty -> download below); moving the 57MB dir
+      # here rewrote it into the overlay on every start (v11.9 99% overlay,
+      # live-proven 2026-12-09). Never move the core dir again.
+      # v12.0: never delete the /tmp core that EFFECTIVE_CORE points at.
+      if [ "$CACHE_PATH" != "/tmp/etc/openclash/cache.db" ] && [ "$EFFECTIVE_CORE" != "/tmp/etc/openclash/core/clash_meta" ]; then
          rm -rf "/tmp/etc/openclash"
       fi
    else
-      meta_core_path="/tmp/etc/openclash/core/clash_meta"
+      meta_core_path="${EFFECTIVE_CORE:-/tmp/etc/openclash/core/clash_meta}"
       ipdb_path="/tmp/etc/openclash/Country.mmdb"
       chnr_path="/tmp/etc/openclash/china_ip_route.ipset"
       chnr6_path="/tmp/etc/openclash/china_ip6_route.ipset"
@@ -601,7 +628,7 @@ do_run_file()
       [ ! -h "/etc/openclash/GeoIP.dat" ] && mv "/etc/openclash/GeoIP.dat" "$geoip_path"
       [ ! -h "/etc/openclash/ASN.mmdb" ] && mv "/etc/openclash/ASN.mmdb" "$asn_path"
       [ ! -h "/etc/openclash/Model.bin" ] && mv "/etc/openclash/Model.bin" "$lgbm_path"
-      mv "/etc/openclash/core/" "/tmp/etc/openclash"
+      # v12.0: the /etc->/tmp core mv is deleted, same reason as above.
    fi
 
    rm -rf "/etc/openclash/cache.db"
@@ -618,7 +645,10 @@ do_run_file()
    fi
 
    if [ -f "$CLASH" ] && [ ! -x "$CLASH" ]; then
-      chmod 4755 "$CLASH"
+      # v12.0: chmod on a /rom (lower-layer) file copies the whole 57MB core
+      # into the overlay even when the perms are already right; only call
+      # chmod when the perms actually differ from 4755.
+      [ "$(stat -c '%a' "$CLASH" 2>/dev/null)" != "4755" ] && chmod 4755 "$CLASH"
       [ "$(stat -c '%u:%g' "$CLASH" 2>/dev/null)" = "0:0" ] || chown root:root "$CLASH"
    fi
 
@@ -660,7 +690,8 @@ do_run_file()
       fi
    fi
 
-   [ ! -x "$meta_core_path" ] && chmod 4755 "$meta_core_path"
+   # v12.0: same as above -- never chmod a /rom file unless its perms differ.
+   [ ! -x "$meta_core_path" ] && [ "$(stat -c '%a' "$meta_core_path" 2>/dev/null)" != "4755" ] && chmod 4755 "$meta_core_path"
 
    [ -f "$ipdb_path" ] && [ "$small_flash_memory" = "1" ] && {
       ln -s "$ipdb_path" /etc/openclash/Country.mmdb
@@ -3712,7 +3743,7 @@ get_config()
    proxy_port=$(uci_get_config "proxy_port")
    tproxy_port=$(uci_get_config "tproxy_port" || echo 7895)
    proxy_mode=$(uci_get_config "proxy_mode")
-   ipv6_enable=$(uci_get_config "ipv6_enable")
+   ipv6_enable=$(uci_get_config "ipv6_enable" || echo 0)
    ipv6_dns=$(uci_get_config "ipv6_dns" || echo 0)
    ipv6_mode=$(uci_get_config "ipv6_mode" || echo 0)
    enable_v6_udp_proxy=$(uci_get_config "enable_v6_udp_proxy" || echo 0)

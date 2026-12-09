@@ -1,29 +1,35 @@
 #!/bin/sh
-# zz-openclash-tmpcore -- OpenClash direct-ROM: core + geodata read straight from /rom.
-# (2026-12-07 direct-ROM redesign; supersedes the 2026-12-05/06 tmpcopy scheme.)
+# zz-openclash-tmpcore -- OpenClash small-flash default (v12.0).
+# (v12.0 redesign; supersedes the 2026-12-07 direct-ROM scheme that set
+# small_flash_memory=0, and the 2026-12-05/06 tmpcopy scheme.)
 #
-# Background: the old scheme set small_flash_memory=1 and copied the 57MB
-# clash_meta + 10MB GeoSite.dat + Country.mmdb + ipsets from /rom to /tmp
-# (tmpfs) on every boot, because the package symlinked /etc/openclash/*
-# to /tmp targets. That cost ~65MB of the 234MB RAM and broke Mihomo
-# with "Can't find MMDB" after every reboot (the geoip.metadb copy was
-# missing until v11.4). Live test 2026-12-07 00:18 proved the direct
-# route: repoint the /etc/openclash/* symlinks at /rom and OpenClash
-# runs fine (GeoIP(cn) DIRECT works, LAN clients route via HK node),
-# /tmp/etc/openclash/ drops from 64.9MB to 16KB.
+# Background: v11.9 set small_flash_memory=0 so the package would use
+# /etc/openclash/ in place (resolving to the /rom-baked files). That broke
+# on the core: do_run_file() shuttles the core dir between /etc and /tmp on
+# every start, and each move rewrote the 57MB clash_meta into the 33.6MB
+# overlay (99% overlay, live-proven 2026-12-09). v12.0 fixes the init
+# (EFFECTIVE_CORE: prefer a runnable /tmp core, else the /rom-baked core
+# in place, never move the core dir), and the firmware default goes back
+# to small_flash_memory=1 so Geo data (GeoSite.dat 11.7MB + GeoIP.dat
+# 16MB + Country.mmdb + ipsets, ~28MB) lives in /tmp (tmpfs) and is
+# symlinked from /etc, keeping the overlay clean. The core itself is NOT
+# copied to /tmp by the init -- it runs from /rom in place (or from /tmp
+# if the panel updated it there).
 #
 # This script runs once on first boot (uci-defaults). It is idempotent:
 # re-running it adds nothing twice.
 #
-# 1. small_flash_memory=0 (the package default). With 0 the package uses
-#    /etc/openclash/ in place, which resolves to the /rom-baked files
-#    (core, Country.mmdb, GeoSite.dat, ipsets). The config file is baked
-#    into the image on 3000T; on AX6000 the package generates it on
-#    first boot, so set it here to cover both. This also migrates a
-#    kept-settings upgrade from v11.2 / v11.4-old (which had '1').
+# 1. small_flash_memory=1 is the firmware default -- but only when the
+#    option is absent or empty (fresh flash / package-generated config).
+#    A kept-settings upgrade keeps the user's own value; do NOT overwrite
+#    it. (v11.9's unconditional set to '0' is what forced the live
+#    router onto Branch A and triggered the 99% overlay.) The
+#    EFFECTIVE_CORE guard in the init protects the core in either branch.
 if [ -f /etc/config/openclash ]; then
-	uci set openclash.config.small_flash_memory='0' 2>/dev/null
-	uci commit openclash 2>/dev/null
+	if [ -z "$(uci -q get openclash.config.small_flash_memory 2>/dev/null)" ]; then
+		uci set openclash.config.small_flash_memory='1' 2>/dev/null
+		uci commit openclash 2>/dev/null
+	fi
 fi
 #
 # 2. Remove the stale rc.local copy hook from the old tmpcopy scheme
@@ -35,23 +41,9 @@ if [ -f /etc/rc.local ]; then
 	sed -i '/\/tmp\/etc\/openclash/d' /etc/rc.local
 fi
 #
-# 3. Repoint any /etc/openclash/* symlink still pointing at /tmp
-#    (kept-settings upgrades from the small_flash_memory=1 era) at
-#    the /rom file. On a fresh flash there are no symlinks at all --
-#    the paths resolve straight to the /rom-baked files. cache.db is
-#    left alone (it must stay writable in /tmp).
-for n in Country.mmdb GeoSite.dat china_ip_route.ipset china_ip6_route.ipset; do
-	if [ -L "/etc/openclash/$n" ]; then
-		t=$(readlink "/etc/openclash/$n")
-		case "$t" in
-			/tmp/*) ln -sf "/rom/etc/openclash/$n" "/etc/openclash/$n" ;;
-		esac
-	fi
-done
-if [ -L /etc/openclash/clash ]; then
-	t=$(readlink /etc/openclash/clash)
-	case "$t" in
-		/tmp/*) ln -sf /rom/etc/openclash/core/clash_meta /etc/openclash/clash ;;
-	esac
-fi
+# 3. No symlink repointing here any more. do_run_file() rebuilds the
+#    /etc/openclash/* layout on every Clash start from EFFECTIVE_CORE
+#    and small_flash_memory (core symlink + Geo symlinks to /tmp when
+#    small_flash_memory=1, real files in /etc when 0). The old
+#    direct-ROM repointing (symlinks -> /rom) would fight that layout.
 exit 0

@@ -513,24 +513,30 @@ grep -Fq "223.5.5.5" files/usr/bin/dns-watchdog || { echo "ERROR: dns-watchdog m
 grep -Fq "223.6.6.6" files/usr/bin/dns-watchdog || { echo "ERROR: dns-watchdog missing fallback upstream 223.6.6.6"; exit 1; }
 grep -Fq "/etc/init.d/dnsmasq restart" files/usr/bin/dns-watchdog || { echo "ERROR: dns-watchdog missing dnsmasq restart"; exit 1; }
 grep -Fq "dry-run" files/usr/bin/dns-watchdog || { echo "ERROR: dns-watchdog missing dry-run mode"; exit 1; }
-# OpenClash direct-ROM (2026-12-07): small_flash_memory=0 + first-boot
-# hook repoints any stale /tmp symlinks at /rom. The 57MB core + 10MB
-# GeoSite.dat + 16MB GeoIP.dat + Country.mmdb + ipsets live in /rom (squashfs) and are
-# read in place -- no 65MB copy to /tmp on every boot, no "Can't find
-# MMDB" after reboot (live-proven 2026-12-07 00:18). GeoIP.dat is baked
-# in because mihomo fatals on startup when it can't download it
+# OpenClash v12.0 (2026-12-09): small_flash_memory=1, Geo data in /tmp,
+# core runs from /rom in place (EFFECTIVE_CORE, never moved).
+# GeoSite.dat (11.7MB) + GeoIP.dat (16MB) + Country.mmdb + ipsets are
+# baked into /rom (squashfs) and moved to /tmp (tmpfs) on start by
+# do_run_file() Branch B (small_flash_memory=1), then symlinked from
+# /etc -- the 33.6MB overlay cannot hold them. GeoIP.dat is baked in
+# because mihomo fatals on startup when it can't download it
 # ("can't initial GeoIP", cdn.jsdelivr.net reset by GFW, live-proven
-# 2026-12-07 10:00). Trade-off: manual core updates via the panel can't fit the 17.9MB overlay any more;
-# the core is pinned in firmware (mihomo v1.19.34, §5).
-grep -q "option small_flash_memory '0'" files/etc/config/openclash || echo "WARNING: openclash config missing small_flash_memory '0'"
-grep -q "small_flash_memory" files/etc/uci-defaults/zz-openclash-tmpcore || echo "WARNING: zz-openclash-tmpcore missing small_flash_memory uci set"
-grep -q "OpenClash direct-ROM" files/etc/uci-defaults/zz-openclash-tmpcore || echo "WARNING: zz-openclash-tmpcore missing direct-ROM marker"
-# Direct-ROM gates (blocking): the hook must not contain a real copy
-# command from /rom to /tmp, and must not carry the old tmpcopy marker.
+# 2026-12-07 10:00). The 57MB core is NOT copied anywhere: do_run_file()
+# picks EFFECTIVE_CORE (a runnable /tmp core first, else the /rom-baked
+# core in place) and never moves the core dir (v12.0 fix for the v11.9
+# 99% overlay, live-proven 2026-12-09).
+grep -q "option small_flash_memory '1'" files/etc/config/openclash || { echo "ERROR: v12.0 baked openclash config must set small_flash_memory '1'"; exit 1; }
+grep -q "uci set openclash.config.small_flash_memory='1'" files/etc/uci-defaults/zz-openclash-tmpcore || { echo "ERROR: v12.0 zz-openclash-tmpcore must set small_flash_memory='1'"; exit 1; }
+grep -q "small-flash default (v12.0)" files/etc/uci-defaults/zz-openclash-tmpcore || { echo "ERROR: v12.0 zz-openclash-tmpcore missing v12.0 marker"; exit 1; }
+# v12.0 gates (blocking): the hook must not contain a real copy
+# command from /rom to /tmp, must not carry the old tmpcopy marker,
+# and must not set small_flash_memory='0' (v11.9 direct-ROM) or
+# overwrite a kept-settings value unconditionally.
 # (The hook's cleanup seds mention /tmp/etc/openclash with escaped
 # slashes, so they do not trip the unescaped pattern below.)
-grep -q "cp -f /rom/etc/openclash" files/etc/uci-defaults/zz-openclash-tmpcore && { echo "ERROR: zz-openclash-tmpcore must not copy /rom files to /tmp (direct-ROM design)"; exit 1; }
+grep -q "cp -f /rom/etc/openclash" files/etc/uci-defaults/zz-openclash-tmpcore && { echo "ERROR: zz-openclash-tmpcore must not copy /rom files to /tmp"; exit 1; }
 grep -q "small-flash core+data in tmp" files/etc/uci-defaults/zz-openclash-tmpcore && { echo "ERROR: zz-openclash-tmpcore still carries the old tmpcopy hook marker"; exit 1; }
+grep -q "uci set openclash.config.small_flash_memory='0'" files/etc/uci-defaults/zz-openclash-tmpcore && { echo "ERROR: v12.0 zz-openclash-tmpcore must not set small_flash_memory='0' (v11.9 direct-ROM)"; exit 1; }
 # Roaming (2026-12-02): 802.11r/k/v script must be in the image, and the
 # factory WiFi must use one shared SSID 'AX3000T' on both bands (802.11r
 # requires the same SSID on every radio). usteer was removed in v11.5
@@ -591,33 +597,56 @@ file files/etc/openclash/core/clash_meta | grep -q "ARM aarch64" || { echo "ERRO
 file files/etc/openclash/core/clash_meta | grep -q "ELF 64-bit" || { echo "ERROR: clash_meta is not 64-bit ELF"; exit 1; }
 echo "clash_meta OK: mihomo v1.19.34, 57344126 B, aarch64 ELF, SHA256 verified"
 
-# v11.9: OpenClash chown copy-up + version-compare fixes (overlay files).
+# v12.0: OpenClash EFFECTIVE_CORE fix (overlay files).
 # The two overlay files must be the v11.8-shipped 0.48.002 files plus only
-# the planned v11.9 hunks; any other difference means the upstream package
-# drifted and the overlay must be rebased, not silently shipped.
-[ -f files/etc/init.d/openclash ] || { echo "ERROR: v11.9 overlay init.d/openclash missing"; exit 1; }
-[ -x files/etc/init.d/openclash ] || { echo "ERROR: v11.9 overlay init.d/openclash not executable"; exit 1; }
-[ -f files/usr/share/openclash/openclash_core.sh ] || { echo "ERROR: v11.9 overlay openclash_core.sh missing"; exit 1; }
-[ -x files/usr/share/openclash/openclash_core.sh ] || { echo "ERROR: v11.9 overlay openclash_core.sh not executable"; exit 1; }
-sh -n files/etc/init.d/openclash || { echo "ERROR: v11.9 overlay init.d/openclash fails sh -n"; exit 1; }
-sh -n files/usr/share/openclash/openclash_core.sh || { echo "ERROR: v11.9 overlay openclash_core.sh fails sh -n"; exit 1; }
-[ "$(grep -c "stat -c '%u:%g'" files/etc/init.d/openclash || true)" -eq 2 ] || { echo "ERROR: v11.9 init must contain exactly 2 stat guards (861 + 619)"; exit 1; }
-grep -q '\[ ! -d "/etc/openclash/core" \] && mv "/tmp/etc/openclash/core"' files/etc/init.d/openclash || { echo "ERROR: v11.9 init missing 582 mv guard"; exit 1; }
-grep -q '/rom/etc/openclash/core/clash_meta -v' files/etc/init.d/openclash || { echo "ERROR: v11.9 init missing /rom insurance"; exit 1; }
-grep -q 'version_is_newer() {' files/usr/share/openclash/openclash_core.sh || { echo "ERROR: v11.9 core.sh missing version_is_newer"; exit 1; }
-grep -q 'version_is_newer "$CORE_LV" "$CORE_CV"' files/usr/share/openclash/openclash_core.sh || { echo "ERROR: v11.9 core.sh missing version_is_newer call"; exit 1; }
-! grep -q 'CORE_CV" != "$CORE_LV' files/usr/share/openclash/openclash_core.sh || { echo "ERROR: v11.9 core.sh still has old version comparison"; exit 1; }
-[ -z "$(grep 'chown root:root' files/etc/init.d/openclash | grep -v "stat -c" || true)" ] || { echo "ERROR: v11.9 init has unguarded bare chown root:root"; exit 1; }
+# the planned v11.9 + v12.0 hunks; any other difference means the upstream
+# package drifted and the overlay must be rebased, not silently shipped.
+[ -f files/etc/init.d/openclash ] || { echo "ERROR: v12.0 overlay init.d/openclash missing"; exit 1; }
+[ -x files/etc/init.d/openclash ] || { echo "ERROR: v12.0 overlay init.d/openclash not executable"; exit 1; }
+[ -f files/usr/share/openclash/openclash_core.sh ] || { echo "ERROR: v12.0 overlay openclash_core.sh missing"; exit 1; }
+[ -x files/usr/share/openclash/openclash_core.sh ] || { echo "ERROR: v12.0 overlay openclash_core.sh not executable"; exit 1; }
+sh -n files/etc/init.d/openclash || { echo "ERROR: v12.0 overlay init.d/openclash fails sh -n"; exit 1; }
+sh -n files/usr/share/openclash/openclash_core.sh || { echo "ERROR: v12.0 overlay openclash_core.sh fails sh -n"; exit 1; }
+[ "$(grep -c "stat -c '%u:%g'" files/etc/init.d/openclash || true)" -eq 2 ] || { echo "ERROR: v12.0 init must contain exactly 2 stat guards (chown)"; exit 1; }
+# v12.0 EFFECTIVE_CORE gates (blocking): the init must pick the core without
+# moving it -- prefer a runnable /tmp core (panel-updated), else the /rom
+# core in place. Both core mv's must be gone, and meta_core_path must never
+# be forced unconditionally to either location.
+grep -q 'EFFECTIVE_CORE=' files/etc/init.d/openclash || { echo "ERROR: v12.0 init missing EFFECTIVE_CORE selection"; exit 1; }
+grep -q 'EFFECTIVE_CORE="/tmp/etc/openclash/core/clash_meta"' files/etc/init.d/openclash || { echo "ERROR: v12.0 init must prefer the runnable /tmp core (panel-updated)"; exit 1; }
+grep -q 'EFFECTIVE_CORE="/etc/openclash/core/clash_meta"' files/etc/init.d/openclash || { echo "ERROR: v12.0 init missing /rom core fallback in EFFECTIVE_CORE"; exit 1; }
+! grep -q 'mv "/tmp/etc/openclash/core"' files/etc/init.d/openclash || { echo "ERROR: v12.0 init still has /tmp->/etc core mv (rewrites 57MB into overlay)"; exit 1; }
+! grep -q 'mv "/etc/openclash/core/"' files/etc/init.d/openclash || { echo "ERROR: v12.0 init still has /etc->/tmp core mv"; exit 1; }
+! grep -q 'meta_core_path="/etc/openclash/core/clash_meta"' files/etc/init.d/openclash || { echo "ERROR: v12.0 init must not force meta_core_path to /etc unconditionally (kills panel core updates)"; exit 1; }
+! grep -q 'meta_core_path="/tmp/etc/openclash/core/clash_meta"' files/etc/init.d/openclash || { echo "ERROR: v12.0 init must not force meta_core_path to /tmp unconditionally"; exit 1; }
+grep -q '/rom/etc/openclash/core/clash_meta -v' files/etc/init.d/openclash || { echo "ERROR: v12.0 init missing /rom insurance"; exit 1; }
+# v12.0 chmod gates: every chmod 4755 on the core must be preceded by a
+# perms check (stat -c '%a'); a bare chmod on a /rom file copies the whole
+# 57MB core into the overlay even when the perms are already right.
+[ "$(grep -c "stat -c '%a'" files/etc/init.d/openclash || true)" -eq 2 ] || { echo "ERROR: v12.0 init must contain exactly 2 chmod perms guards (stat -c '%a')"; exit 1; }
+[ -z "$(grep 'chmod 4755' files/etc/init.d/openclash | grep -v "stat -c '%a'" || true)" ] || { echo "ERROR: v12.0 init has bare chmod 4755 without perms guard"; exit 1; }
+# v12.0 sh: out of range gates: the six uci options missing from the baked
+# config must be read with || echo 0, else busybox ash reports [ "" -eq 1 ]
+# as "sh: out of range" (exactly the 6 errors on the 2026-12-09 restart).
+for _opt in geo_auto_update geosite_auto_update geoip_auto_update geoasn_auto_update chnr_auto_update auto_restart; do
+   grep -q "uci_get_config \"$_opt\" || echo 0" files/etc/init.d/openclash || { echo "ERROR: v12.0 init missing || echo 0 guard for $_opt (sh: out of range)"; exit 1; }
+done
+grep -q 'version_is_newer() {' files/usr/share/openclash/openclash_core.sh || { echo "ERROR: v12.0 core.sh missing version_is_newer"; exit 1; }
+grep -q 'version_is_newer "$CORE_LV" "$CORE_CV"' files/usr/share/openclash/openclash_core.sh || { echo "ERROR: v12.0 core.sh missing version_is_newer call"; exit 1; }
+! grep -q 'CORE_CV" != "$CORE_LV' files/usr/share/openclash/openclash_core.sh || { echo "ERROR: v12.0 core.sh still has old version comparison"; exit 1; }
+[ -z "$(grep 'chown root:root' files/etc/init.d/openclash | grep -v "stat -c" || true)" ] || { echo "ERROR: v12.0 init has unguarded bare chown root:root"; exit 1; }
 # Drift gate: overlay vs upstream package source must differ only by the
-# planned hunks (init 18 changed lines, core.sh 15, measured 2026-12-09
-# against the v11.8-shipped files). Any extra difference fails the build.
+# planned hunks. v11.9 measured 18 changed lines (init) / 15 (core.sh)
+# against the v11.8-shipped files; v12.0 adds 64 changed lines vs v11.9,
+# so the init bound is 18 + 64 + 8 margin = 90. core.sh is unchanged
+# in v12.0, bound stays 30. Any extra difference fails the build.
 [ -f "$OC_ROOT/etc/init.d/openclash" ] || { echo "ERROR: upstream openclash init missing ($OC_ROOT)"; exit 1; }
 [ -f "$OC_ROOT/usr/share/openclash/openclash_core.sh" ] || { echo "ERROR: upstream openclash_core.sh missing ($OC_ROOT)"; exit 1; }
 INIT_DIFF_LINES="$(diff -U0 "$OC_ROOT/etc/init.d/openclash" files/etc/init.d/openclash | grep -c '^[+-][^+-]' || true)"
-[ "$INIT_DIFF_LINES" -le 24 ] || { echo "ERROR: v11.9 init drifted from upstream ($INIT_DIFF_LINES changed lines, max 24)"; exit 1; }
+[ "$INIT_DIFF_LINES" -le 90 ] || { echo "ERROR: v12.0 init drifted from upstream ($INIT_DIFF_LINES changed lines, max 90)"; exit 1; }
 CORE_DIFF_LINES="$(diff -U0 "$OC_ROOT/usr/share/openclash/openclash_core.sh" files/usr/share/openclash/openclash_core.sh | grep -c '^[+-][^+-]' || true)"
-[ "$CORE_DIFF_LINES" -le 30 ] || { echo "ERROR: v11.9 core.sh drifted from upstream ($CORE_DIFF_LINES changed lines, max 30)"; exit 1; }
-echo "v11.9 openclash overlay OK: init + core.sh syntax/guards/drift gates passed"
+[ "$CORE_DIFF_LINES" -le 30 ] || { echo "ERROR: v12.0 core.sh drifted from upstream ($CORE_DIFF_LINES changed lines, max 30)"; exit 1; }
+echo "v12.0 openclash overlay OK: init + core.sh syntax/guards/drift gates passed"
 
 # Tailscale 1.104.7 arm64 static binaries (pkgs.tailscale.com, v4).
 # The 24.10 feed ships tailscale 1.80.3 and its Go is 1.23, while
