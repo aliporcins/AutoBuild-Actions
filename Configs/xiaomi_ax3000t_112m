@@ -4,24 +4,29 @@
 # device xiaomi_mi-router-ax3000t-112m-nmbm (single UBI 112MB @ 0x600000,
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 #
-# v12.2-clean (2026-12-09, branch build/ax3000t-112m-20261209-v12.2-clean):
-# CLEAN BUILD, built from pristine ImmortalWrt 24.10 source. NOT based on
-# v12.1: no Files-ax3000t-112m overlay, no custom uci-defaults, no rc.local
-# hooks, no /tmp symlink scheme, no baked mihomo core, no baked Geo files,
-# no vendored packages, no DiyScript content patches. Only the package
-# list below is added to the pristine source, plus the 112m device
-# definition itself (DTS + filogic.mk entry, written by the DiyScript --
-# upstream ImmortalWrt 24.10 has no 112m-nmbm profile; without it there
-# is no target to build).
+# v12.3-clean (2026-12-10, branch build/ax3000t-112m-20261210-v12.3-clean):
+# Based on v12.2-clean (branch build/ax3000t-112m-20261209-v12.2-clean,
+# commit b98c409, run 48389353895 verified PASS). CLEAN BUILD, built from
+# pristine ImmortalWrt 24.10 source. NOT based on v12.1: no custom
+# uci-defaults, no rc.local hooks, no /tmp symlink scheme. The 4 files
+# baked into /rom (3 Geo databases + clash_meta v1.19.34) and the
+# OpenClash guide fix are carried over from v12.2-clean. New in v12.3:
+# Tailscale LuCI panel, default LAN 192.168.3.1, default hostname
+# AX3000T. Only the package list below is added to the pristine source,
+# plus the 112m device definition itself (DTS + filogic.mk entry, written
+# by the DiyScript -- upstream ImmortalWrt 24.10 has no 112m-nmbm
+# profile; without it there is no target to build).
 #
 # Package set: base system + standard LuCI (CONFIG_PACKAGE_luci=y, the
 # full metapackage including luci-app-package-manager) + Chinese
 # (default-settings-chn, CONFIG_LUCI_LANG_zh_Hans=y) + OpenClash
-# (luci-app-openclash, official immortalwrt luci feed, 0.47.156, used
-# as-is) + Tailscale daemon (tailscale, official packages feed, 1.80.3,
-# used as-is) + router essentials (wireless drivers, PPPoE, firewall4,
-# dnsmasq-full, openssl-util + coreutils-base64 for the OpenClash
-# subscription decode path).
+# (luci-app-openclash, official upstream 0.48.002, vendored by the
+# DiyScript) + Tailscale daemon (tailscale, official packages feed,
+# 1.80.3, used as-is) + Tailscale LuCI panel
+# (luci-app-tailscale-community v4.5.2, Tokisaki-Galaxy, vendored by the
+# DiyScript -- no official 24.10 feed ships it) + router essentials
+# (wireless drivers, PPPoE, firewall4, dnsmasq-full, openssl-util +
+# coreutils-base64 for the OpenClash subscription decode path).
 #
 # What is NOT in this build (deliberately):
 # - sing-box, daed, AdGuardHome, PassWall, UPnP, bandwidth monitor,
@@ -29,22 +34,23 @@
 #   v2ray-geosite, luci-app-ramfree, luci-app-tailscale-simple,
 #   luci-app-totp -- none of these are selected (workflow reverse-gates
 #   fail the build if any of them survives defconfig).
-# - NO Tailscale LuCI panel: luci-app-tailscale does NOT exist in the
-#   immortalwrt-24.10 or openwrt-24.10 luci feeds (verified 404 on both,
-#   branches openwrt-24.10 and master, 2026-12-09), and neither does
-#   luci-app-tailscale-community. This build ships the tailscale daemon
-#   only; manage it via SSH (`tailscale up`, `tailscale status`).
-# - NO baked mihomo core and NO baked Geo files: stock OpenClash
-#   downloads the core on first run (System -> OpenClash -> update);
-#   Geo data is downloaded by OpenClash itself on start.
+# - Tailscale LuCI panel: luci-app-tailscale-community v4.5.2 IS
+#   included (vendored into package/ by the DiyScript from
+#   Tokisaki-Galaxy/luci-app-tailscale-community, pinned tag +
+#   commit). No official 24.10 feed ships any Tailscale panel
+#   (verified 404 on immortalwrt-24.10 and openwrt-24.10 luci feeds,
+#   2026-12-09); the community app was merged into official LuCI for
+#   25.12+, not 24.10.
+# - Baked into /rom (carried over from v12.2-clean): the 3 Geo
+#   databases (GeoSite.dat, GeoIP.dat, Country.mmdb -- the user's set)
+#   and clash_meta v1.19.34. OpenClash reads all 4 directly from /rom;
+#   no download, no /tmp, no symlinks.
 #
-# Defaults after flashing (pristine ImmortalWrt, no customisation):
-# LAN 192.168.1.1, hostname OpenWrt, WiFi OFF by default. To reach LuCI
-# after flashing, set a PC to a 192.168.1.x static address, open
-# http://192.168.1.1, then change LAN to 192.168.3.1 (Tongda network)
-# and hostname to ax3000t in LuCI (Network -> Interfaces / System).
-# The v12.1 router currently runs 192.168.3.1; this clean build does
-# NOT carry that address over (no custom scripts by design).
+# Defaults after flashing (v12.3-clean, DiyScript source patch):
+# LAN 192.168.3.1, hostname AX3000T. WiFi is ON by default with open
+# SSID ImmortalWrt and no encryption (mac80211.uc default -- NOT
+# changed in this version): after flashing, open http://192.168.3.1
+# and immediately set a WiFi password or turn WiFi off.
 #
 CONFIG_TARGET_mediatek=y
 CONFIG_TARGET_mediatek_filogic=y
@@ -246,6 +252,11 @@ CONFIG_PACKAGE_lua=y
 CONFIG_PACKAGE_luci=y
 CONFIG_PACKAGE_luci-app-firewall=y
 CONFIG_PACKAGE_luci-app-openclash=y
+# v12.3-clean: Tailscale LuCI panel (luci-app-tailscale-community
+# v4.5.2, Tokisaki-Galaxy, vendored into package/ by the DiyScript --
+# no official 24.10 feed ships it). Package name is
+# luci-app-tailscale-community, NOT luci-app-tailscale.
+CONFIG_PACKAGE_luci-app-tailscale-community=y
 CONFIG_PACKAGE_luci-base=y
 CONFIG_PACKAGE_luci-compat=y
 CONFIG_PACKAGE_luci-i18n-base-zh-cn=y

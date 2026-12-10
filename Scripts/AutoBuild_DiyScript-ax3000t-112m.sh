@@ -1,20 +1,32 @@
 #!/bin/bash
 # AutoBuild DiyScript -- Xiaomi Mi Router AX3000T (112M UBI, NMBM layout)
-# CLEAN BUILD v12.2-clean (2026-12-09).
+# CLEAN BUILD v12.3-clean (2026-12-10). Based on v12.2-clean (branch
+# build/ax3000t-112m-20261209-v12.2-clean, commit b98c409, run
+# 48389353895 verified PASS), plus three user-requested changes:
+#   (a) Tailscale LuCI panel (luci-app-tailscale-community v4.5.2),
+#   (b) default LAN 192.168.3.1, (c) default hostname AX3000T.
 #
 # Built from pristine ImmortalWrt 24.10 source. NOT based on v12.1: no
 # reused Files overlay, no custom uci-defaults, no rc.local hooks, no
 # /tmp symlink scheme, no vendored packages, no content patches except
-# the ONE user-requested fix below (OpenClash guide auto-open).
+# the user-requested fixes below (OpenClash guide auto-open; first-boot
+# defaults in config_generate).
 #
 # What this script does (and nothing else):
 #   1. Clone official OpenClash v0.48.002 (vernesong/OpenClash release
 #      tag, unmodified) into package/, overwrite the luci feed's older
 #      0.47.156 copy, and apply the user-requested status.js fix
 #      (autoOpenGuide() returns immediately -- no auto guide popup).
-#      Tailscale comes from the official packages feed (1.80.3); there
-#      is NO luci-app-tailscale in any official 24.10 feed, so this
-#      build ships the daemon only (manage via SSH).
+#      Tailscale daemon comes from the official packages feed (1.80.3);
+#      its LuCI panel (luci-app-tailscale-community v4.5.2, see 1c)
+#      is vendored into package/ the same way, because no official
+#      24.10 feed ships any Tailscale LuCI panel.
+#   1c. Vendor the Tailscale LuCI panel (luci-app-tailscale-community
+#      v4.5.2, Tokisaki-Galaxy, pinned tag + commit SHA) into package/.
+#   1d. Patch first-boot defaults in config_generate (LAN 192.168.3.1,
+#      hostname AX3000T) -- a build-time source patch, NOT a runtime
+#      hook: nothing runs at boot, the generated defaults simply are
+#      these values from the first boot on.
 #   2. Write the 112m-nmbm DTS + insert the filogic.mk device definition.
 #      Upstream ImmortalWrt 24.10 has no 112m-nmbm profile; without this
 #      there is no target to build. DEVICE_PACKAGES is clean (firmware
@@ -51,7 +63,7 @@ grep -q "^CONFIG_PACKAGE_coreutils-base64=y" .config || { echo "ERROR: .config m
 grep -q "^CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-112m-nmbm=y" .config || { echo "ERROR: .config missing 112m-nmbm target device symbol"; exit 1; }
 [ -d "$GITHUB_WORKSPACE/Files-ax3000t-112m" ] || { echo "ERROR: Files-ax3000t-112m/ missing from the repo checkout"; exit 1; }
 
-echo "=== AX3000T-112m clean DiyScript start (v12.2-clean) ==="
+echo "=== AX3000T-112m clean DiyScript start (v12.3-clean) ==="
 
 # ---------------------------------------------------------------- 1. OpenClash (official upstream v0.48.002)
 # The ImmortalWrt luci feed ships luci-app-openclash 0.47.156; the
@@ -124,6 +136,84 @@ for d in $(find feeds -type d -name luci-app-openclash 2>/dev/null || true); do
 done
 [ "$FEED_FIXED" -ge 1 ] || { echo "ERROR: no feed copy of luci-app-openclash found after overwrite (build path unknown)"; exit 1; }
 echo "feed status.js OK: guide fix present in package/ + all $FEED_FIXED feed copie(s)"
+
+# ---------------------------------------------------------------- 1c. Tailscale LuCI panel (v12.3-clean, user-requested)
+# No official 24.10 feed ships any Tailscale LuCI panel (verified 404
+# on immortalwrt-24.10 and openwrt-24.10 luci feeds, 2026-12-09; the
+# community app was later merged into official LuCI for 25.12+, not
+# 24.10). Vendor the community app the same way OpenClash is vendored:
+# clone the pinned release TAG v4.5.2 of Tokisaki-Galaxy/
+# luci-app-tailscale-community (most-starred Tailscale panel,
+# Apache-2.0, actively maintained, README states "Supported version:
+# OpenWrt 24.10 or later") into package/luci-app-tailscale-community,
+# and verify the checkout is exactly the pinned commit. The app is
+# arch-independent (LUCI_PKGARCH:=all), needs only +tailscale +ip-full
+# +luci-base (all already selected), and ships no /etc/config/tailscale
+# of its own -- it reads the feed daemon's config, so there is no file
+# conflict with the stock tailscale package. The shipped package name
+# is luci-app-tailscale-community (NOT luci-app-tailscale); the Config
+# seed selects CONFIG_PACKAGE_luci-app-tailscale-community=y and the
+# workflow manifest gate checks for it by that name.
+TS_SHA="241b8340c907b43cb75065af49a4b5f190010712"
+rm -rf /tmp/ts-src /tmp/ts.tar.gz
+git init -q /tmp/ts-src
+git -C /tmp/ts-src remote add origin https://github.com/Tokisaki-Galaxy/luci-app-tailscale-community
+if git -C /tmp/ts-src fetch -q --depth 1 origin tag v4.5.2; then
+	git -C /tmp/ts-src checkout -q FETCH_HEAD
+	[ "$(git -C /tmp/ts-src rev-parse HEAD)" = "$TS_SHA" ] || { echo "ERROR: luci-app-tailscale-community checkout is not the pinned v4.5.2 commit $TS_SHA"; exit 1; }
+else
+	echo "tag fetch failed, falling back to codeload tarball"
+	rm -rf /tmp/ts-src
+	mkdir -p /tmp/ts-src
+	curl -fsSL -o /tmp/ts.tar.gz https://codeload.github.com/Tokisaki-Galaxy/luci-app-tailscale-community/tar.gz/v4.5.2
+	tar -xzf /tmp/ts.tar.gz -C /tmp/ts-src --strip-components=1
+fi
+cp -a /tmp/ts-src/luci-app-tailscale-community package/luci-app-tailscale-community
+[ -d package/luci-app-tailscale-community ] || { echo "ERROR: luci-app-tailscale-community missing from tree"; exit 1; }
+grep -q 'LUCI_TITLE:=LuCI support for Tailscale' package/luci-app-tailscale-community/Makefile || { echo "ERROR: luci-app-tailscale-community Makefile does not look like the Tailscale panel"; exit 1; }
+grep -q 'LUCI_DEPENDS:=+tailscale +ip-full +luci-base' package/luci-app-tailscale-community/Makefile || { echo "ERROR: luci-app-tailscale-community DEPENDS changed (expected +tailscale +ip-full +luci-base)"; exit 1; }
+for f in root/usr/share/luci/menu.d/luci-app-tailscale-community.json root/usr/share/rpcd/ucode/tailscale.uc root/usr/share/rpcd/acl.d/luci-app-tailscale-community.json root/etc/init.d/tailscale-settings htdocs/luci-static/resources/view/tailscale.js; do
+	[ -f "package/luci-app-tailscale-community/$f" ] || { echo "ERROR: luci-app-tailscale-community missing expected file: $f"; exit 1; }
+done
+[ ! -e package/luci-app-tailscale-community/root/etc/config/tailscale ] || { echo "ERROR: luci-app-tailscale-community ships its own /etc/config/tailscale (would conflict with the feed daemon's config)"; exit 1; }
+if [ -n "$(find feeds -type d -name luci-app-tailscale-community 2>/dev/null || true)" ]; then
+	echo "ERROR: a feed copy of luci-app-tailscale-community exists -- the 24.10 feeds were expected to have none; stop rather than build a mixed tree"
+	exit 1
+fi
+echo "tailscale UI OK: Tokisaki-Galaxy/luci-app-tailscale-community v4.5.2 (pinned $TS_SHA), package/ only, no feed copy"
+
+# ---------------------------------------------------------------- 1d. First-boot defaults: LAN 192.168.3.1, hostname AX3000T (v12.3-clean, user-requested)
+# Build-time SOURCE patch of package/base-files/files/bin/config_generate
+# -- the script that writes /etc/config/network and /etc/config/system
+# on first boot. This is NOT a runtime hook: there is no uci-defaults
+# script, no rc.local entry, nothing that runs at boot to rewrite
+# values. The generated defaults simply ARE 192.168.3.1 / AX3000T from
+# the first boot on. (The distinction matters: the hooks removed in
+# v12.2-clean copied files to /tmp and made symlinks at every boot;
+# this patch changes two constants in the pristine source, like the
+# filogic.mk device definition in section 2.)
+# NOTE: the WiFi first-boot default is NOT touched here (still enabled,
+# open SSID ImmortalWrt per mac80211.uc -- same warning as v12.2-clean).
+CG="package/base-files/files/bin/config_generate"
+[ -f "$CG" ] || { echo "ERROR: config_generate missing (base-files tree moved?)"; exit 1; }
+python3 - "$CG" <<'PYEOF' || { echo "ERROR: config_generate defaults patch failed"; exit 1; }
+import sys
+p = sys.argv[1]
+src = open(p).read()
+a1 = '\t\t\t\tlan) ipad=${ipaddr:-"192.168.1.1"} ;;'
+assert src.count(a1) == 1, 'LAN default anchor count != 1: %d' % src.count(a1)
+src = src.replace(a1, '\t\t\t\tlan) ipad=${ipaddr:-"192.168.3.1"} ;;', 1)
+a2 = "\t\tset system.@system[-1].hostname='ImmortalWrt'"
+assert src.count(a2) == 1, 'hostname anchor count != 1: %d' % src.count(a2)
+src = src.replace(a2, "\t\tset system.@system[-1].hostname='AX3000T'", 1)
+open(p, 'w').write(src)
+print('config_generate defaults patch OK')
+PYEOF
+grep -Fq 'lan) ipad=${ipaddr:-"192.168.3.1"} ;;' "$CG" || { echo "ERROR: LAN default 192.168.3.1 missing after patch"; exit 1; }
+grep -Fq "set system.@system[-1].hostname='AX3000T'" "$CG" || { echo "ERROR: hostname AX3000T missing after patch"; exit 1; }
+grep -Fq '192.168.1.1' "$CG" && { echo "ERROR: old LAN default 192.168.1.1 still present in config_generate"; exit 1; }
+grep -Fq "hostname='ImmortalWrt'" "$CG" && { echo "ERROR: old hostname ImmortalWrt still present in config_generate"; exit 1; }
+echo "defaults OK: first-boot LAN 192.168.3.1, hostname AX3000T (source patch, no hooks)"
 
 # ---------------------------------------------------------------- 2. DTS + filogic.mk
 # The stock DTS chain is: mt7981b-xiaomi-mi-router-ax3000t.dts includes
@@ -257,10 +347,10 @@ cp -a "$GITHUB_WORKSPACE/Files-ax3000t-112m/." files/
 # anything else (a hook, a script, a config) sneaks in.
 OVERLAY_COUNT=$(find files/etc/openclash -type f | wc -l)
 [ "$OVERLAY_COUNT" -eq 3 ] || { echo "ERROR: overlay must contain exactly 3 files under etc/openclash, found $OVERLAY_COUNT"; find files/etc/openclash -type f; exit 1; }
-[ ! -e files/etc/uci-defaults ] || { echo "ERROR: uci-defaults must not ship in v12.2-clean (no hooks)"; exit 1; }
-[ ! -e files/etc/rc.local ] || { echo "ERROR: rc.local must not ship in v12.2-clean (no hooks)"; exit 1; }
-[ ! -e files/etc/init.d ] || { echo "ERROR: init.d must not ship in v12.2-clean (no custom init)"; exit 1; }
-[ ! -e files/etc/config ] || { echo "ERROR: etc/config must not ship in v12.2-clean (no baked configs)"; exit 1; }
+[ ! -e files/etc/uci-defaults ] || { echo "ERROR: uci-defaults must not ship in v12.3-clean (no hooks)"; exit 1; }
+[ ! -e files/etc/rc.local ] || { echo "ERROR: rc.local must not ship in v12.3-clean (no hooks)"; exit 1; }
+[ ! -e files/etc/init.d ] || { echo "ERROR: init.d must not ship in v12.3-clean (no custom init)"; exit 1; }
+[ ! -e files/etc/config ] || { echo "ERROR: etc/config must not ship in v12.3-clean (no baked configs)"; exit 1; }
 # All 3 must be REAL files, never symlinks (no /tmp scheme, no /rom links).
 for f in etc/openclash/GeoSite.dat etc/openclash/GeoIP.dat etc/openclash/Country.mmdb; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay file missing: $f"; exit 1; }
@@ -292,7 +382,7 @@ echo "overlay OK: 4 real files in /rom (GeoSite 4356022 + GeoIP 16546071 + Count
 # ---------------------------------------------------------------- 5. reverse gates (removed packages must not be selected)
 # Fail the build if any of these is selected in the input .config.
 for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-simple luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
-	if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} must not ship in v12.2-clean"; exit 1; fi
+	if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} must not ship in v12.3-clean"; exit 1; fi
 done
 echo "reverse gates OK: none of the removed packages selected"
 
@@ -304,4 +394,4 @@ echo "reverse gates OK: none of the removed packages selected"
 grep -q 'PKG_NAME:=tailscale' package/feeds/packages/tailscale/Makefile || { echo "ERROR: tailscale feed Makefile does not look like tailscale"; exit 1; }
 echo "tailscale OK: official packages feed provides the daemon"
 
-echo "=== AX3000T-112m clean DiyScript done: openclash 0.48.002 + guide fix + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="
+echo "=== AX3000T-112m clean DiyScript done: openclash 0.48.002 + guide fix + tailscale UI 4.5.2 + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="

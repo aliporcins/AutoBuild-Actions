@@ -202,11 +202,11 @@ jobs:
         ./scripts/feeds update -a
         ./scripts/feeds install -a
 
-    # CACHE BRANCH RULE (2026-12-09, v12.2-clean): GitHub Actions cache is
+    # CACHE BRANCH RULE (2026-12-10, v12.3-clean): GitHub Actions cache is
     # scoped to the branch -- a run can only restore caches saved on the
     # SAME branch (or the default branch). This branch
-    # (build/ax3000t-112m-20261209-v12.2-clean) is NEW, so the first build
-    # is COLD (no ccache/dl restore; expect ~4-5h). Later v12.2-clean
+    # (build/ax3000t-112m-20261210-v12.3-clean) is NEW, so the first build
+    # is COLD (no ccache/dl restore; expect ~4-5h). Later v12.3-clean
     # rebuilds MUST be commits on THIS branch, never a new branch per
     # version, or the cache is lost and the build goes cold again.
     # Keys below are unique per commit so each build SAVES a fresh entry
@@ -269,18 +269,19 @@ jobs:
         # Fail fast on silent defconfig drops of the promised feature
         # packages. A missing symbol must abort the build, not ship an
         # image missing a promised feature.
-        # v12.2-clean (2026-12-09): required list is the clean package
+        # v12.3-clean (2026-12-10): required list is the clean package
         # set (standard LuCI metapackage `luci`, feed tailscale daemon,
-        # upstream OpenClash 0.48.002). No ramfree, no custom panels.
-        for pkg in luci luci-app-openclash luci-app-firewall luci-base luci-compat tailscale dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-tun odhcpd-ipv6only odhcp6c firewall4 ip6tables-nft iptables-nft openssl-util coreutils-base64; do
+        # upstream OpenClash 0.48.002, Tailscale panel
+        # luci-app-tailscale-community). No ramfree, no custom panels.
+        for pkg in luci luci-app-openclash luci-app-tailscale-community luci-app-firewall luci-base luci-compat tailscale dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-tun odhcpd-ipv6only odhcp6c firewall4 ip6tables-nft iptables-nft openssl-util coreutils-base64; do
           grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || { echo "ERROR: CONFIG_PACKAGE_${pkg} dropped by defconfig"; exit 1; }
         done
-        # v12.2-clean reverse gate on the POST-defconfig .config: none of
+        # v12.3-clean reverse gate on the POST-defconfig .config: none of
         # the removed packages may be selected (a metapackage select or a
         # stale seed line would re-add them silently). Fail here, in
         # ~1 minute, not 5h later at the manifest gate.
         for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-simple luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
-          if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} selected by defconfig (must not ship in v12.2-clean)"; exit 1; fi
+          if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} selected by defconfig (must not ship in v12.3-clean)"; exit 1; fi
         done
         # v11.2: do NOT gate on BUSYBOX_* symbols here. BUSYBOX_DEFAULT_*
         # symbols are promptless, so Kconfig drops any .config assignment
@@ -329,20 +330,26 @@ jobs:
         [ -n "$(ls -A bin/Firmware)" ] || { echo "ERROR: bin/Firmware is empty"; exit 1; }
         ls -la bin/Firmware/
         sha256sum bin/Firmware/*
-        # v12.2-clean: the DiyScript clones official upstream OpenClash
+        # v12.3-clean: the DiyScript clones official upstream OpenClash
         # v0.48.002 and force-overwrites the luci feed's older 0.47.156
         # copy. Verify the SHIPPED manifest carries 0.48.002 -- fail the
         # run rather than uploading a silently-wrong image.
         MANIFEST=$(ls bin/Firmware/*ax3000t-112m-nmbm.manifest) || { echo "ERROR: no .manifest in bin/Firmware"; exit 1; }
         grep -q '^luci-app-openclash - 0\.48\.002$' "$MANIFEST" || { echo "ERROR: shipped openclash is not 0.48.002"; grep '^luci-app-openclash - ' "$MANIFEST" || true; exit 1; }
         grep -q '^tailscale - ' "$MANIFEST" || { echo "ERROR: tailscale missing from shipped manifest"; exit 1; }
-        # v12.2-clean: none of the removed packages may ship. (Standard
+        # v12.3-clean: the Tailscale panel is vendored from
+        # Tokisaki-Galaxy/luci-app-tailscale-community v4.5.2 (no
+        # official 24.10 feed ships it). The manifest version is a
+        # date-derived luci.mk version (0.YYMMDD.SSSSS), so gate on
+        # presence by package name, not on a fixed version string.
+        grep -q '^luci-app-tailscale-community - ' "$MANIFEST" || { echo "ERROR: luci-app-tailscale-community missing from shipped manifest"; exit 1; }
+        # v12.3-clean: none of the removed packages may ship. (Standard
         # LuCI -- including luci-app-package-manager -- DOES ship; it is
         # part of the clean build, not a removal.)
         for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-simple luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
-          if grep -q "^${pkg} - " "$MANIFEST"; then echo "ERROR: ${pkg} must not ship in v12.2-clean"; exit 1; fi
+          if grep -q "^${pkg} - " "$MANIFEST"; then echo "ERROR: ${pkg} must not ship in v12.3-clean"; exit 1; fi
         done
-        echo "shipped versions OK: openclash 0.48.002, tailscale present, removed packages absent"
+        echo "shipped versions OK: openclash 0.48.002, tailscale + luci-app-tailscale-community present, removed packages absent"
         # The sysupgrade product must be a .bin tar (kernel + root squashfs),
         # NOT a FIT .itb. Fail the run rather than uploading a wrong-format image.
         ls bin/Firmware/*squashfs-sysupgrade.bin >/dev/null || { echo "ERROR: no squashfs-sysupgrade.bin in bin/Firmware"; exit 1; }
