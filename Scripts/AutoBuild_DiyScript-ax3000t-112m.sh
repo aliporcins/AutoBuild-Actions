@@ -1,10 +1,11 @@
 #!/bin/bash
 # AutoBuild DiyScript -- Xiaomi Mi Router AX3000T (112M UBI, NMBM layout)
-# CLEAN BUILD v12.3-clean (2026-12-10). Based on v12.2-clean (branch
-# build/ax3000t-112m-20261209-v12.2-clean, commit b98c409, run
-# 48389353895 verified PASS), plus three user-requested changes:
-#   (a) Tailscale LuCI panel (luci-app-tailscale-community v4.5.2),
-#   (b) default LAN 192.168.3.1, (c) default hostname AX3000T.
+# CLEAN BUILD v12.4-clean (2026-12-10). Based on v12.3-clean (branch
+# build/ax3000t-112m-20261210-v12.3-clean, commit 06eb348, run
+# 48442132887 verified PASS), plus ONE user-requested change:
+#   Tailscale LuCI panel: community app (luci-app-tailscale-community
+#   v4.5.2) replaced by the hand-written minimal panel
+#   (luci-app-tailscale-simple 0.5.0, vendored in repo package/).
 #
 # Built from pristine ImmortalWrt 24.10 source. NOT based on v12.1: no
 # reused Files overlay, no custom uci-defaults, no rc.local hooks, no
@@ -18,11 +19,13 @@
 #      0.47.156 copy, and apply the user-requested status.js fix
 #      (autoOpenGuide() returns immediately -- no auto guide popup).
 #      Tailscale daemon comes from the official packages feed (1.80.3);
-#      its LuCI panel (luci-app-tailscale-community v4.5.2, see 1c)
-#      is vendored into package/ the same way, because no official
-#      24.10 feed ships any Tailscale LuCI panel.
-#   1c. Vendor the Tailscale LuCI panel (luci-app-tailscale-community
-#      v4.5.2, Tokisaki-Galaxy, pinned tag + commit SHA) into package/.
+#      its LuCI panel (luci-app-tailscale-simple 0.5.0, see 1c) is the
+#      hand-written minimal panel vendored in this repo's package/
+#      dir, because no official 24.10 feed ships any Tailscale LuCI
+#      panel.
+#   1c. Vendor the hand-written minimal Tailscale LuCI panel
+#      (luci-app-tailscale-simple 0.5.0, repo package/) into the
+#      openwrt tree's package/ dir.
 #   1d. Patch first-boot defaults in config_generate (LAN 192.168.3.1,
 #      hostname AX3000T) -- a build-time source patch, NOT a runtime
 #      hook: nothing runs at boot, the generated defaults simply are
@@ -63,7 +66,7 @@ grep -q "^CONFIG_PACKAGE_coreutils-base64=y" .config || { echo "ERROR: .config m
 grep -q "^CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-112m-nmbm=y" .config || { echo "ERROR: .config missing 112m-nmbm target device symbol"; exit 1; }
 [ -d "$GITHUB_WORKSPACE/Files-ax3000t-112m" ] || { echo "ERROR: Files-ax3000t-112m/ missing from the repo checkout"; exit 1; }
 
-echo "=== AX3000T-112m clean DiyScript start (v12.3-clean) ==="
+echo "=== AX3000T-112m clean DiyScript start (v12.4-clean) ==="
 
 # ---------------------------------------------------------------- 1. OpenClash (official upstream v0.48.002)
 # The ImmortalWrt luci feed ships luci-app-openclash 0.47.156; the
@@ -137,50 +140,73 @@ done
 [ "$FEED_FIXED" -ge 1 ] || { echo "ERROR: no feed copy of luci-app-openclash found after overwrite (build path unknown)"; exit 1; }
 echo "feed status.js OK: guide fix present in package/ + all $FEED_FIXED feed copie(s)"
 
-# ---------------------------------------------------------------- 1c. Tailscale LuCI panel (v12.3-clean, user-requested)
-# No official 24.10 feed ships any Tailscale LuCI panel (verified 404
-# on immortalwrt-24.10 and openwrt-24.10 luci feeds, 2026-12-09; the
-# community app was later merged into official LuCI for 25.12+, not
-# 24.10). Vendor the community app the same way OpenClash is vendored:
-# clone the pinned release TAG v4.5.2 of Tokisaki-Galaxy/
-# luci-app-tailscale-community (most-starred Tailscale panel,
-# Apache-2.0, actively maintained, README states "Supported version:
-# OpenWrt 24.10 or later") into package/luci-app-tailscale-community,
-# and verify the checkout is exactly the pinned commit. The app is
-# arch-independent (LUCI_PKGARCH:=all), needs only +tailscale +ip-full
-# +luci-base (all already selected), and ships no /etc/config/tailscale
-# of its own -- it reads the feed daemon's config, so there is no file
-# conflict with the stock tailscale package. The shipped package name
-# is luci-app-tailscale-community (NOT luci-app-tailscale); the Config
-# seed selects CONFIG_PACKAGE_luci-app-tailscale-community=y and the
-# workflow manifest gate checks for it by that name.
-TS_SHA="241b8340c907b43cb75065af49a4b5f190010712"
-rm -rf /tmp/ts-src /tmp/ts.tar.gz
-git init -q /tmp/ts-src
-git -C /tmp/ts-src remote add origin https://github.com/Tokisaki-Galaxy/luci-app-tailscale-community
-if git -C /tmp/ts-src fetch -q --depth 1 origin tag v4.5.2; then
-	git -C /tmp/ts-src checkout -q FETCH_HEAD
-	[ "$(git -C /tmp/ts-src rev-parse HEAD)" = "$TS_SHA" ] || { echo "ERROR: luci-app-tailscale-community checkout is not the pinned v4.5.2 commit $TS_SHA"; exit 1; }
-else
-	echo "tag fetch failed, falling back to codeload tarball"
-	rm -rf /tmp/ts-src
-	mkdir -p /tmp/ts-src
-	curl -fsSL -o /tmp/ts.tar.gz https://codeload.github.com/Tokisaki-Galaxy/luci-app-tailscale-community/tar.gz/v4.5.2
-	tar -xzf /tmp/ts.tar.gz -C /tmp/ts-src --strip-components=1
+# ---------------------------------------------------------------- 1c. Tailscale LuCI panel: hand-written minimal panel (v12.4-clean, user-requested)
+# v12.3-clean shipped the community app (Tokisaki-Galaxy
+# luci-app-tailscale-community v4.5.2). v12.4 replaces it with the
+# hand-written minimal panel (luci-app-tailscale-simple 0.5.0, the
+# user-chosen panel from the v11.x line, newest copy from the v11.9
+# tree: ax3000t-v116/package/luci-app-tailscale-simple, 2026-12-08,
+# 591-line controller with the v11.6 trim crash fix and v11.7 nft
+# exact-match + resource display). The panel source is committed in
+# THIS repo at package/luci-app-tailscale-simple/ (same pattern as
+# v11.x): copy it into the openwrt tree's package/ dir when selected,
+# or defconfig silently drops CONFIG_PACKAGE_luci-app-tailscale-simple
+# and the build ships without the panel. No official 24.10 feed ships
+# any Tailscale LuCI panel (verified 404 on immortalwrt-24.10 and
+# openwrt-24.10 luci feeds, 2026-12-09).
+# NOTE (cache dependency, 2026-12-10): 0.5.0 is a CACHED-status panel
+# -- the controller reads /tmp/tailscale-status.json etc., written by
+# /usr/bin/tailscale-status-cache (cron every 5 min in the v11.x
+# Files overlay). v12.4-clean ships NO cache writer and NO cron
+# (clean build: no hooks), so the node list / subnet-route approval /
+# resource sections stay empty until a cache file exists; the
+# "refresh" action reports failure without it. What DOES work live:
+# daemon start/stop/restart, login (auth link), Tailscale IP,
+# tailscaled version. Known v12.4 limitation, not a build error --
+# the panel itself never crashes on a missing cache.
+if grep -q "^CONFIG_PACKAGE_luci-app-tailscale-simple=y" .config; then
+	cp -a "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple" package/luci-app-tailscale-simple
+	[ -d package/luci-app-tailscale-simple ] || { echo "ERROR: vendored luci-app-tailscale-simple missing from tree"; exit 1; }
+	grep -q 'PKG_NAME:=luci-app-tailscale-simple' package/luci-app-tailscale-simple/Makefile || { echo "ERROR: luci-app-tailscale-simple Makefile does not look like the panel"; exit 1; }
+	# 0.5.0 (v11.5): cached-status panel. The controller must read the
+	# cache file, never run `tailscale status --json` live on page load.
+	grep -q 'PKG_VERSION:=0.5.0' package/luci-app-tailscale-simple/Makefile || { echo "ERROR: luci-app-tailscale-simple is not 0.5.0 (cached-status panel)"; exit 1; }
+	grep -q 'STATUS_CACHE' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller missing STATUS_CACHE (cached-status panel)"; exit 1; }
+	# v11.6: trim() must return a single value (outer parens). Without
+	# them gsub returns (string, count) and tonumber(trim(...)) in
+	# cache_age() takes the count as the number base -> panel crash
+	# whenever /tmp/tailscale-status.ts exists (2026-12-08).
+	grep -q 'return ((s or ""):gsub' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple trim() not single-value (v11.6 panel crash fix)"; exit 1; }
+	# v11.7: nft_block/unblock must use exact (boundary) matching --
+	# plain substring made 100.89.39.3 match an existing .34 and report
+	# failure + roll back the state file.
+	grep -q 'set_contains' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller missing set_contains (v11.7 nft exact match)"; exit 1; }
+	! grep -q 'out:find(ip, 1, true)' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller still uses plain substring nft match (v11.7)"; exit 1; }
+	# v11.7: resource display -- the controller must read the resource
+	# snapshot and the view must show the section. (The cache WRITER
+	# lives in the v11.x Files overlay and is NOT part of this clean
+	# build -- see NOTE above; only the read side is gated here.)
+	grep -q 'RESOURCE_CACHE' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller missing RESOURCE_CACHE (v11.7)"; exit 1; }
+	grep -q 'read_resource' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller missing read_resource (v11.7)"; exit 1; }
+	grep -q '资源占用' package/luci-app-tailscale-simple/luasrc/view/tailscale-simple/overview.htm || { echo "ERROR: tailscale-simple view missing resource section (v11.7)"; exit 1; }
+	! grep -q 'io.popen("tailscale status --json' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller still calls tailscale status --json live"; exit 1; }
+	grep -q 'admin/machines' package/luci-app-tailscale-simple/luasrc/view/tailscale-simple/overview.htm || { echo "ERROR: tailscale-simple view missing admin/machines button"; exit 1; }
+	# Subnet is Tongda: LAN_ROUTE must be 192.168.3.0/24 (2026-12-05
+	# fix, landed in 0.5.0). Reject any copy still carrying the old
+	# Wuhan 192.168.2.0/24.
+	grep -q 'local LAN_ROUTE = "192.168.3.0/24"' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple LAN_ROUTE is not 192.168.3.0/24"; exit 1; }
+	! grep -q '192.168.2.0/24' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller still references old 192.168.2.0/24 subnet"; exit 1; }
+	# The panel must not ship its own /etc/config/tailscale (would
+	# conflict with the feed daemon's config).
+	[ ! -e package/luci-app-tailscale-simple/root/etc/config/tailscale ] || { echo "ERROR: tailscale-simple ships its own /etc/config/tailscale (would conflict with the feed daemon's config)"; exit 1; }
+	# No feed copy may exist (24.10 feeds ship no tailscale panel);
+	# a feed copy would make the build compile the wrong tree.
+	if [ -n "$(find feeds -type d -name luci-app-tailscale-simple 2>/dev/null || true)" ]; then
+		echo "ERROR: a feed copy of luci-app-tailscale-simple exists -- stop rather than build a mixed tree"
+		exit 1
+	fi
+	echo "tailscale UI OK: hand-written luci-app-tailscale-simple 0.5.0 (repo package/, LAN 192.168.3.0/24), package/ only, no feed copy"
 fi
-cp -a /tmp/ts-src/luci-app-tailscale-community package/luci-app-tailscale-community
-[ -d package/luci-app-tailscale-community ] || { echo "ERROR: luci-app-tailscale-community missing from tree"; exit 1; }
-grep -q 'LUCI_TITLE:=LuCI support for Tailscale' package/luci-app-tailscale-community/Makefile || { echo "ERROR: luci-app-tailscale-community Makefile does not look like the Tailscale panel"; exit 1; }
-grep -q 'LUCI_DEPENDS:=+tailscale +ip-full +luci-base' package/luci-app-tailscale-community/Makefile || { echo "ERROR: luci-app-tailscale-community DEPENDS changed (expected +tailscale +ip-full +luci-base)"; exit 1; }
-for f in root/usr/share/luci/menu.d/luci-app-tailscale-community.json root/usr/share/rpcd/ucode/tailscale.uc root/usr/share/rpcd/acl.d/luci-app-tailscale-community.json root/etc/init.d/tailscale-settings htdocs/luci-static/resources/view/tailscale.js; do
-	[ -f "package/luci-app-tailscale-community/$f" ] || { echo "ERROR: luci-app-tailscale-community missing expected file: $f"; exit 1; }
-done
-[ ! -e package/luci-app-tailscale-community/root/etc/config/tailscale ] || { echo "ERROR: luci-app-tailscale-community ships its own /etc/config/tailscale (would conflict with the feed daemon's config)"; exit 1; }
-if [ -n "$(find feeds -type d -name luci-app-tailscale-community 2>/dev/null || true)" ]; then
-	echo "ERROR: a feed copy of luci-app-tailscale-community exists -- the 24.10 feeds were expected to have none; stop rather than build a mixed tree"
-	exit 1
-fi
-echo "tailscale UI OK: Tokisaki-Galaxy/luci-app-tailscale-community v4.5.2 (pinned $TS_SHA), package/ only, no feed copy"
 
 # ---------------------------------------------------------------- 1d. First-boot defaults: LAN 192.168.3.1, hostname AX3000T (v12.3-clean, user-requested)
 # Build-time SOURCE patch of package/base-files/files/bin/config_generate
@@ -347,10 +373,10 @@ cp -a "$GITHUB_WORKSPACE/Files-ax3000t-112m/." files/
 # anything else (a hook, a script, a config) sneaks in.
 OVERLAY_COUNT=$(find files/etc/openclash -type f | wc -l)
 [ "$OVERLAY_COUNT" -eq 3 ] || { echo "ERROR: overlay must contain exactly 3 files under etc/openclash, found $OVERLAY_COUNT"; find files/etc/openclash -type f; exit 1; }
-[ ! -e files/etc/uci-defaults ] || { echo "ERROR: uci-defaults must not ship in v12.3-clean (no hooks)"; exit 1; }
-[ ! -e files/etc/rc.local ] || { echo "ERROR: rc.local must not ship in v12.3-clean (no hooks)"; exit 1; }
-[ ! -e files/etc/init.d ] || { echo "ERROR: init.d must not ship in v12.3-clean (no custom init)"; exit 1; }
-[ ! -e files/etc/config ] || { echo "ERROR: etc/config must not ship in v12.3-clean (no baked configs)"; exit 1; }
+[ ! -e files/etc/uci-defaults ] || { echo "ERROR: uci-defaults must not ship in v12.4-clean (no hooks)"; exit 1; }
+[ ! -e files/etc/rc.local ] || { echo "ERROR: rc.local must not ship in v12.4-clean (no hooks)"; exit 1; }
+[ ! -e files/etc/init.d ] || { echo "ERROR: init.d must not ship in v12.4-clean (no custom init)"; exit 1; }
+[ ! -e files/etc/config ] || { echo "ERROR: etc/config must not ship in v12.4-clean (no baked configs)"; exit 1; }
 # All 3 must be REAL files, never symlinks (no /tmp scheme, no /rom links).
 for f in etc/openclash/GeoSite.dat etc/openclash/GeoIP.dat etc/openclash/Country.mmdb; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay file missing: $f"; exit 1; }
@@ -381,8 +407,8 @@ echo "overlay OK: 4 real files in /rom (GeoSite 4356022 + GeoIP 16546071 + Count
 
 # ---------------------------------------------------------------- 5. reverse gates (removed packages must not be selected)
 # Fail the build if any of these is selected in the input .config.
-for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-simple luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
-	if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} must not ship in v12.3-clean"; exit 1; fi
+for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
+	if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} must not ship in v12.4-clean"; exit 1; fi
 done
 echo "reverse gates OK: none of the removed packages selected"
 
@@ -394,4 +420,4 @@ echo "reverse gates OK: none of the removed packages selected"
 grep -q 'PKG_NAME:=tailscale' package/feeds/packages/tailscale/Makefile || { echo "ERROR: tailscale feed Makefile does not look like tailscale"; exit 1; }
 echo "tailscale OK: official packages feed provides the daemon"
 
-echo "=== AX3000T-112m clean DiyScript done: openclash 0.48.002 + guide fix + tailscale UI 4.5.2 + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="
+echo "=== AX3000T-112m clean DiyScript done: openclash 0.48.002 + guide fix + tailscale-simple 0.5.0 + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="
