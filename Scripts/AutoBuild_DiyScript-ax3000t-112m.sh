@@ -1,11 +1,16 @@
 #!/bin/bash
 # AutoBuild DiyScript -- Xiaomi Mi Router AX3000T (112M UBI, NMBM layout)
-# CLEAN BUILD v12.4-clean (2026-12-10). Based on v12.3-clean (branch
-# build/ax3000t-112m-20261210-v12.3-clean, commit 06eb348, run
-# 48442132887 verified PASS), plus ONE user-requested change:
-#   Tailscale LuCI panel: community app (luci-app-tailscale-community
-#   v4.5.2) replaced by the hand-written minimal panel
-#   (luci-app-tailscale-simple 0.5.0, vendored in repo package/).
+# CLEAN BUILD v12.5-clean (2026-12-10). Based on v12.4-clean (branch
+# build/ax3000t-112m-20261210-v12.4-clean, commit b737919b, run
+# 48492159458 verified PASS), plus ONE user-requested change:
+#   Tailscale LuCI panel package now bundles the cache writer
+#   /usr/bin/tailscale-status-cache (v11.x original, byte-identical),
+#   so the panel's manual "refresh status" works. Still NO cron,
+#   NO hooks, NO Files-overlay changes.
+#   (v12.4 change carried over: Tailscale LuCI panel community app
+#   (luci-app-tailscale-community v4.5.2) replaced by the hand-written
+#   minimal panel (luci-app-tailscale-simple 0.5.0, vendored in repo
+#   package/).)
 #
 # Built from pristine ImmortalWrt 24.10 source. NOT based on v12.1: no
 # reused Files overlay, no custom uci-defaults, no rc.local hooks, no
@@ -66,7 +71,7 @@ grep -q "^CONFIG_PACKAGE_coreutils-base64=y" .config || { echo "ERROR: .config m
 grep -q "^CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-112m-nmbm=y" .config || { echo "ERROR: .config missing 112m-nmbm target device symbol"; exit 1; }
 [ -d "$GITHUB_WORKSPACE/Files-ax3000t-112m" ] || { echo "ERROR: Files-ax3000t-112m/ missing from the repo checkout"; exit 1; }
 
-echo "=== AX3000T-112m clean DiyScript start (v12.4-clean) ==="
+echo "=== AX3000T-112m clean DiyScript start (v12.5-clean) ==="
 
 # ---------------------------------------------------------------- 1. OpenClash (official upstream v0.48.002)
 # The ImmortalWrt luci feed ships luci-app-openclash 0.47.156; the
@@ -140,7 +145,7 @@ done
 [ "$FEED_FIXED" -ge 1 ] || { echo "ERROR: no feed copy of luci-app-openclash found after overwrite (build path unknown)"; exit 1; }
 echo "feed status.js OK: guide fix present in package/ + all $FEED_FIXED feed copie(s)"
 
-# ---------------------------------------------------------------- 1c. Tailscale LuCI panel: hand-written minimal panel (v12.4-clean, user-requested)
+# ---------------------------------------------------------------- 1c. Tailscale LuCI panel: hand-written minimal panel (v12.4-clean, user-requested; v12.5-clean bundles the cache writer)
 # v12.3-clean shipped the community app (Tokisaki-Galaxy
 # luci-app-tailscale-community v4.5.2). v12.4 replaces it with the
 # hand-written minimal panel (luci-app-tailscale-simple 0.5.0, the
@@ -154,16 +159,18 @@ echo "feed status.js OK: guide fix present in package/ + all $FEED_FIXED feed co
 # and the build ships without the panel. No official 24.10 feed ships
 # any Tailscale LuCI panel (verified 404 on immortalwrt-24.10 and
 # openwrt-24.10 luci feeds, 2026-12-09).
-# NOTE (cache dependency, 2026-12-10): 0.5.0 is a CACHED-status panel
-# -- the controller reads /tmp/tailscale-status.json etc., written by
-# /usr/bin/tailscale-status-cache (cron every 5 min in the v11.x
-# Files overlay). v12.4-clean ships NO cache writer and NO cron
-# (clean build: no hooks), so the node list / subnet-route approval /
-# resource sections stay empty until a cache file exists; the
-# "refresh" action reports failure without it. What DOES work live:
-# daemon start/stop/restart, login (auth link), Tailscale IP,
-# tailscaled version. Known v12.4 limitation, not a build error --
-# the panel itself never crashes on a missing cache.
+# NOTE (cache dependency, 2026-12-10; FIXED in v12.5-clean): 0.5.0 is
+# a CACHED-status panel -- the controller reads /tmp/tailscale-status.json
+# etc., written by /usr/bin/tailscale-status-cache. v12.4-clean shipped
+# NO cache writer and NO cron (clean build: no hooks), so the node list /
+# subnet-route approval / resource sections stayed empty until a cache
+# file existed. v12.5-clean bundles the writer INSIDE the panel package
+# (root/usr/bin/tailscale-status-cache, installed 0755 by the package
+# Makefile; byte-identical to the v11.x original, SHA256-gated below).
+# Still NO cron -- the cache refreshes only when the panel's manual
+# "refresh status" action runs it (controller line 547). What works
+# live: daemon start/stop/restart, login (auth link), Tailscale IP,
+# tailscaled version. The panel itself never crashes on a missing cache.
 if grep -q "^CONFIG_PACKAGE_luci-app-tailscale-simple=y" .config; then
 	cp -a "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple" package/luci-app-tailscale-simple
 	[ -d package/luci-app-tailscale-simple ] || { echo "ERROR: vendored luci-app-tailscale-simple missing from tree"; exit 1; }
@@ -199,6 +206,22 @@ if grep -q "^CONFIG_PACKAGE_luci-app-tailscale-simple=y" .config; then
 	# The panel must not ship its own /etc/config/tailscale (would
 	# conflict with the feed daemon's config).
 	[ ! -e package/luci-app-tailscale-simple/root/etc/config/tailscale ] || { echo "ERROR: tailscale-simple ships its own /etc/config/tailscale (would conflict with the feed daemon's config)"; exit 1; }
+	# v12.5-clean: the panel package bundles the cache writer
+	# (root/usr/bin/tailscale-status-cache). Byte-identical to the
+	# v11.x original (canonical source: ax3000t-v116 Files overlay);
+	# the older v11.5 copy WITHOUT the resource snapshot must NOT be
+	# used -- the panel's resource section reads /tmp/tailscale-resource.json.
+	[ -f package/luci-app-tailscale-simple/root/usr/bin/tailscale-status-cache ] || { echo "ERROR: tailscale-simple missing bundled cache writer root/usr/bin/tailscale-status-cache (v12.5)"; exit 1; }
+	[ -x package/luci-app-tailscale-simple/root/usr/bin/tailscale-status-cache ] || { echo "ERROR: bundled tailscale-status-cache is not executable (must install 0755)"; exit 1; }
+	echo "0cf0ee5a0069fd7586c1005d3a0d34ca28a91ae91fc9a899e2e346719646a05e  package/luci-app-tailscale-simple/root/usr/bin/tailscale-status-cache" | sha256sum -c - || { echo "ERROR: bundled tailscale-status-cache SHA256 mismatch (must be byte-identical to the v11.x original)"; exit 1; }
+	grep -q 'tailscale-resource.json' package/luci-app-tailscale-simple/root/usr/bin/tailscale-status-cache || { echo "ERROR: bundled tailscale-status-cache missing resource snapshot (v11.7 -- old v11.5 copy?)"; exit 1; }
+	sh -n package/luci-app-tailscale-simple/root/usr/bin/tailscale-status-cache || { echo "ERROR: bundled tailscale-status-cache fails shell syntax check"; exit 1; }
+	# The Makefile must install the writer explicitly to /usr/bin with
+	# mode 0755 (INSTALL_BIN), and the panel's manual refresh action
+	# must call exactly that path (controller line 547).
+	grep -q 'PKG_RELEASE:=2' package/luci-app-tailscale-simple/Makefile || { echo "ERROR: tailscale-simple PKG_RELEASE is not 2 (v12.5 packaging change)"; exit 1; }
+	grep -q 'INSTALL_BIN.*tailscale-status-cache.*usr/bin/tailscale-status-cache' package/luci-app-tailscale-simple/Makefile || { echo "ERROR: tailscale-simple Makefile does not INSTALL_BIN the cache writer to /usr/bin (v12.5)"; exit 1; }
+	grep -q 'sys.call("/usr/bin/tailscale-status-cache' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller refresh action does not call /usr/bin/tailscale-status-cache (path must match the install path)"; exit 1; }
 	# No feed copy may exist (24.10 feeds ship no tailscale panel);
 	# a feed copy would make the build compile the wrong tree.
 	if [ -n "$(find feeds -type d -name luci-app-tailscale-simple 2>/dev/null || true)" ]; then
@@ -373,10 +396,10 @@ cp -a "$GITHUB_WORKSPACE/Files-ax3000t-112m/." files/
 # anything else (a hook, a script, a config) sneaks in.
 OVERLAY_COUNT=$(find files/etc/openclash -type f | wc -l)
 [ "$OVERLAY_COUNT" -eq 3 ] || { echo "ERROR: overlay must contain exactly 3 files under etc/openclash, found $OVERLAY_COUNT"; find files/etc/openclash -type f; exit 1; }
-[ ! -e files/etc/uci-defaults ] || { echo "ERROR: uci-defaults must not ship in v12.4-clean (no hooks)"; exit 1; }
-[ ! -e files/etc/rc.local ] || { echo "ERROR: rc.local must not ship in v12.4-clean (no hooks)"; exit 1; }
-[ ! -e files/etc/init.d ] || { echo "ERROR: init.d must not ship in v12.4-clean (no custom init)"; exit 1; }
-[ ! -e files/etc/config ] || { echo "ERROR: etc/config must not ship in v12.4-clean (no baked configs)"; exit 1; }
+[ ! -e files/etc/uci-defaults ] || { echo "ERROR: uci-defaults must not ship in v12.5-clean (no hooks)"; exit 1; }
+[ ! -e files/etc/rc.local ] || { echo "ERROR: rc.local must not ship in v12.5-clean (no hooks)"; exit 1; }
+[ ! -e files/etc/init.d ] || { echo "ERROR: init.d must not ship in v12.5-clean (no custom init)"; exit 1; }
+[ ! -e files/etc/config ] || { echo "ERROR: etc/config must not ship in v12.5-clean (no baked configs)"; exit 1; }
 # All 3 must be REAL files, never symlinks (no /tmp scheme, no /rom links).
 for f in etc/openclash/GeoSite.dat etc/openclash/GeoIP.dat etc/openclash/Country.mmdb; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay file missing: $f"; exit 1; }
@@ -408,7 +431,7 @@ echo "overlay OK: 4 real files in /rom (GeoSite 4356022 + GeoIP 16546071 + Count
 # ---------------------------------------------------------------- 5. reverse gates (removed packages must not be selected)
 # Fail the build if any of these is selected in the input .config.
 for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
-	if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} must not ship in v12.4-clean"; exit 1; fi
+	if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} must not ship in v12.5-clean"; exit 1; fi
 done
 echo "reverse gates OK: none of the removed packages selected"
 
@@ -420,4 +443,4 @@ echo "reverse gates OK: none of the removed packages selected"
 grep -q 'PKG_NAME:=tailscale' package/feeds/packages/tailscale/Makefile || { echo "ERROR: tailscale feed Makefile does not look like tailscale"; exit 1; }
 echo "tailscale OK: official packages feed provides the daemon"
 
-echo "=== AX3000T-112m clean DiyScript done: openclash 0.48.002 + guide fix + tailscale-simple 0.5.0 + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="
+echo "=== AX3000T-112m clean DiyScript done: openclash 0.48.002 + guide fix + tailscale-simple 0.5.0-r2 (cache writer bundled, manual refresh) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="

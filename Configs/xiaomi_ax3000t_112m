@@ -4,6 +4,17 @@
 # device xiaomi_mi-router-ax3000t-112m-nmbm (single UBI 112MB @ 0x600000,
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 #
+# v12.5-clean (2026-12-10, branch build/ax3000t-112m-20261210-v12.5-clean):
+# Based on v12.4-clean (branch build/ax3000t-112m-20261210-v12.4-clean,
+# commit b737919b, run 48492159458 verified PASS). New in v12.5 (the
+# ONLY change): the Tailscale panel package now bundles the cache
+# writer /usr/bin/tailscale-status-cache (v11.x original, byte-identical,
+# SHA256 0cf0ee5a0069fd7586c1005d3a0d34ca28a91ae91fc9a899e2e346719646a05e),
+# so the panel's manual "refresh status" works; still NO cron, NO hooks,
+# NO Files-overlay changes -- the cache is refreshed only on demand.
+# Panel code itself is unchanged (still 0.5.0; PKG_RELEASE 1->2 for the
+# packaging-only change). Everything else carried over from v12.4-clean.
+#
 # v12.4-clean (2026-12-10, branch build/ax3000t-112m-20261210-v12.4-clean):
 # Based on v12.3-clean (branch build/ax3000t-112m-20261210-v12.3-clean,
 # commit 06eb348, run 48442132887 verified PASS). CLEAN BUILD, built from
@@ -43,20 +54,21 @@
 #   included (hand-written minimal panel, vendored in repo package/
 #   by the DiyScript from the v11.x line, newest copy v11.9).
 #   NOTE: 0.5.0 is a cached-status panel -- it reads /tmp cache files
-#   written by tailscale-status-cache (cron, v11.x Files overlay);
-#   this clean build ships no cache writer, so the node list /
-#   subnet-route approval / resource sections stay empty until a
-#   cache exists. Start/stop/login, Tailscale IP and tailscaled
-#   version work live. No official 24.10 feed ships any Tailscale
-#   panel (verified 404 on immortalwrt-24.10 and openwrt-24.10 luci
-#   feeds, 2026-12-09); the community app was merged into official
+#   written by tailscale-status-cache. v12.4-clean shipped no cache
+#   writer, so those sections stayed empty; v12.5-clean bundles the
+#   writer in the panel package (manual refresh only, no cron), so
+#   the node list / subnet-route approval / resource sections now
+#   populate after pressing "刷新状态". Start/stop/login, Tailscale IP
+#   and tailscaled version work live. No official 24.10 feed ships any
+#   Tailscale panel (verified 404 on immortalwrt-24.10 and openwrt-24.10
+#   luci feeds, 2026-12-09); the community app was merged into official
 #   LuCI for 25.12+, not 24.10.
 # - Baked into /rom (carried over from v12.2-clean): the 3 Geo
 #   databases (GeoSite.dat, GeoIP.dat, Country.mmdb -- the user's set)
 #   and clash_meta v1.19.34. OpenClash reads all 4 directly from /rom;
 #   no download, no /tmp, no symlinks.
 #
-# Defaults after flashing (v12.4-clean, DiyScript source patch):
+# Defaults after flashing (v12.5-clean, DiyScript source patch):
 # LAN 192.168.3.1, hostname AX3000T. WiFi is ON by default with open
 # SSID ImmortalWrt and no encryption (mac80211.uc default -- NOT
 # changed in this version): after flashing, open http://192.168.3.1

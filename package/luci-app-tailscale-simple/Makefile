@@ -24,11 +24,15 @@
 # /usr/bin/tailscale-status-cache 每 5 分钟刷新的 /tmp 缓存；「刷新
 # 状态」改成 POST 立即重查；加「去官网管理设备」按钮
 # （https://login.tailscale.com/admin/machines）。
+# 0.5.0-r2 (2026-12-10，v12.5-clean)：包内新增 root/usr/bin/
+# tailscale-status-cache（v11.x 原件，SHA256 0cf0ee5a0069fd7586c1005d3a0d34ca28a91ae91fc9a899e2e346719646a05e，
+# 未改一字），手动「刷新状态」可用；仍无 cron、无钩子。PKG_RELEASE
+# 1→2（仅打包变更，面板代码仍是 0.5.0）。
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-tailscale-simple
 PKG_VERSION:=0.5.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=handwritten
 
@@ -37,6 +41,27 @@ LUCI_DEPENDS:=+luci-base +tailscale
 LUCI_PKGARCH:=all
 
 include $(TOPDIR)/feeds/luci/luci.mk
+
+# v12.5-clean: explicit install section. This OVERRIDES luci.mk's
+# default Package/$(PKG_NAME)/install (a later define wins in make),
+# so it replicates the default verbatim for this package (luasrc +
+# root/ copy, cp -pR preserves modes) and adds ONE explicit step:
+# install the bundled cache writer to /usr/bin with mode 0755.
+# The root/ copy above would also carry it (root/usr/bin/ is part of
+# the tree), but the explicit INSTALL_BIN guarantees the mode even if
+# the copy ever lost it. No cron, no hooks -- the panel's manual
+# "refresh status" action (controller line 547) runs this script.
+define Package/$(PKG_NAME)/install
+	$(INSTALL_DIR) $(1)$(LUCI_LIBRARYDIR)
+	cp -pR $(PKG_BUILD_DIR)/luasrc/* $(1)$(LUCI_LIBRARYDIR)/
+	$(FIND) $(1)$(LUCI_LIBRARYDIR)/ -type f -name '*.luadoc' | $(XARGS) rm
+	$(if $(CONFIG_LUCI_SRCDIET),$(call SrcDiet,$(1)$(LUCI_LIBRARYDIR)/),true)
+	$(call SubstituteVersion,$(1)$(LUCI_LIBRARYDIR)/)
+	$(INSTALL_DIR) $(1)/
+	cp -pR $(PKG_BUILD_DIR)/root/* $(1)/
+	$(INSTALL_DIR) $(1)/usr/bin
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/root/usr/bin/tailscale-status-cache $(1)/usr/bin/tailscale-status-cache
+endef
 
 # call BuildPackage - OpenWrt-Luci
 $(eval $(call BuildPackage,$(PKG_NAME)))
