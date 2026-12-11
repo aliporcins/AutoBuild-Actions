@@ -4,6 +4,21 @@
 # device xiaomi_mi-router-ax3000t-112m-nmbm (single UBI 112MB @ 0x600000,
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 #
+# v12.6-clean (2026-12-11, branch build/ax3000t-112m-20261211-v12.6-clean):
+# Based on v12.5-clean (branch build/ax3000t-112m-20261210-v12.5-clean,
+# commit dd68a7db, run 48529707226 verified PASS). New in v12.6 (the
+# ONLY change): Tailscale daemon upgraded to 1.106.4 (latest stable,
+# 2026-12-04) via the official precompiled static binary from
+# pkgs.tailscale.com -- the 24.10 feed ships 1.80.3 and its Go 1.23
+# cannot build 1.106.4 (go.mod requires Go 1.27.4). Same proven pattern
+# as v4/v11.x (which shipped 1.104.7 this way): DiyScript downloads the
+# official linux-arm64 tarball, verifies SHA256, installs tailscaled +
+# real tailscale CLI to files/usr/sbin/ (overwriting the feed binaries
+# via the files/ overlay). The feed tailscale package still provides
+# /etc/init.d/tailscale + /etc/config/tailscale. Panel 0.5.0-r2, cache
+# writer, zram, LAN 192.168.3.1, OpenClash 0.48.002, mihomo v1.19.34,
+# Geo files -- all carried over unchanged from v12.5-clean.
+#
 # v12.5-clean (2026-12-10, branch build/ax3000t-112m-20261210-v12.5-clean):
 # Based on v12.4-clean (branch build/ax3000t-112m-20261210-v12.4-clean,
 # commit b737919b, run 48492159458 verified PASS). New in v12.5 (the
@@ -35,8 +50,10 @@
 # full metapackage including luci-app-package-manager) + Chinese
 # (default-settings-chn, CONFIG_LUCI_LANG_zh_Hans=y) + OpenClash
 # (luci-app-openclash, official upstream 0.48.002, vendored by the
-# DiyScript) + Tailscale daemon (tailscale, official packages feed,
-# 1.80.3, used as-is) + Tailscale LuCI panel
+# DiyScript) + Tailscale daemon (tailscale 1.106.4, official
+# precompiled static binary from pkgs.tailscale.com, installed by the
+# DiyScript over the feed 1.80.3 binaries; feed package still provides
+# init script + config) + Tailscale LuCI panel
 # (luci-app-tailscale-simple 0.5.0, hand-written minimal panel,
 # vendored in repo package/ by the DiyScript -- no official 24.10
 # feed ships it) + router essentials
@@ -68,7 +85,7 @@
 #   and clash_meta v1.19.34. OpenClash reads all 4 directly from /rom;
 #   no download, no /tmp, no symlinks.
 #
-# Defaults after flashing (v12.5-clean, DiyScript source patch):
+# Defaults after flashing (v12.6-clean, DiyScript source patch):
 # LAN 192.168.3.1, hostname AX3000T. WiFi is ON by default with open
 # SSID ImmortalWrt and no encryption (mac80211.uc default -- NOT
 # changed in this version): after flashing, open http://192.168.3.1

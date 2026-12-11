@@ -1,16 +1,17 @@
 #!/bin/bash
 # AutoBuild DiyScript -- Xiaomi Mi Router AX3000T (112M UBI, NMBM layout)
-# CLEAN BUILD v12.5-clean (2026-12-10). Based on v12.4-clean (branch
-# build/ax3000t-112m-20261210-v12.4-clean, commit b737919b, run
-# 48492159458 verified PASS), plus ONE user-requested change:
-#   Tailscale LuCI panel package now bundles the cache writer
-#   /usr/bin/tailscale-status-cache (v11.x original, byte-identical),
-#   so the panel's manual "refresh status" works. Still NO cron,
-#   NO hooks, NO Files-overlay changes.
-#   (v12.4 change carried over: Tailscale LuCI panel community app
-#   (luci-app-tailscale-community v4.5.2) replaced by the hand-written
-#   minimal panel (luci-app-tailscale-simple 0.5.0, vendored in repo
-#   package/).)
+# CLEAN BUILD v12.6-clean (2026-12-11). Based on v12.5-clean (branch
+# build/ax3000t-112m-20261210-v12.5-clean, commit dd68a7db, run
+# 48529707226 verified PASS), plus ONE user-authorized change:
+#   Tailscale daemon upgraded to 1.106.4 (latest stable, 2026-12-04)
+#   via the official precompiled static binary from pkgs.tailscale.com.
+#   The 24.10 feed ships 1.80.3 and its Go 1.23 cannot build 1.106.4
+#   (go.mod requires Go 1.27.4). Same proven pattern as v4/v11.x
+#   (which shipped 1.104.7 this way). Still NO cron, NO hooks, and
+#   no other component changes.
+#   (v12.5 change carried over: Tailscale panel package bundles the
+#   cache writer /usr/bin/tailscale-status-cache; panel 0.5.0-r2,
+#   manual refresh only.)
 #
 # Built from pristine ImmortalWrt 24.10 source. NOT based on v12.1: no
 # reused Files overlay, no custom uci-defaults, no rc.local hooks, no
@@ -23,11 +24,12 @@
 #      tag, unmodified) into package/, overwrite the luci feed's older
 #      0.47.156 copy, and apply the user-requested status.js fix
 #      (autoOpenGuide() returns immediately -- no auto guide popup).
-#      Tailscale daemon comes from the official packages feed (1.80.3);
-#      its LuCI panel (luci-app-tailscale-simple 0.5.0, see 1c) is the
-#      hand-written minimal panel vendored in this repo's package/
-#      dir, because no official 24.10 feed ships any Tailscale LuCI
-#      panel.
+#      Tailscale daemon is the official precompiled static binary
+#      1.106.4 (pkgs.tailscale.com, see 4b -- the 24.10 feed ships
+#      1.80.3 and its Go 1.23 cannot build 1.106.4); its LuCI panel
+#      (luci-app-tailscale-simple 0.5.0, see 1c) is the hand-written
+#      minimal panel vendored in this repo's package/ dir, because
+#      no official 24.10 feed ships any Tailscale LuCI panel.
 #   1c. Vendor the hand-written minimal Tailscale LuCI panel
 #      (luci-app-tailscale-simple 0.5.0, repo package/) into the
 #      openwrt tree's package/ dir.
@@ -45,10 +47,11 @@
 #      database files, all real files in /rom) into the tree files/,
 #      download the mihomo core (clash_meta v1.19.34) at build time
 #      from the ax3000t-112m-clean-assets release (too large to vendor
-#      in git via the API), and verify size + SHA256 + exec bit for
-#      all 4, and verify there are NO symlinks, NO uci-defaults,
-#      NO rc.local, NO init scripts anywhere in the overlay
-#      (no hooks, no /tmp).
+#      in git via the API), and the Tailscale 1.106.4 static binaries
+#      (tailscaled + tailscale CLI) from pkgs.tailscale.com, and verify
+#      size + SHA256 + exec bit for all 6, and verify there are NO
+#      symlinks, NO uci-defaults, NO rc.local, NO init scripts anywhere
+#      in the overlay (no hooks, no /tmp).
 #   5. Reverse gates: none of the removed packages may be selected.
 #
 # Runs from inside the cloned source tree (openwrt/), AFTER `feeds update`
@@ -71,7 +74,7 @@ grep -q "^CONFIG_PACKAGE_coreutils-base64=y" .config || { echo "ERROR: .config m
 grep -q "^CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-112m-nmbm=y" .config || { echo "ERROR: .config missing 112m-nmbm target device symbol"; exit 1; }
 [ -d "$GITHUB_WORKSPACE/Files-ax3000t-112m" ] || { echo "ERROR: Files-ax3000t-112m/ missing from the repo checkout"; exit 1; }
 
-echo "=== AX3000T-112m clean DiyScript start (v12.5-clean) ==="
+echo "=== AX3000T-112m clean DiyScript start (v12.6-clean) ==="
 
 # ---------------------------------------------------------------- 1. OpenClash (official upstream v0.48.002)
 # The ImmortalWrt luci feed ships luci-app-openclash 0.47.156; the
@@ -375,8 +378,13 @@ grep -q 'nand_do_upgrade' "$PLATFORM_SH" || { echo "ERROR: platform.sh has no na
 echo "platform.sh OK: new compatible matches no special branch, falls to default nand_do_upgrade (kernel/rootfs volumes)"
 
 # ---------------------------------------------------------------- 4. files overlay (baked binaries only, no hooks)
-# The overlay carries EXACTLY 3 real files, all baked into /rom:
+# The overlay carries EXACTLY 3 real files under etc/openclash, all
+# baked into /rom:
 #   etc/openclash/GeoSite.dat, GeoIP.dat, Country.mmdb (Geo databases)
+# (v12.6-clean also bakes the Tailscale 1.106.4 static binaries at
+# usr/sbin/tailscaled + usr/sbin/tailscale -- see the Tailscale block
+# below; they are outside etc/openclash, so the 3-file gate below is
+# unaffected.)
 # The mihomo core (clash_meta v1.19.34, 57,344,126 B) is NOT vendored in
 # git -- the GitHub blobs API rejects a 57MB blob (HTTP 422, too large),
 # and git-over-HTTPS push is unavailable in this environment. Instead it
@@ -427,6 +435,68 @@ if command -v file >/dev/null 2>&1; then
 fi
 grep -aq "v1.19.34" files/etc/openclash/core/clash_meta || { echo "ERROR: clash_meta version string mismatch (expected v1.19.34)"; exit 1; }
 echo "overlay OK: 4 real files in /rom (GeoSite 4356022 + GeoIP 16546071 + Country.mmdb 7650367 + clash_meta v1.19.34 57344126, all SHA256 verified, no hooks, no symlinks)"
+# 4b. Tailscale 1.106.4 arm64 static binaries (pkgs.tailscale.com, v12.6-clean).
+# The 24.10 feed ships tailscale 1.80.3 and its Go is 1.23, while
+# 1.106.4 needs Go 1.27 (go.mod: go 1.27.4), so the daemon cannot be
+# built from source in this tree. Same pattern as v4/v11.x (which
+# shipped 1.104.7 this way) and as mihomo: fetch the official static
+# tarball, verify SHA256, install tailscaled + the real tailscale CLI
+# over the feed binaries via files/ (the files/ overlay wins over the
+# package files at image build time). The feed package still provides
+# /etc/init.d/tailscale + /etc/config/tailscale.
+# Install the REAL tailscale CLI binary too (files/usr/sbin/tailscale,
+# overwriting the feed symlink). The feed builds tailscaled with
+# ts_include_cli, so its tailscale->tailscaled symlink works as a CLI;
+# the official static tailscaled does NOT do argv[0] CLI dispatch
+# (verified 2026-12-05/06: `tailscale version` fails with
+# "tailscaled does not take non-flag arguments"), so a symlink here
+# leaves the panel calling a dead CLI. The real CLI (32,075,908 B)
+# must sit at /usr/sbin/tailscale: PATH has /usr/sbin first, so a
+# leftover symlink there would shadow a /usr/bin copy.
+# Tarball + binary values verified 2026-12-11 from pkgs.tailscale.com
+# (official) and GitHub releases (v1.106.4, latest stable, published
+# 2026-12-04T05:58:52Z, prerelease=false).
+mkdir -p files/usr/sbin
+TS_URL="https://pkgs.tailscale.com/stable/tailscale_1.106.4_arm64.tgz"
+TS_TGZ_SHA256="60f9338104b1fef6cb1a9bfc2343ada46af245f31ec725851df267b8fa4d987d"
+curl -fsSL -o tailscale_1.106.4_arm64.tgz "$TS_URL" || { echo "ERROR: tailscale download failed"; exit 1; }
+echo "$TS_TGZ_SHA256  tailscale_1.106.4_arm64.tgz" | sha256sum -c - || { echo "ERROR: tailscale .tgz SHA256 mismatch"; exit 1; }
+tar xzf tailscale_1.106.4_arm64.tgz tailscale_1.106.4_arm64/tailscaled tailscale_1.106.4_arm64/tailscale || { echo "ERROR: tailscale tar extract failed"; exit 1; }
+mv tailscale_1.106.4_arm64/tailscaled files/usr/sbin/tailscaled || { echo "ERROR: tailscaled move to tree files/ failed"; exit 1; }
+mv tailscale_1.106.4_arm64/tailscale files/usr/sbin/tailscale || { echo "ERROR: tailscale CLI move to tree files/ failed"; exit 1; }
+rm -rf tailscale_1.106.4_arm64 tailscale_1.106.4_arm64.tgz
+chmod 755 files/usr/sbin/tailscaled files/usr/sbin/tailscale
+[ -x files/usr/sbin/tailscaled ] || { echo "ERROR: tailscaled not executable in tree files/"; exit 1; }
+[ -x files/usr/sbin/tailscale ] || { echo "ERROR: tailscale CLI not executable in tree files/"; exit 1; }
+[ ! -L files/usr/sbin/tailscale ] || { echo "ERROR: tailscale must be the real CLI binary, not a symlink"; exit 1; }
+[ "$(stat -c%s files/usr/sbin/tailscaled)" -eq 41497793 ] || { echo "ERROR: tailscaled size changed (expected 41497793)"; exit 1; }
+echo "809ee38942ec903502357dc664d34c62258c5589456cbb939aa715b0a08203c3  files/usr/sbin/tailscaled" | sha256sum -c - || { echo "ERROR: tailscaled SHA256 mismatch"; exit 1; }
+grep -aq "1.106.4" files/usr/sbin/tailscaled || { echo "ERROR: tailscaled version string mismatch (expected 1.106.4)"; exit 1; }
+[ "$(stat -c%s files/usr/sbin/tailscale)" -eq 32075908 ] || { echo "ERROR: tailscale CLI size changed (expected 32075908)"; exit 1; }
+echo "701dfbd9be1a5170423bd5b01a6e8d21d27cfc692915b5bc28d0557dc8320629  files/usr/sbin/tailscale" | sha256sum -c - || { echo "ERROR: tailscale CLI SHA256 mismatch"; exit 1; }
+grep -aq "1.106.4" files/usr/sbin/tailscale || { echo "ERROR: tailscale CLI version string mismatch (expected 1.106.4)"; exit 1; }
+if command -v file >/dev/null 2>&1; then
+	file files/usr/sbin/tailscaled | grep -q "ARM aarch64" || { echo "ERROR: tailscaled is not ARM aarch64 ELF"; exit 1; }
+fi
+echo "tailscaled OK: 1.106.4 static binary 41497793 B, aarch64, SHA256 verified"
+if command -v file >/dev/null 2>&1; then
+	file files/usr/sbin/tailscale | grep -q "ARM aarch64" || { echo "ERROR: tailscale CLI is not ARM aarch64 ELF"; exit 1; }
+fi
+echo "tailscale CLI OK: 1.106.4 static binary 32075908 B, aarch64, SHA256 verified"
+# Tailscale init gate (v11.7 correction, carried into v12.6-clean):
+# TS_ACCEPT_DNS is a containerboot-only variable (Tailscale's official
+# container launcher). tailscaled does NOT read it -- and procd keeps
+# only the LAST `procd_set_param env` line, so adding it clobbers
+# TS_DEBUG_FIREWALL_MODE, tailscaled falls back to iptables mode,
+# cannot exec `iptables` (not installed), and crash-loops (live-proven
+# 2026-12-08). This block does NOT patch the init; it only gates: the
+# feed init must carry TS_DEBUG_FIREWALL_MODE and must NOT contain
+# TS_ACCEPT_DNS, so a future re-add fails loudly.
+TS_INIT="feeds/packages/net/tailscale/files/tailscale.init"
+[ -f "$TS_INIT" ] || { echo "ERROR: tailscale init missing: $TS_INIT (feed layout moved?)"; exit 1; }
+grep -q 'procd_set_param env TS_DEBUG_FIREWALL_MODE=' "$TS_INIT" || { echo "ERROR: tailscale init anchor moved (expected procd_set_param env TS_DEBUG_FIREWALL_MODE=) -- re-verify the feed init before patching"; exit 1; }
+! grep -q 'TS_ACCEPT_DNS' "$TS_INIT" || { echo "ERROR: TS_ACCEPT_DNS must not appear in tailscale init (v11.7: containerboot-only var, clobbers TS_DEBUG_FIREWALL_MODE and crash-loops the daemon)"; exit 1; }
+echo "tailscale init OK: TS_DEBUG_FIREWALL_MODE intact, no TS_ACCEPT_DNS (v11.7 correction)"
 
 # ---------------------------------------------------------------- 5. reverse gates (removed packages must not be selected)
 # Fail the build if any of these is selected in the input .config.
@@ -435,12 +505,13 @@ for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome lu
 done
 echo "reverse gates OK: none of the removed packages selected"
 
-# Tailscale comes from the official packages feed (daemon only -- there is
-# no luci-app-tailscale in any official 24.10 feed). Fail fast if the feed
-# does not provide it, so a silent feed move never ships an image without
-# Tailscale.
+# Tailscale feed package (init script + config) is still required --
+# the daemon/CLI binaries themselves now come from the 1.106.4 static
+# tarball (see 4b), but without the feed package there is no init or
+# config. Fail fast if the feed does not provide it, so a silent feed
+# move never ships an image without Tailscale.
 [ -d package/feeds/packages/tailscale ] || { echo "ERROR: tailscale missing from packages feed (feed layout moved?)"; exit 1; }
 grep -q 'PKG_NAME:=tailscale' package/feeds/packages/tailscale/Makefile || { echo "ERROR: tailscale feed Makefile does not look like tailscale"; exit 1; }
 echo "tailscale OK: official packages feed provides the daemon"
 
-echo "=== AX3000T-112m clean DiyScript done: openclash 0.48.002 + guide fix + tailscale-simple 0.5.0-r2 (cache writer bundled, manual refresh) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="
+echo "=== AX3000T-112m clean DiyScript done: openclash 0.48.002 + guide fix + tailscale-simple 0.5.0-r2 (cache writer bundled, manual refresh) + tailscale 1.106.4 static (daemon + CLI) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="
