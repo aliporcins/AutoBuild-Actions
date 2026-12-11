@@ -505,7 +505,7 @@ git clone -q --depth 1 --branch v1.106.4 https://github.com/tailscale/tailscale.
 [ "$(git -C "$TS_WORK/tailscale-src" rev-parse HEAD)" = "495fc46e0376ace00c2c941cafd9d43a7be01e73" ] || { echo "ERROR: Tailscale source HEAD is not the v1.106.4 tag commit"; exit 1; }
 grep -q "^go 1.27.4$" "$TS_WORK/tailscale-src/go.mod" || { echo "ERROR: Tailscale go.mod does not require go 1.27.4 as expected"; exit 1; }
 for tag in ts_include_cli ts_omit_aws ts_omit_bird ts_omit_tap ts_omit_kube ts_omit_taildrop ts_omit_tpm ts_omit_webclient ts_omit_systray; do
-	grep -rq "$tag" "$TS_WORK/tailscale-src/feature/featuretags/" "$TS_WORK/tailscale-src/cmd/tailscaled/" || { echo "ERROR: build tag $tag not found in Tailscale v1.106.4 source (renamed?)"; exit 1; }
+	grep -rqw --include='*.go' "$tag" "$TS_WORK/tailscale-src" || { echo "ERROR: build tag $tag not found in Tailscale v1.106.4 source (renamed?)"; exit 1; }
 done
 echo "tailscale build tags OK: $TS_TAGS (all verified in v1.106.4 source)"
 (cd "$TS_WORK/tailscale-src" && PATH="$TS_WORK/go/bin:$PATH" GOTOOLCHAIN=local TMPDIR="$TS_WORK/tmp" GOTMPDIR="$TS_WORK/tmp" GOPATH="$TS_WORK/gopath" GOCACHE="$TS_WORK/gocache" CGO_ENABLED=0 GOOS=linux GOARCH=arm64 TAGS="$TS_TAGS" ./build_dist.sh --strip -o "$TS_OUT" ./cmd/tailscaled) || { echo "ERROR: Tailscale multicall build failed"; exit 1; }
