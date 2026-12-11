@@ -28,11 +28,14 @@
 # tailscale-status-cache（v11.x 原件，SHA256 0cf0ee5a0069fd7586c1005d3a0d34ca28a91ae91fc9a899e2e346719646a05e，
 # 未改一字），手动「刷新状态」可用；仍无 cron、无钩子。PKG_RELEASE
 # 1→2（仅打包变更，面板代码仍是 0.5.0）。
+# 0.5.0-r3 (2026-12-11，v12.7-clean)：面板加防火墙放行检测（读 nft
+# 实际生效规则）、修正过时文案（无 cron、手动刷新）、未登录授权
+# 链接更醒目。PKG_RELEASE 2→3。
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-tailscale-simple
 PKG_VERSION:=0.5.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=handwritten
 

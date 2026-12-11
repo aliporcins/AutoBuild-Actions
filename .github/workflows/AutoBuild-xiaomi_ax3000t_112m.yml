@@ -202,11 +202,11 @@ jobs:
         ./scripts/feeds update -a
         ./scripts/feeds install -a
 
-    # CACHE BRANCH RULE (2026-12-11, v12.6-clean): GitHub Actions cache is
+    # CACHE BRANCH RULE (2026-12-11, v12.7-clean): GitHub Actions cache is
     # scoped to the branch -- a run can only restore caches saved on the
     # SAME branch (or the default branch). This branch
-    # (build/ax3000t-112m-20261211-v12.6-clean) is NEW, so the first build
-    # is COLD (no ccache/dl restore; expect ~4-5h). Later v12.6-clean
+    # (build/ax3000t-112m-20261211-v12.7-clean) is NEW, so the first build
+    # is COLD (no ccache/dl restore; expect ~4-5h). Later v12.7-clean
     # rebuilds MUST be commits on THIS branch, never a new branch per
     # version, or the cache is lost and the build goes cold again.
     # Keys below are unique per commit so each build SAVES a fresh entry
@@ -269,19 +269,19 @@ jobs:
         # Fail fast on silent defconfig drops of the promised feature
         # packages. A missing symbol must abort the build, not ship an
         # image missing a promised feature.
-        # v12.6-clean (2026-12-11): required list is the clean package
+        # v12.7-clean (2026-12-11): required list is the clean package
         # set (standard LuCI metapackage `luci`, feed tailscale daemon,
         # upstream OpenClash 0.48.002, Tailscale panel
         # luci-app-tailscale-simple). No ramfree, no community panel.
         for pkg in luci luci-app-openclash luci-app-tailscale-simple luci-app-firewall luci-base luci-compat tailscale dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-tun odhcpd-ipv6only odhcp6c firewall4 ip6tables-nft iptables-nft openssl-util coreutils-base64; do
           grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || { echo "ERROR: CONFIG_PACKAGE_${pkg} dropped by defconfig"; exit 1; }
         done
-        # v12.6-clean reverse gate on the POST-defconfig .config: none of
+        # v12.7-clean reverse gate on the POST-defconfig .config: none of
         # the removed packages may be selected (a metapackage select or a
         # stale seed line would re-add them silently). Fail here, in
         # ~1 minute, not 5h later at the manifest gate.
         for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
-          if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} selected by defconfig (must not ship in v12.6-clean)"; exit 1; fi
+          if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} selected by defconfig (must not ship in v12.7-clean)"; exit 1; fi
         done
         # v11.2: do NOT gate on BUSYBOX_* symbols here. BUSYBOX_DEFAULT_*
         # symbols are promptless, so Kconfig drops any .config assignment
@@ -348,7 +348,7 @@ jobs:
         # LuCI -- including luci-app-package-manager -- DOES ship; it is
         # part of the clean build, not a removal.)
         for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
-          if grep -q "^${pkg} - " "$MANIFEST"; then echo "ERROR: ${pkg} must not ship in v12.6-clean"; exit 1; fi
+          if grep -q "^${pkg} - " "$MANIFEST"; then echo "ERROR: ${pkg} must not ship in v12.7-clean"; exit 1; fi
         done
         echo "shipped versions OK: openclash 0.48.002, tailscale + luci-app-tailscale-simple present, removed packages absent"
         # The sysupgrade product must be a .bin tar (kernel + root squashfs),

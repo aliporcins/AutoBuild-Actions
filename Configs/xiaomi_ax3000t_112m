@@ -4,6 +4,20 @@
 # device xiaomi_mi-router-ax3000t-112m-nmbm (single UBI 112MB @ 0x600000,
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 #
+# v12.7-clean (2026-12-11, branch build/ax3000t-112m-20261211-v12.7-clean):
+# Based on v12.6-clean (commit 8fbf2a46, run 48691610023 verified
+# PASS, flashed and running). User-approved changes: (1) Tailscale
+# 1.106.4 (same version) self-built as a single multicall binary
+# (ts_include_cli + feature-omit tags + strip, DiyScript downloads
+# Go 1.27.4 + source in the runner) instead of the official two
+# static binaries -- image back from 73MB toward ~47MB, overlay
+# space restored; no UPX. (2) First-boot uci-defaults: tailscale0
+# into the LAN firewall zone via device + dropbear listen on all
+# interfaces (both live-proven 2026-12-11). (3) Panel 0.5.0-r3:
+# firewall-allowance detection (live nft rules), stale auto-refresh
+# wording removed, login link prominent. Package set below is
+# UNCHANGED from v12.6 (comments only in this file).
+#
 # v12.6-clean (2026-12-11, branch build/ax3000t-112m-20261211-v12.6-clean):
 # Based on v12.5-clean (branch build/ax3000t-112m-20261210-v12.5-clean,
 # commit dd68a7db, run 48529707226 verified PASS). New in v12.6 (the
@@ -85,7 +99,7 @@
 #   and clash_meta v1.19.34. OpenClash reads all 4 directly from /rom;
 #   no download, no /tmp, no symlinks.
 #
-# Defaults after flashing (v12.6-clean, DiyScript source patch):
+# Defaults after flashing (v12.7-clean, DiyScript source patch + uci-defaults):
 # LAN 192.168.3.1, hostname AX3000T. WiFi is ON by default with open
 # SSID ImmortalWrt and no encryption (mac80211.uc default -- NOT
 # changed in this version): after flashing, open http://192.168.3.1

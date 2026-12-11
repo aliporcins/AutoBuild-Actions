@@ -1,0 +1,36 @@
+#!/bin/sh
+# v12.7-clean first-boot defaults (user-approved 2026-12-11).
+# Runs once on first boot (and once after each sysupgrade, when the new
+# image's uci-defaults are present again), then OpenWrt deletes it.
+# Idempotent: safe to run when the settings are already in place.
+#
+# 1. Firewall: add the daemon-created tailscale0 interface to the LAN
+#    zone via `device` (not `network` -- tailscale0 is not a network
+#    defined in /etc/config/network, so fw4 generates no input jump
+#    for it from a network entry; live-proven 2026-12-11). Without
+#    this, Tailscale logs in but inbound SSH/LuCI via Tailscale is
+#    rejected by the firewall until the user fixes it by hand.
+#    The LAN zone is found by name, not assumed to be @zone[0].
+i=0
+while uci -q get "firewall.@zone[$i].name" >/dev/null 2>&1; do
+	if [ "$(uci -q get "firewall.@zone[$i].name")" = "lan" ]; then
+		if ! uci -q get "firewall.@zone[$i].device" | grep -qw tailscale0; then
+			uci add_list "firewall.@zone[$i].device=tailscale0"
+		fi
+		break
+	fi
+	i=$((i + 1))
+done
+uci commit firewall
+#
+# 2. dropbear: listen on all interfaces. The stock default restricts
+#    dropbear to the LAN interface only, so SSH to the Tailscale IP
+#    (100.x) is closed even when the firewall allows it (live-proven
+#    2026-12-11); SSH via the LAN IP / subnet route worked. Removing
+#    the Interface restriction makes both addresses answer. The
+#    firewall still decides who can reach port 22 (WAN input is
+#    rejected by default; LAN + tailscale0 are allowed).
+uci -q delete dropbear.@dropbear[0].Interface
+uci commit dropbear
+#
+exit 0

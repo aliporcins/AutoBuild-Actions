@@ -24,7 +24,7 @@
 --  3. 操作区加「刷新状态」按钮（页面重载）。
 -- 0.5.0 改动（2026-12-07，v11.5；用户 2026-12-07 08:03 批准）：
 --  1. 页面不再实时调 `tailscale status`（3000T 实测 8.31 秒，页面
---     每次打开都卡）：cron 每 5 分钟跑 /usr/bin/tailscale-status-cache
+--     每次打开都卡）：改由「刷新状态」手动跑 /usr/bin/tailscale-status-cache
 --     把 `tailscale status --json` + `tailscale debug prefs` 写进
 --     /tmp 缓存文件，页面只读缓存；登录态改由 `tailscale ip -4`
 --     是否拿到 100.x 地址判断（未登录时为空）。
@@ -33,9 +33,13 @@
 --  3. 操作区加「去官网管理设备」按钮 →
 --     https://login.tailscale.com/admin/machines（节点管理/ACL/出口
 --     节点请去后台，本面板不管）。
+-- 0.5.0-r3 改动（2026-12-11，v12.7-clean）：状态区加「防火墙放行」
+-- 检测（读 nft 实际生效的 fw4 input 链，tailscale0 跳 input_lan 即
+-- 已放行，不只读 UCI 意图）；修正过时文案（无 cron、手动刷新，
+-- 删「每 5 分钟自动更新」说法）；未登录时授权链接更醒目。
 -- v11.7 改动（2026-12-08）：状态区加「资源占用」显示（tailscaled RSS +
 -- CPU%、系统可用内存 + Swap、clash_meta RSS），读
--- /tmp/tailscale-resource.json（tailscale-status-cache 每 5 分钟写一次，
+-- /tmp/tailscale-resource.json（tailscale-status-cache 刷新时写一次，
 -- 与状态缓存同节奏；「刷新状态」也重跑它）。
 module("luci.controller.tailscale-simple", package.seeall)
 
@@ -50,7 +54,8 @@ local NFT_SET = "blocked_ips"
 local NFT_CHAIN = "lan_filter"
 -- Status cache (0.5.0): `tailscale status` takes ~8s on this box, so the
 -- panel no longer runs it on every page load. /usr/bin/tailscale-status-cache
--- (cron, every 5 min) refreshes these files; the panel only reads them.
+-- (manual "refresh status" action only, no cron) refreshes these files;
+-- the panel only reads them.
 local STATUS_CACHE = "/tmp/tailscale-status.json"
 local PREFS_CACHE = "/tmp/tailscale-prefs.txt"
 local STATUS_TS = "/tmp/tailscale-status.ts"
@@ -229,7 +234,7 @@ local function fmt_last_seen(ts)
 end
 
 -- Read the cached `tailscale status --json` snapshot (written by
--- /usr/bin/tailscale-status-cache, cron every 5 min). Returns the raw
+-- /usr/bin/tailscale-status-cache, manual refresh only). Returns the raw
 -- JSON string, or nil when no cache exists yet (first minutes after
 -- boot, or the daemon never ran).
 local function read_status_cache()
@@ -242,7 +247,7 @@ local function read_status_cache()
 end
 
 -- 读资源快照 /tmp/tailscale-resource.json（tailscale-status-cache
--- 每 5 分钟写一次；v11.7）。返回 MB 值 + 颜色的表，文件缺失/损坏/
+-- 刷新时写一次；v11.7）。返回 MB 值 + 颜色的表，文件缺失/损坏/
 -- 字段缺失时返回 nil（视图显示“暂无资源数据”）。
 -- 颜色阈值（按 2026-12-08 实测数定）：可用内存 >40MB 绿 / 20-40MB 黄 /
 -- <20MB 红；tailscaled RSS <50MB 绿 / 50-80MB 黄 / >80MB 红；
@@ -377,6 +382,27 @@ local function parse_nodes(blocked)
 	return nodes, route_approved
 end
 
+-- 防火墙放行检测（0.5.0-r3）：读 nft 实际生效的 fw4 input 链，
+-- 有一条规则同时含 "tailscale0" 且 jump input_lan，即 tailscale0
+-- 入站被当 LAN 放行（2026-12-11 实机验证的规则形态：
+-- iifname { "br-lan", "tailscale0" } jump input_lan）。
+-- 只读实际规则，不读 UCI 配置意图（UCI 写了但没 reload 时规则
+-- 并不生效，面板必须报未放行）。返回 true=已放行 / false=未放行 /
+-- nil=查不到（nft 不可用或 fw4 表不存在，视图显示未知）。
+local function firewall_allowed()
+	local out = exec_out("nft list chain inet fw4 input")
+	if out == "" then return nil end
+	local saw_chain = false
+	for line in (out .. "\n"):gmatch("(.-)\n") do
+		if line:find("chain input", 1, true) then saw_chain = true end
+		if line:find('"tailscale0"', 1, true) and line:find("jump input_lan", 1, true) then
+			return true
+		end
+	end
+	if saw_chain then return false end
+	return nil
+end
+
 -- 状态：只读展示。tailscale status 的输出本来就不含私钥/令牌，
 -- 页面只展示它，不写任何敏感值。
 local function get_state()
@@ -393,6 +419,7 @@ local function get_state()
 	st.cache_time = nil -- 缓存快照时间 HH:MM（无缓存时为 nil）
 	st.cache_stale = false -- 缓存超过 10 分钟即过期
 	st.res = nil -- 资源占用（v11.7；无快照时为 nil，视图显示“暂无资源数据”）
+	st.firewall_allowed = firewall_allowed() -- true/false/nil（0.5.0-r3，读 nft 实际规则）
 	st.login_url = read_up_log_url()
 	st.up_running = up_in_progress()
 
@@ -543,7 +570,7 @@ function action()
 		end
 	elseif act == "refresh" then
 		-- 立即刷新：同步重跑缓存脚本（约 8 秒，进度条覆盖等待），
-		-- 再重新读缓存渲染。cron 每 5 分钟也会自动刷新。
+		-- 再重新读缓存渲染。无 cron，缓存只在手动刷新时更新。
 		sys.call("/usr/bin/tailscale-status-cache >/dev/null 2>&1")
 		st = get_state()
 		if st.cache_time then

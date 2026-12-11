@@ -19,7 +19,11 @@
 </div>
 <div class="cbi-value">
 	<label class="cbi-value-title">登录状态</label>
-	<div class="cbi-value-field"><% if logged_in then %><span style="color:#16a34a">✓ 已登录</span><% else %>未登录<% end %></div>
+	<div class="cbi-value-field"><% if logged_in then %><span style="color:#16a34a">✓ 已登录</span><% elseif login_url then %><span style="color:#d97706">未登录</span>，请点授权链接登录：<a href="<%=login_url%>" target="_blank"><%=login_url%></a><% else %>未登录（点下方“一键登录”后这里会显示授权链接）<% end %></div>
+</div>
+<div class="cbi-value">
+	<label class="cbi-value-title">防火墙放行</label>
+	<div class="cbi-value-field"><% if not running then %>服务未运行<% elseif firewall_allowed == true then %><span style="color:#16a34a">✓ 已放行（tailscale0 已进 LAN 区域）</span><% elseif firewall_allowed == false then %><span style="color:#dc2626">✗ 未放行（tailscale0 未进 LAN 区域，远程 SSH/访问会被防火墙挡住）</span><% else %>未知（查不到防火墙规则）<% end %></div>
 </div>
 <div class="cbi-value">
 	<label class="cbi-value-title">已连接节点</label>
@@ -31,7 +35,7 @@
 </div>
 <div class="cbi-value">
 	<label class="cbi-value-title">状态缓存</label>
-	<div class="cbi-value-field"><% if cache_time then %>缓存于 <%=cache_time%>（每 5 分钟自动更新）<% if cache_stale then %><span style="color:#c66a5e">，已过期，请点“刷新状态”</span><% end %><% else %>暂无缓存（开机 5 分钟内或服务未运行；可点“刷新状态”立即查询）<% end %></div>
+	<div class="cbi-value-field"><% if cache_time then %>缓存于 <%=cache_time%>（手动刷新更新）<% if cache_stale then %><span style="color:#c66a5e">，已过期，请点“刷新状态”</span><% end %><% else %>暂无缓存（服务未运行或还没刷新过；点“刷新状态”立即查询）<% end %></div>
 </div>
 
 <% if running and res then %>
@@ -97,7 +101,7 @@
 </div>
 <div class="cbi-value">
 	<label class="cbi-value-title">刷新</label>
-	<div class="cbi-value-field"><form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "tailscale-simple", "action")%>" style="display:inline; margin:0;"><button type="submit" name="action" value="refresh" class="cbi-button">刷新状态</button></form> 立即重新查询（约 8 秒）；平时页面显示的是 5 分钟自动更新的缓存。</div>
+	<div class="cbi-value-field"><form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "tailscale-simple", "action")%>" style="display:inline; margin:0;"><button type="submit" name="action" value="refresh" class="cbi-button">刷新状态</button></form> 立即重新查询（约 8 秒）；页面显示的是上次手动刷新的缓存。</div>
 </div>
 
 <div id="ts-progress" style="display:none; margin:12px 0;">
