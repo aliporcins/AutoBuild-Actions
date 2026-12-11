@@ -509,6 +509,9 @@ for tag in ts_include_cli ts_omit_aws ts_omit_bird ts_omit_tap ts_omit_kube ts_o
 done
 echo "tailscale build tags OK: $TS_TAGS (all verified in v1.106.4 source)"
 (cd "$TS_WORK/tailscale-src" && PATH="$TS_WORK/go/bin:$PATH" GOTOOLCHAIN=local TMPDIR="$TS_WORK/tmp" GOTMPDIR="$TS_WORK/tmp" GOPATH="$TS_WORK/gopath" GOCACHE="$TS_WORK/gocache" CGO_ENABLED=0 GOOS=linux GOARCH=arm64 TAGS="$TS_TAGS" ./build_dist.sh --strip -o "$TS_OUT" ./cmd/tailscaled) || { echo "ERROR: Tailscale multicall build failed"; exit 1; }
+# Go module cache files/dirs are read-only (0444/0555); plain rm -rf
+# fails with Permission denied and kills the step (run 48740228109).
+chmod -R u+w "$TS_WORK" 2>/dev/null || true
 rm -rf "$TS_WORK"
 chmod 755 files/usr/sbin/tailscaled
 ln -sf tailscaled files/usr/sbin/tailscale
