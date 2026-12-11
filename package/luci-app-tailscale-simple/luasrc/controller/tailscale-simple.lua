@@ -49,6 +49,11 @@
 -- 执行会自匹配父 shell，疑似恒命中）；停机也读状态/资源缓存并标
 -- 过期，资源区停机可见、CPU% 标注生命周期平均、带快照时间；
 -- 防火墙行停机按实际规则显示。
+-- 0.5.0-r5 改动（2026-12-12，v12.9-clean）：login 防呆放行登出态——
+-- 缓存 BackendState=NeedsLogin 或 "Logged out" 时，即使
+-- tailscaled.state 含 Config / 有上次 IP 记录，也认定已登出，放行
+-- tailscale up（v12.8 实机：state 在但已登出，防呆挡住一键登录、
+-- 点了没反应）。Running/Starting 等确有登录态时仍只启服务。
 -- v11.7 改动（2026-12-08）：状态区加「资源占用」显示（tailscaled RSS +
 -- CPU%、系统可用内存 + Swap、clash_meta RSS），读
 -- /tmp/tailscale-resource.json（tailscale-status-cache 刷新时写一次，
@@ -189,13 +194,25 @@ local function cached_backend_state()
 	return raw:match('"BackendState"%s*:%s*"([^"]+)"')
 end
 
--- r4 login 防呆：是否已有登录态。任一成立即算已有：
+-- r5：缓存 BackendState 是否明确表示已登出。NeedsLogin 是
+-- tailscaled 的标准登出/未登录态；"Logged out" 是部分版本状态
+-- 文本里的登出表述，一并认。明确登出时 state 文件里的 Config
+-- 与上次 IP 记录都是陈旧残留，不得再挡 tailscale up。
+local function backend_logged_out(backend)
+	return backend == "NeedsLogin" or backend == "Logged out"
+end
+
+-- r4 login 防呆（r5 修登出放行）：是否已有登录态。
+--  0. 缓存 BackendState=NeedsLogin/"Logged out" -> 已登出，直接
+--     返回 false 放行 up（压过下面所有陈旧证据）；
 --  1. /etc/tailscale/tailscaled.state 含 "Config"；
---  2. 缓存 BackendState 存在且非 NeedsLogin；
+--  2. 缓存 BackendState 存在且非登出态（如 Running/Starting）；
 --  3. 有上次 IP 记录。
 -- 已有登录态时 login 只启服务等自动上线，绝不跑 tailscale up
 -- （误跑 up 可能生成新节点、IP 变化、子网路由要重批）。
 local function has_login_state()
+	local backend = cached_backend_state()
+	if backend_logged_out(backend) then return false end
 	local f = io.open(STATE_FILE, "r")
 	if f then
 		local data = f:read("*a") or ""
@@ -204,8 +221,7 @@ local function has_login_state()
 			return true
 		end
 	end
-	local backend = cached_backend_state()
-	if backend and backend ~= "NeedsLogin" then return true end
+	if backend then return true end
 	if read_last_ip() then return true end
 	return false
 end
@@ -570,9 +586,10 @@ local function get_state()
 			st.last_ip = st.ip4
 		else
 			local backend = cached_backend_state()
-			if backend == "NeedsLogin" then
-				-- 确实未登录（可能已退出登录）：清掉上次 IP 记录，
-				-- 免得 login 防呆被陈旧记录挡住、永远跑不了 up。
+			if backend_logged_out(backend) then
+				-- 确实未登录/已登出（NeedsLogin 或 "Logged out"，r5）：
+				-- 清掉上次 IP 记录，免得 login 防呆被陈旧记录挡住、
+				-- 永远跑不了 up。
 				os.remove(LAST_STATE_FILE)
 				st.last_ip = nil
 				st.login_state = "needs_login"
@@ -718,8 +735,9 @@ function action()
 		elseif st.up_running then
 			st.message = "授权正在等待中，请刷新页面查看链接（不要重复点）。"
 		elseif has_login_state() then
-			-- r4 防呆：已有登录态（state 含 Config / BackendState 非
-			-- NeedsLogin / 上次 IP 记录）只启服务等自动上线，绝不跑
+			-- r4 防呆（r5：BackendState=NeedsLogin/"Logged out" 已在
+			-- has_login_state 内放行，不会进这里）：已有登录态只启
+			-- 服务等自动上线，绝不跑
 			-- tailscale up——停机/刚开机没拿到 IP 不等于未登录，
 			-- 误跑 up 可能生成新节点、IP 变化、子网路由要重批。
 			persist_boot_state(true)

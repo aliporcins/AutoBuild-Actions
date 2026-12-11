@@ -4,9 +4,16 @@
 # device xiaomi_mi-router-ax3000t-112m-nmbm (single UBI 112MB @ 0x600000,
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 #
-# v12.8-clean (2026-12-11, same branch build/ax3000t-112m-20261211-
+# v12.9-clean (2026-12-12, same branch build/ax3000t-112m-20261211-
 # v12.7-clean, pushed on top to keep the Actions cache warm): based on
-# v12.7-clean (run 48745523418 verified PASS 25/0, flashed). Changes
+# v12.8-clean (run 48806565268 verified PASS 28/0, flashed). Fixes
+# the three v12.8 flash-day issues: OpenClash keep.d narrowed (no
+# core/Geo in sysupgrade backup), overlay guard SHA-based, panel
+# 0.5.0-r5 login guard lets logged-out state through. Package set
+# below is UNCHANGED from v12.8 (comments only here).
+#
+# v12.8-clean (2026-12-11, same branch): based on v12.7-clean
+# (run 48745523418 verified PASS 25/0, flashed). Changes
 # are panel/uci-defaults only, no component version or default
 # changes: panel 0.5.0-r4 (login tri-state, last-IP persistence,
 # login guard, --accept-routes, /proc argv up-check, stopped-state
@@ -81,7 +88,7 @@
 # compiled by the DiyScript in the runner and installed over the feed
 # 1.80.3 binaries; feed package still provides init script + config)
 # + Tailscale LuCI panel
-# (luci-app-tailscale-simple 0.5.0-r4, hand-written minimal panel,
+# (luci-app-tailscale-simple 0.5.0-r5, hand-written minimal panel,
 # vendored in repo package/ by the DiyScript -- no official 24.10
 # feed ships it) + router essentials
 # (wireless drivers, PPPoE, firewall4, dnsmasq-full, openssl-util +
@@ -94,10 +101,10 @@
 #   luci-i18n-tailscale-community-zh-cn, luci-app-totp -- none of
 #   these are selected (workflow reverse-gates fail the build if any
 #   of them survives defconfig).
-# - Tailscale LuCI panel: luci-app-tailscale-simple 0.5.0-r4 IS
+# - Tailscale LuCI panel: luci-app-tailscale-simple 0.5.0-r5 IS
 #   included (hand-written minimal panel, vendored in repo package/
-#   by the DiyScript from the v11.x line, newest copy v11.9; r4 adds
-#   the login tri-state/guard and stopped-state cache display).
+#   by the DiyScript from the v11.x line, newest copy v11.9; r5 adds
+#   logged-out pass-through to the r4 login tri-state/guard).
 #   NOTE: 0.5.0 is a cached-status panel -- it reads /tmp cache files
 #   written by tailscale-status-cache (bundled in the panel package
 #   since v12.5-clean, hardened with lock/timeout in v12.8; manual
@@ -114,7 +121,7 @@
 #   and clash_meta v1.19.34. OpenClash reads all 4 directly from /rom;
 #   no download, no /tmp, no symlinks.
 #
-# Defaults after flashing (v12.8-clean, DiyScript source patch + uci-defaults):
+# Defaults after flashing (v12.9-clean, DiyScript source patch + uci-defaults):
 # LAN 192.168.3.1, hostname AX3000T. WiFi is ON by default with open
 # SSID ImmortalWrt and no encryption (mac80211.uc default -- NOT
 # changed in this version): after flashing, open http://192.168.3.1

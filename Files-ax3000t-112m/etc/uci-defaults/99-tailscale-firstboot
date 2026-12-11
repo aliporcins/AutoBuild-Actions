@@ -1,6 +1,7 @@
 #!/bin/sh
-# v12.8-clean first-boot defaults (user-approved 2026-12-11; extends the
-# v12.7-clean script, still exactly ONE uci-defaults script).
+# v12.9-clean first-boot defaults (user-approved 2026-12-12; extends the
+# v12.8-clean script, still exactly ONE uci-defaults script). v12.9:
+# section 4 OpenClash overlay guard is SHA-based (see below).
 # Runs once on first boot (and once after each sysupgrade, when the new
 # image's uci-defaults are present again), then OpenWrt deletes it --
 # unless it exits non-zero, in which case it is kept and retried on the
@@ -74,26 +75,35 @@ else
 	logger -t tailscale-firstboot "tailscale.settings.enabled=${ts_enabled:-unset}: service enabled at boot"
 fi
 #
-# 4. OpenClash overlay guard (v12.8, audit blocker 4): a keep-config
-#    sysupgrade carries /overlay/upper/etc/openclash over, including
-#    a truncated clash_meta copy (interrupted online core update)
-#    that shadows the intact /rom core and Bus-errors on start, and
-#    byte-identical Geo copies wasting overlay (live-proven twice,
-#    v12.5->v12.7). Clean only what is provably redundant/broken:
-#    - upper core exists, size differs from rom core, AND running it
-#      with -v fails -> delete the upper file itself (deleting the
-#      upper file does not create a whiteout; the rom core shows
-#      through). A different-size core that runs fine is a user
-#      installed newer core and is kept.
+# 4. OpenClash overlay guard (v12.8 audit blocker 4; v12.9 SHA-based):
+#    a keep-config sysupgrade can carry /overlay/upper/etc/openclash
+#    copies over, including a clash_meta copy that shadows the intact
+#    /rom core and Bus-errors on start, and byte-identical Geo copies
+#    wasting overlay (live-proven v12.5->v12.8; v12.8 flash restored
+#    an ~85MB core+Geo backup into overlay, core damaged). The v12.8
+#    guard compared SIZE only, so a same-size damaged core was kept.
+#    v12.9 compares SHA256 first:
+#    - upper core SHA256 == rom -> redundant copy, delete upper file
+#      itself (deleting the upper file does not create a whiteout;
+#      the rom core shows through).
+#    - SHA256 differs AND running it with -v fails -> broken, delete.
+#    - SHA256 differs AND -v runs OK -> user-installed newer core,
+#      keep it.
 #    - Geo file in upper with SHA256 identical to rom -> delete the
 #      upper copy; different content is kept.
+#    Every branch logs via logger (no silent decisions).
 #    UPPER_OC/ROM_OC are overridable for fixture tests.
 UPPER_OC="${UPPER_OC:-/overlay/upper/etc/openclash}"
 ROM_OC="${ROM_OC:-/rom/etc/openclash}"
 if [ -f "$UPPER_OC/core/clash_meta" ] && [ -f "$ROM_OC/core/clash_meta" ]; then
-	upper_size=$(wc -c < "$UPPER_OC/core/clash_meta" | tr -d ' ')
-	rom_size=$(wc -c < "$ROM_OC/core/clash_meta" | tr -d ' ')
-	if [ "$upper_size" != "$rom_size" ]; then
+	upper_sha=$(sha256sum "$UPPER_OC/core/clash_meta" 2>/dev/null | awk '{print $1}')
+	rom_sha=$(sha256sum "$ROM_OC/core/clash_meta" 2>/dev/null | awk '{print $1}')
+	if [ -n "$upper_sha" ] && [ "$upper_sha" = "$rom_sha" ]; then
+		rm -f "$UPPER_OC/core/clash_meta"
+		logger -t tailscale-firstboot "removed duplicate upper clash_meta (SHA256 identical to rom); rom core restored"
+	elif [ -z "$upper_sha" ] || [ -z "$rom_sha" ]; then
+		logger -t tailscale-firstboot "WARNING: clash_meta SHA256 unreadable (upper=${upper_sha:-none} rom=${rom_sha:-none}), keeping upper core"
+	else
 		if command -v timeout >/dev/null 2>&1; then
 			timeout 10 "$UPPER_OC/core/clash_meta" -v >/dev/null 2>&1
 		else
@@ -101,12 +111,10 @@ if [ -f "$UPPER_OC/core/clash_meta" ] && [ -f "$ROM_OC/core/clash_meta" ]; then
 		fi
 		if [ $? -ne 0 ]; then
 			rm -f "$UPPER_OC/core/clash_meta"
-			logger -t tailscale-firstboot "removed broken upper clash_meta (${upper_size}B, rom ${rom_size}B, -v failed); rom core restored"
+			logger -t tailscale-firstboot "removed broken upper clash_meta (SHA256 differs from rom, -v failed); rom core restored"
 		else
-			logger -t tailscale-firstboot "upper clash_meta differs from rom (${upper_size}B vs ${rom_size}B) but runs OK, keeping it"
+			logger -t tailscale-firstboot "upper clash_meta SHA256 differs from rom but runs OK, keeping it (user core)"
 		fi
-	else
-		logger -t tailscale-firstboot "upper clash_meta same size as rom (${upper_size}B), keeping it"
 	fi
 fi
 for geo in GeoSite.dat GeoIP.dat Country.mmdb; do
@@ -116,8 +124,10 @@ for geo in GeoSite.dat GeoIP.dat Country.mmdb; do
 		if [ -n "$upper_sha" ] && [ "$upper_sha" = "$rom_sha" ]; then
 			rm -f "$UPPER_OC/$geo"
 			logger -t tailscale-firstboot "removed duplicate upper $geo (SHA256 identical to rom)"
+		elif [ -z "$upper_sha" ] || [ -z "$rom_sha" ]; then
+			logger -t tailscale-firstboot "WARNING: $geo SHA256 unreadable, keeping upper copy"
 		else
-			logger -t tailscale-firstboot "upper $geo differs from rom, keeping it"
+			logger -t tailscale-firstboot "upper $geo SHA256 differs from rom, keeping it"
 		fi
 	fi
 done

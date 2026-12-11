@@ -1,10 +1,28 @@
 #!/bin/bash
 # AutoBuild DiyScript -- Xiaomi Mi Router AX3000T (112M UBI, NMBM layout)
-# CLEAN BUILD v12.8-clean (2026-12-11). Based on v12.7-clean (branch
-# build/ax3000t-112m-20261211-v12.7-clean, run 48745523418 verified
-# PASS 25/0, flashed and running; v12.8 is pushed on the SAME branch
-# to keep the Actions cache warm), plus the user-approved v12.8
-# changes (v12.7 audit blockers 1-5 + suggestions 6-13,15):
+# CLEAN BUILD v12.9-clean (2026-12-12). Based on v12.8-clean (same
+# branch build/ax3000t-112m-20261211-v12.7-clean, run 48806565268
+# verified PASS 28/0, flashed and running; v12.9 is pushed on the
+# SAME branch to keep the Actions cache warm), plus the
+# user-approved v12.9 fixes for the three v12.8 flash-day issues:
+#   0a. OpenClash keep.d narrowed: upstream uci-defaults wrote
+#      /etc/openclash/ (whole dir) into keep.d, so a keep-config
+#      sysupgrade backed up + restored clash_meta+Geo (~85MB) into
+#      overlay and the restored core Bus-errored. Now keep.d lists
+#      only user data (config/custom/history/overwrite/
+#      rule_provider/proxy_provider dirs, china ipsets, root
+#      *.yaml/*.yml); core/ + Geo are excluded. Patched at the
+#      generation source (OpenClash uci-defaults, section 1b) AND
+#      shipped narrowed in the image overlay (Files lib/upgrade/
+#      keep.d/luci-app-openclash, gated in section 4).
+#   0b. OpenClash overlay guard is SHA256-based (was size-only, so a
+#      same-size damaged core survived): same SHA -> delete copy,
+#      different SHA + -v fails -> delete, different SHA + runs ->
+#      keep user core; Geo same SHA -> delete copy.
+#   0c. Panel 0.5.0-r5: login guard lets logged-out state through
+#      (BackendState=NeedsLogin/"Logged out" overrides stale state
+#      Config / last-IP evidence and allows `tailscale up`).
+# v12.8 changes (historical, carried over):
 #   1. Panel 0.5.0-r4: login tri-state (logged in / NeedsLogin /
 #      stopped; stopped never shows unlogged, stale auth link or the
 #      login button), last-IP persistence, login guard (existing
@@ -102,7 +120,7 @@ grep -q "^CONFIG_PACKAGE_coreutils-base64=y" .config || { echo "ERROR: .config m
 grep -q "^CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-112m-nmbm=y" .config || { echo "ERROR: .config missing 112m-nmbm target device symbol"; exit 1; }
 [ -d "$GITHUB_WORKSPACE/Files-ax3000t-112m" ] || { echo "ERROR: Files-ax3000t-112m/ missing from the repo checkout"; exit 1; }
 
-echo "=== AX3000T-112m clean DiyScript start (v12.8-clean) ==="
+echo "=== AX3000T-112m clean DiyScript start (v12.9-clean) ==="
 
 # ---------------------------------------------------------------- 1. OpenClash (official upstream v0.48.002)
 # The ImmortalWrt luci feed ships luci-app-openclash 0.47.156; the
@@ -160,7 +178,55 @@ print('status.js guide fix OK')
 PYEOF
 grep -q 'return; // disabled: guide no longer auto-opens (v12.2-clean)' "$STATUS_JS" || { echo "ERROR: status.js guide fix missing after patch"; exit 1; }
 echo "status.js OK: autoOpenGuide() returns immediately (guide no longer auto-opens)"
-# Feed sync MUST come AFTER the patch (run 48325685258 lesson): the build
+# ---------------------------------------------------------------- 1b2. OpenClash keep.d narrowing (v12.9-clean)
+# Upstream OpenClash uci-defaults (root/etc/uci-defaults/luci-openclash)
+# writes keep.d/luci-app-openclash containing ONLY "/etc/openclash/"
+# at first boot -- the whole directory. sysupgrade's
+# list_static_conffiles runs `find $(cat keep.d/*) -type f`, so a
+# directory entry recurses everything: clash_meta (57MB) + Geo
+# (~28MB) get tarred into the config backup and restored into the
+# new overlay, where the restored core was damaged (Bus error) on
+# the v12.8 flash and overlay filled. Shipping a narrowed keep.d in
+# the image alone is NOT enough: this uci-defaults script runs on
+# first boot after every sysupgrade and would overwrite it back to
+# the whole directory. Patch the generation source to write the
+# narrowed user-data list instead (same list as the image overlay
+# file Files-ax3000t-112m/lib/upgrade/keep.d/luci-app-openclash,
+# gated in section 4). Excluded: core/ (baked mihomo), Geo
+# Country.mmdb/GeoIP.dat/GeoSite.dat (+ ASN/Model downloads),
+# cache.db + clash symlink (runtime, recreated on start).
+# Root *.yaml/*.yml: list_static_conffiles word-splits keep.d lines
+# unquoted, so the glob expands against the live filesystem at
+# backup time; no match -> literal path, find errors to /dev/null
+# and the other entries still list (fixture-verified).
+OC_UCI_DEFAULTS="package/luci-app-openclash/root/etc/uci-defaults/luci-openclash"
+[ -f "$OC_UCI_DEFAULTS" ] || { echo "ERROR: OpenClash uci-defaults missing (upstream tree moved?)"; exit 1; }
+python3 - "$OC_UCI_DEFAULTS" <<'PYEOF' || { echo "ERROR: OpenClash keep.d narrowing patch failed"; exit 1; }
+import sys
+p = sys.argv[1]
+src = open(p).read()
+anchor = 'cat > "/lib/upgrade/keep.d/luci-app-openclash" <<-EOF\n/etc/openclash/\nEOF\n'
+assert src.count(anchor) == 1, 'keep.d heredoc anchor count != 1: %d' % src.count(anchor)
+narrowed = ('cat > "/lib/upgrade/keep.d/luci-app-openclash" <<-EOF\n'
+            '/etc/openclash/config/\n'
+            '/etc/openclash/custom/\n'
+            '/etc/openclash/history/\n'
+            '/etc/openclash/overwrite/\n'
+            '/etc/openclash/rule_provider/\n'
+            '/etc/openclash/proxy_provider/\n'
+            '/etc/openclash/china_ip_route.ipset\n'
+            '/etc/openclash/china_ip6_route.ipset\n'
+            '/etc/openclash/*.yaml\n'
+            '/etc/openclash/*.yml\n'
+            'EOF\n')
+src = src.replace(anchor, narrowed, 1)
+open(p, 'w').write(src)
+print('openclash keep.d narrowing patch OK')
+PYEOF
+grep -qx '/etc/openclash/config/' "$OC_UCI_DEFAULTS" || { echo "ERROR: keep.d narrowing missing config/ after patch"; exit 1; }
+if grep -qx '/etc/openclash/' "$OC_UCI_DEFAULTS"; then echo "ERROR: keep.d still whole-directory /etc/openclash/ after patch"; exit 1; fi
+echo "openclash keep.d OK: narrowed to user data (no core/, no Geo) at generation source"
+# Feed sync MUST come AFTER the patches (run 48325685258 lesson): the build
 # compiles feeds/luci/applications/luci-app-openclash, not package/. If
 # the feed copy is overwritten before the patch, it keeps the UNPATCHED
 # status.js and the guide fix silently never ships (the package/-only
@@ -172,9 +238,11 @@ FEED_FIXED=0
 for d in $(find feeds -type d -name luci-app-openclash 2>/dev/null || true); do
 	FEED_FIXED=$((FEED_FIXED+1))
 	grep -q 'return; // disabled: guide no longer auto-opens (v12.2-clean)' "$d/root/www/luci-static/resources/openclash/js/status.js" || { echo "ERROR: status.js guide fix missing in feed copy $d (build would ship unpatched UI)"; exit 1; }
+	grep -qx '/etc/openclash/config/' "$d/root/etc/uci-defaults/luci-openclash" || { echo "ERROR: keep.d narrowing missing in feed copy $d (build would ship whole-dir keep.d)"; exit 1; }
+	if grep -qx '/etc/openclash/' "$d/root/etc/uci-defaults/luci-openclash"; then echo "ERROR: keep.d whole-directory line still in feed copy $d"; exit 1; fi
 done
 [ "$FEED_FIXED" -ge 1 ] || { echo "ERROR: no feed copy of luci-app-openclash found after overwrite (build path unknown)"; exit 1; }
-echo "feed status.js OK: guide fix present in package/ + all $FEED_FIXED feed copie(s)"
+echo "feed openclash OK: guide fix + keep.d narrowing present in package/ + all $FEED_FIXED feed copie(s)"
 
 # ---------------------------------------------------------------- 1c. Tailscale LuCI panel: hand-written minimal panel (v12.4-clean, user-requested; v12.5-clean bundles the cache writer)
 # v12.3-clean shipped the community app (Tokisaki-Galaxy
@@ -254,7 +322,11 @@ if grep -q "^CONFIG_PACKAGE_luci-app-tailscale-simple=y" .config; then
 	# The Makefile must install the writer explicitly to /usr/bin with
 	# mode 0755 (INSTALL_BIN), and the panel's manual refresh action
 	# must call exactly that path.
-	grep -q 'PKG_RELEASE:=4' package/luci-app-tailscale-simple/Makefile || { echo "ERROR: tailscale-simple PKG_RELEASE is not 4 (v12.8 panel r4)"; exit 1; }
+	grep -q 'PKG_RELEASE:=5' package/luci-app-tailscale-simple/Makefile || { echo "ERROR: tailscale-simple PKG_RELEASE is not 5 (v12.9 panel r5)"; exit 1; }
+	# v12.9 r5: login guard must let logged-out state through
+	# (BackendState=NeedsLogin/"Logged out" overrides stale evidence).
+	grep -q 'backend_logged_out' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller missing backend_logged_out (v12.9 r5)"; exit 1; }
+	grep -q '"Logged out"' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller missing Logged out state (v12.9 r5)"; exit 1; }
 	# v12.8 r4: login tri-state + login guard + last-IP persistence +
 	# --accept-routes; up_in_progress must parse /proc argv in Lua,
 	# never pgrep -f (self-match); stopped state must not offer login.
@@ -285,7 +357,7 @@ if grep -q "^CONFIG_PACKAGE_luci-app-tailscale-simple=y" .config; then
 		echo "ERROR: a feed copy of luci-app-tailscale-simple exists -- stop rather than build a mixed tree"
 		exit 1
 	fi
-	echo "tailscale UI OK: hand-written luci-app-tailscale-simple 0.5.0-r4 (repo package/, LAN 192.168.3.0/24, firewall detection, login tri-state + guard, keep.d), package/ only, no feed copy"
+	echo "tailscale UI OK: hand-written luci-app-tailscale-simple 0.5.0-r5 (repo package/, LAN 192.168.3.0/24, firewall detection, login tri-state + guard + logged-out pass, keep.d), package/ only, no feed copy"
 fi
 
 # ---------------------------------------------------------------- 1d. First-boot defaults: LAN 192.168.3.1, hostname AX3000T (v12.3-clean, user-requested)
@@ -477,9 +549,33 @@ grep -q 'tailscale.settings.enabled' files/etc/uci-defaults/99-tailscale-firstbo
 grep -q 'clash_meta' files/etc/uci-defaults/99-tailscale-firstboot || { echo "ERROR: uci-defaults missing OpenClash overlay guard (clash_meta, v12.8)"; exit 1; }
 grep -q 'logger -t tailscale-firstboot' files/etc/uci-defaults/99-tailscale-firstboot || { echo "ERROR: uci-defaults missing logger calls (v12.8)"; exit 1; }
 grep -q 'exit "$rc"' files/etc/uci-defaults/99-tailscale-firstboot || { echo "ERROR: uci-defaults missing non-zero exit path (v12.8)"; exit 1; }
-[ ! -e files/etc/rc.local ] || { echo "ERROR: rc.local must not ship in v12.8-clean (no hooks)"; exit 1; }
-[ ! -e files/etc/init.d ] || { echo "ERROR: init.d must not ship in v12.8-clean (no custom init)"; exit 1; }
-[ ! -e files/etc/config ] || { echo "ERROR: etc/config must not ship in v12.8-clean (no baked configs)"; exit 1; }
+# v12.9: image keep.d for OpenClash must be the narrowed user-data
+# list, byte-identical to the list the patched uci-defaults writes
+# (section 1b2). Whole-directory /etc/openclash/ here would back up
+# clash_meta+Geo (~85MB) on the next sysupgrade.
+[ -f files/lib/upgrade/keep.d/luci-app-openclash ] || { echo "ERROR: overlay missing lib/upgrade/keep.d/luci-app-openclash (v12.9)"; exit 1; }
+cat > /tmp/keepd-openclash-expected <<'KEEPEOF'
+/etc/openclash/config/
+/etc/openclash/custom/
+/etc/openclash/history/
+/etc/openclash/overwrite/
+/etc/openclash/rule_provider/
+/etc/openclash/proxy_provider/
+/etc/openclash/china_ip_route.ipset
+/etc/openclash/china_ip6_route.ipset
+/etc/openclash/*.yaml
+/etc/openclash/*.yml
+KEEPEOF
+diff -u /tmp/keepd-openclash-expected files/lib/upgrade/keep.d/luci-app-openclash || { echo "ERROR: overlay keep.d/luci-app-openclash differs from narrowed list (v12.9)"; exit 1; }
+if grep -qx '/etc/openclash/' files/lib/upgrade/keep.d/luci-app-openclash; then echo "ERROR: overlay keep.d still whole-directory (v12.9)"; exit 1; fi
+if grep -q 'core/clash_meta\|Country.mmdb\|GeoIP.dat\|GeoSite.dat' files/lib/upgrade/keep.d/luci-app-openclash; then echo "ERROR: overlay keep.d must not list core/Geo (v12.9)"; exit 1; fi
+echo "overlay keep.d OK: luci-app-openclash narrowed (user data only, no core/Geo)"
+# v12.9: overlay guard must be SHA-based, not size-only.
+grep -q 'SHA256 identical to rom' files/etc/uci-defaults/99-tailscale-firstboot || { echo "ERROR: uci-defaults overlay guard not SHA-based (v12.9)"; exit 1; }
+if grep -q 'same size as rom' files/etc/uci-defaults/99-tailscale-firstboot; then echo "ERROR: uci-defaults still size-only guard (v12.9)"; exit 1; fi
+[ ! -e files/etc/rc.local ] || { echo "ERROR: rc.local must not ship in v12.9-clean (no hooks)"; exit 1; }
+[ ! -e files/etc/init.d ] || { echo "ERROR: init.d must not ship in v12.9-clean (no custom init)"; exit 1; }
+[ ! -e files/etc/config ] || { echo "ERROR: etc/config must not ship in v12.9-clean (no baked configs)"; exit 1; }
 # All 3 must be REAL files, never symlinks (no /tmp scheme, no /rom links).
 for f in etc/openclash/GeoSite.dat etc/openclash/GeoIP.dat etc/openclash/Country.mmdb; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay file missing: $f"; exit 1; }
@@ -595,7 +691,7 @@ echo "tailscale init OK: TS_DEBUG_FIREWALL_MODE intact, no TS_ACCEPT_DNS (v11.7 
 # ---------------------------------------------------------------- 5. reverse gates (removed packages must not be selected)
 # Fail the build if any of these is selected in the input .config.
 for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
-	if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} must not ship in v12.8-clean"; exit 1; fi
+	if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} must not ship in v12.9-clean"; exit 1; fi
 done
 echo "reverse gates OK: none of the removed packages selected"
 
@@ -608,4 +704,4 @@ echo "reverse gates OK: none of the removed packages selected"
 grep -q 'PKG_NAME:=tailscale' package/feeds/packages/tailscale/Makefile || { echo "ERROR: tailscale feed Makefile does not look like tailscale"; exit 1; }
 echo "tailscale OK: official packages feed provides the daemon"
 
-echo "=== AX3000T-112m clean DiyScript done: openclash 0.48.002 + guide fix + tailscale-simple 0.5.0-r4 (cache writer bundled+hardened, manual refresh, firewall detection, login tri-state + guard, keep.d) + tailscale 1.106.4 self-built multicall + uci-defaults first-boot (firewall device + dropbear + boot-state + overlay guard) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="
+echo "=== AX3000T-112m clean DiyScript done: openclash 0.48.002 + guide fix + keep.d narrowed + tailscale-simple 0.5.0-r5 (cache writer bundled+hardened, manual refresh, firewall detection, login tri-state + guard + logged-out pass, keep.d) + tailscale 1.106.4 self-built multicall + uci-defaults first-boot (firewall device + dropbear + boot-state + SHA overlay guard) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="

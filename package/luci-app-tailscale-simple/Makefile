@@ -38,11 +38,14 @@
 # pgrep 自匹配、停机也读缓存/资源并标过期、防火墙行停机按实际
 # 规则显示；缓存脚本加锁+唯一 tmp+timeout（手动刷新，无 cron）；
 # 新增 keep.d 保留局域网拦截名单与上次 IP。PKG_RELEASE 3→4。
+# 0.5.0-r5 (2026-12-12，v12.9-clean)：login 防呆放行登出态——缓存
+# BackendState=NeedsLogin 或 "Logged out" 时压过 state Config/上次
+# IP 陈旧证据，放行 tailscale up。PKG_RELEASE 4→5。
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-tailscale-simple
 PKG_VERSION:=0.5.0
-PKG_RELEASE:=4
+PKG_RELEASE:=5
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=handwritten
 
