@@ -37,6 +37,18 @@
 -- 检测（读 nft 实际生效的 fw4 input 链，tailscale0 跳 input_lan 即
 -- 已放行，不只读 UCI 意图）；修正过时文案（无 cron、手动刷新，
 -- 删「每 5 分钟自动更新」说法）；未登录时授权链接更醒目。
+-- 0.5.0-r4 改动（2026-12-11，v12.8-clean，审计阻断 2/3 + 建议
+-- 6/8/9/11/12）：登录三态（已登录 / 未登录 NeedsLogin / 服务未运行），
+-- 停机不报未登录、不挂旧授权链接、不给一键登录按钮；上次 IP 持久化
+-- 到 /etc/tailscale-simple-last-state，停机显示「上次 IP」；授权链接
+-- 仅 running 且未登录且 UP_LOG 新鲜（mtime <600s）时显示；login 前
+-- 查已有登录态（state 文件含 Config / 缓存 BackendState 非
+-- NeedsLogin / 上次 IP 记录），已有登录态只启服务不跑 tailscale up
+-- （防误跑 up 生成新节点、IP 变化）；up 补 --accept-routes；
+-- up_in_progress 改纯 Lua 遍历 /proc 解析 argv（旧 pgrep 全命令行匹配经 sh -c
+-- 执行会自匹配父 shell，疑似恒命中）；停机也读状态/资源缓存并标
+-- 过期，资源区停机可见、CPU% 标注生命周期平均、带快照时间；
+-- 防火墙行停机按实际规则显示。
 -- v11.7 改动（2026-12-08）：状态区加「资源占用」显示（tailscaled RSS +
 -- CPU%、系统可用内存 + Swap、clash_meta RSS），读
 -- /tmp/tailscale-resource.json（tailscale-status-cache 刷新时写一次，
@@ -60,6 +72,12 @@ local STATUS_CACHE = "/tmp/tailscale-status.json"
 local PREFS_CACHE = "/tmp/tailscale-prefs.txt"
 local STATUS_TS = "/tmp/tailscale-status.ts"
 local RESOURCE_CACHE = "/tmp/tailscale-resource.json"
+-- r4: 上次已登录 IP（一行 100.x），controller 观察到 ip4 时写入，
+-- 仅变化时写（避免每次打开页面都刷 overlay）；停机时读它显示
+-- 「上次 IP」，login 防呆也把它当已有登录态证据之一。keep.d 保留。
+local LAST_STATE_FILE = "/etc/tailscale-simple-last-state"
+-- tailscaled 本地状态文件：含 "Config" 即已有登录配置（login 防呆）。
+local STATE_FILE = "/etc/tailscale/tailscaled.state"
 
 -- v11.6 fix (2026-12-08, panel 0.5.0 crash): gsub returns TWO values
 -- (new string, replacement count), so the old `return s:gsub(...):gsub(...)`
@@ -91,9 +109,105 @@ local function read_up_log_url()
 	return data:match("https://login%.tailscale%.com/a/[A-Za-z0-9]+")
 end
 
-local function up_in_progress()
+-- r4: 是否有 tailscale up 正在跑。旧实现经 sh -c 跑 pgrep 全命令行匹配，
+-- 父 shell 命令行本身含匹配串，busybox pgrep 疑似恒命中（login
+-- 永远报「授权等待中」）。改纯 Lua 遍历 /proc/[0-9]*/cmdline 解析
+-- argv：argv[0] basename 为 tailscale 且 argv[1] 为 up 才算。
+-- proc_root 参数默认 /proc，便于夹具测试注入假 proc 目录。
+local function up_in_progress(proc_root)
+	proc_root = proc_root or "/proc"
+	local entries = {}
+	local ok, fs = pcall(require, "nixio.fs")
+	if ok and fs and fs.dir then
+		local it = fs.dir(proc_root)
+		if it then for name in it do entries[#entries + 1] = name end end
+	else
+		local p = io.popen("ls -1 " .. proc_root .. " 2>/dev/null")
+		if p then
+			for line in p:lines() do entries[#entries + 1] = trim(line) end
+			p:close()
+		end
+	end
+	for _, name in ipairs(entries) do
+		if name:match("^%d+$") then
+			local f = io.open(proc_root .. "/" .. name .. "/cmdline", "rb")
+			if f then
+				local data = f:read("*a") or ""
+				f:close()
+				local argv = {}
+				local pos = 1
+				while true do
+					local z = data:find("\0", pos, true)
+					if not z then
+						argv[#argv + 1] = data:sub(pos)
+						break
+					end
+					argv[#argv + 1] = data:sub(pos, z - 1)
+					pos = z + 1
+				end
+				local base = (argv[1] or ""):match("([^/]+)$") or ""
+				if base == "tailscale" and argv[2] == "up" then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+-- 文件 mtime（epoch 秒），查不到返回 nil。
+local function file_mtime(path)
 	local sys = require("luci.sys")
-	return sys.call("pgrep -f 'tailscale up' >/dev/null 2>&1") == 0
+	local out = trim(sys.exec("stat -c %Y " .. path .. " 2>/dev/null"))
+	return tonumber(out)
+end
+
+-- 读上次已登录 IP（/etc/tailscale-simple-last-state，一行 100.x）。
+local function read_last_ip()
+	local f = io.open(LAST_STATE_FILE, "r")
+	if not f then return nil end
+	local ip = trim(f:read("*a") or "")
+	f:close()
+	if ip:match("^100%.%d+%.%d+%.%d+$") then return ip end
+	return nil
+end
+
+-- 持久化上次 IP：仅变化时写，避免每次刷页面都写 overlay。
+local function persist_last_ip(ip)
+	if not ip or read_last_ip() == ip then return end
+	local f = io.open(LAST_STATE_FILE, "w")
+	if f then f:write(ip .. "\n") f:close() end
+end
+
+-- 缓存 status JSON 里的 BackendState（如 Running / NeedsLogin），
+-- 无缓存或解析不到返回 nil。只做字符串匹配，不全量解析 JSON。
+local function cached_backend_state()
+	local f = io.open(STATUS_CACHE, "r")
+	if not f then return nil end
+	local raw = f:read("*a") or ""
+	f:close()
+	return raw:match('"BackendState"%s*:%s*"([^"]+)"')
+end
+
+-- r4 login 防呆：是否已有登录态。任一成立即算已有：
+--  1. /etc/tailscale/tailscaled.state 含 "Config"；
+--  2. 缓存 BackendState 存在且非 NeedsLogin；
+--  3. 有上次 IP 记录。
+-- 已有登录态时 login 只启服务等自动上线，绝不跑 tailscale up
+-- （误跑 up 可能生成新节点、IP 变化、子网路由要重批）。
+local function has_login_state()
+	local f = io.open(STATE_FILE, "r")
+	if f then
+		local data = f:read("*a") or ""
+		f:close()
+		if data:find('"Config"', 1, true) or data:find("Config", 1, true) then
+			return true
+		end
+	end
+	local backend = cached_backend_state()
+	if backend and backend ~= "NeedsLogin" then return true end
+	if read_last_ip() then return true end
+	return false
 end
 
 -- 被禁局域网访问的 Tailscale IP 集合（读 /etc/tailscale-lan-blocked，
@@ -410,6 +524,12 @@ local function get_state()
 	st.running = daemon_running()
 	st.ip4 = nil
 	st.logged_in = false
+	-- r4 三态：logged_in（running 且拿到 100.x）/ needs_login
+	-- （running 且确实未登录）/ stopped（服务未运行，登录态看上次
+	-- 记录）；starting = running、已有登录态但还没拿到 IP（等待上线，
+	-- 不报未登录、不给登录按钮）。
+	st.login_state = "stopped"
+	st.last_ip = read_last_ip()
 	st.status_text = ""
 	st.nodes = {}
 	st.peers = 0
@@ -419,8 +539,10 @@ local function get_state()
 	st.cache_time = nil -- 缓存快照时间 HH:MM（无缓存时为 nil）
 	st.cache_stale = false -- 缓存超过 10 分钟即过期
 	st.res = nil -- 资源占用（v11.7；无快照时为 nil，视图显示“暂无资源数据”）
-	st.firewall_allowed = firewall_allowed() -- true/false/nil（0.5.0-r3，读 nft 实际规则）
-	st.login_url = read_up_log_url()
+	st.resource_time = nil -- 资源快照时间 HH:MM（r4，资源区带时间）
+	st.resource_stale = false
+	st.firewall_allowed = firewall_allowed() -- true/false/nil（r3，读 nft 实际规则；停机也算，视图按规则显示）
+	st.login_url = nil -- r4：仅 running 且未登录且 UP_LOG 新鲜时才给（见下）
 	st.up_running = up_in_progress()
 
 	-- Tailscale 版本（tailscaled --version 首行，与 daemon 状态无关）。
@@ -442,34 +564,70 @@ local function get_state()
 		-- 0.5.0: 不再实时调 `tailscale status`（~8s）。登录态只看本机
 		-- 是否拿到 100.x 地址：未登录时 tailscale ip -4 为空。
 		st.logged_in = st.ip4 ~= nil
-		-- 缓存新鲜度（视图显示“缓存于 HH:MM”；超过 10 分钟标过期）。
-		local age = cache_age()
-		if age ~= nil then
-			st.cache_time = os.date("%H:%M", os.time() - age)
-			st.cache_stale = age > 600
+		if st.logged_in then
+			st.login_state = "logged_in"
+			persist_last_ip(st.ip4)
+			st.last_ip = st.ip4
+		else
+			local backend = cached_backend_state()
+			if backend == "NeedsLogin" then
+				-- 确实未登录（可能已退出登录）：清掉上次 IP 记录，
+				-- 免得 login 防呆被陈旧记录挡住、永远跑不了 up。
+				os.remove(LAST_STATE_FILE)
+				st.last_ip = nil
+				st.login_state = "needs_login"
+			elseif has_login_state() then
+				st.login_state = "starting"
+			else
+				st.login_state = "needs_login"
+			end
 		end
-		-- 节点表（读缓存 JSON，含本机，本机打 is_self 标记；peers 计数不含本机）。
-		-- lan_allowed 由被禁列表决定（本机为 nil，视图不显示勾选框）。
-		-- 第二返回值是子网路由批准状态（Self.AllowedIPs 里有本机 LAN 段即已批准）。
-		st.nodes, st.routes_approved = parse_nodes(read_blocked())
-		local n = 0
-		for _, nd in ipairs(st.nodes) do
-			if not nd.is_self then n = n + 1 end
+		-- 授权链接仅当次新鲜生成时显示：running 且未登录，且 UP_LOG
+		-- mtime 在 600 秒内；旧链接（停机残留/上次登录的）不展示，
+		-- 防误点生成新节点。
+		if st.login_state == "needs_login" then
+			local mt = file_mtime(UP_LOG)
+			if mt and (os.time() - mt) < 600 then
+				st.login_url = read_up_log_url()
+			end
 		end
-		st.peers = n
-		-- 子网路由：读缓存的 debug prefs，找本机 LAN 段。
-		local pf = io.open(PREFS_CACHE, "r")
-		local prefs = ""
-		if pf then prefs = pf:read("*a") or "" pf:close() end
-		if prefs:find(LAN_ROUTE, 1, true) then
-			st.routes_advertised = true
-		elseif prefs ~= "" then
-			st.routes_advertised = false
-		end
-		-- 资源占用（v11.7）：读 /tmp/tailscale-resource.json 快照。
-		st.res = read_resource()
 	else
+		st.login_state = "stopped"
 		st.status_text = "tailscaled 未运行。"
+	end
+
+	-- r4：缓存不再限 running 分支读——停机也显示上次节点/路由/资源
+	-- 快照并标过期（旧版停机 cache_time 不显示、误报「暂无缓存」，
+	-- Clash 单开时也看不到 clash RSS）。
+	local age = cache_age()
+	if age ~= nil then
+		st.cache_time = os.date("%H:%M", os.time() - age)
+		st.cache_stale = age > 600
+	end
+	-- 节点表（读缓存 JSON，含本机，本机打 is_self 标记；peers 计数不含本机）。
+	-- lan_allowed 由被禁列表决定（本机为 nil，视图不显示勾选框）。
+	-- 第二返回值是子网路由批准状态（Self.AllowedIPs 里有本机 LAN 段即已批准）。
+	st.nodes, st.routes_approved = parse_nodes(read_blocked())
+	local n = 0
+	for _, nd in ipairs(st.nodes) do
+		if not nd.is_self then n = n + 1 end
+	end
+	st.peers = n
+	-- 子网路由：读缓存的 debug prefs，找本机 LAN 段。
+	local pf = io.open(PREFS_CACHE, "r")
+	local prefs = ""
+	if pf then prefs = pf:read("*a") or "" pf:close() end
+	if prefs:find(LAN_ROUTE, 1, true) then
+		st.routes_advertised = true
+	elseif prefs ~= "" then
+		st.routes_advertised = false
+	end
+	-- 资源占用（v11.7）：读 /tmp/tailscale-resource.json 快照，停机也读。
+	st.res = read_resource()
+	local rmt = file_mtime(RESOURCE_CACHE)
+	if rmt then
+		st.resource_time = os.date("%H:%M", rmt)
+		st.resource_stale = (os.time() - rmt) > 600
 	end
 	return st
 end
@@ -488,8 +646,9 @@ end
 -- /etc/rc.d/S80tailscale 软链接；而 sysupgrade 不备份 rc.d，刷机后
 -- 软链接回到镜像默认值（开）。所以把用户的开关意图记在
 -- /etc/config/tailscale 的 settings.enabled 里（/etc/config 由
--- keep.d 备份，升级不丢），再由开机脚本 99-tailscale-last-state
--- 在首次启动时把记录的状态应用到 rc.d。
+-- keep.d 备份，升级不丢），再由开机脚本 99-tailscale-firstboot
+-- （v12.8 起读 settings.enabled 应用到 rc.d）在首次启动时把记录
+-- 的状态应用到 rc.d。
 -- Start/Restart/Login 成功后记 enabled=1 并 enable；Stop 成功后
 -- 记 enabled=0 并 disable。只改动作，不改按钮显示与版本栏。
 local function persist_boot_state(on)
@@ -558,13 +717,36 @@ function action()
 			st.message = "已登录，无需再次授权。"
 		elseif st.up_running then
 			st.message = "授权正在等待中，请刷新页面查看链接（不要重复点）。"
+		elseif has_login_state() then
+			-- r4 防呆：已有登录态（state 含 Config / BackendState 非
+			-- NeedsLogin / 上次 IP 记录）只启服务等自动上线，绝不跑
+			-- tailscale up——停机/刚开机没拿到 IP 不等于未登录，
+			-- 误跑 up 可能生成新节点、IP 变化、子网路由要重批。
+			persist_boot_state(true)
+			sys.call("/etc/init.d/tailscale start >/dev/null 2>&1")
+			st = get_state()
+			for _ = 1, 10 do
+				if st.running then break end
+				os.execute("sleep 1")
+				st = get_state()
+			end
+			if st.logged_in then
+				st.message = "已有登录状态，服务已启动并自动上线，无需重新授权。"
+			elseif st.running then
+				st.message = "已有登录状态，服务已启动，正在自动上线（未运行 tailscale up），请稍后刷新页面。"
+			else
+				st.errmsg = "已有登录状态，但服务启动失败，请用 SSH 检查 /etc/init.d/tailscale status。"
+			end
 		else
-			-- 后台跑 tailscale up（先确保服务在跑），输出写日志文件；
-			-- 授权链接从日志里取，页面刷新后显示。外层命令立即返回，
-			-- 不阻塞页面。路由广播通达网段 192.168.3.0/24；--accept-dns=false 防 Tailscale 接管 DNS（v11）。
+			-- 确无登录态才后台跑 tailscale up（先确保服务在跑），输出
+			-- 写日志文件；授权链接从日志里取，页面刷新后显示。外层
+			-- 命令立即返回，不阻塞页面。路由广播通达网段
+			-- 192.168.3.0/24；--accept-dns=false 防 Tailscale 接管 DNS
+			-- （v11）；--accept-routes（r4）防 up 复位用户手动开的
+			-- accept-routes。
 			os.remove(UP_LOG)
 			persist_boot_state(true)
-			sys.call("(/etc/init.d/tailscale start >/dev/null 2>&1; sleep 2; tailscale up --accept-dns=false --advertise-routes=" .. LAN_ROUTE .. " >" .. UP_LOG .. " 2>&1 &) ")
+			sys.call("(/etc/init.d/tailscale start >/dev/null 2>&1; sleep 2; tailscale up --accept-dns=false --accept-routes --advertise-routes=" .. LAN_ROUTE .. " >" .. UP_LOG .. " 2>&1 &) ")
 			st = get_state()
 			st.message = "已发起登录，请等几秒后刷新页面，下方会显示授权链接，点开登录你的 Tailscale 账号即可。"
 		end

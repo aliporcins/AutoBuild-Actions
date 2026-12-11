@@ -1,9 +1,27 @@
 #!/bin/bash
 # AutoBuild DiyScript -- Xiaomi Mi Router AX3000T (112M UBI, NMBM layout)
-# CLEAN BUILD v12.7-clean (2026-12-11). Based on v12.6-clean (branch
-# build/ax3000t-112m-20261211-v12.6-clean, commit 8fbf2a46, run
-# 48691610023 verified PASS, flashed and running), plus the
-# user-approved v12.7 changes:
+# CLEAN BUILD v12.8-clean (2026-12-11). Based on v12.7-clean (branch
+# build/ax3000t-112m-20261211-v12.7-clean, run 48745523418 verified
+# PASS 25/0, flashed and running; v12.8 is pushed on the SAME branch
+# to keep the Actions cache warm), plus the user-approved v12.8
+# changes (v12.7 audit blockers 1-5 + suggestions 6-13,15):
+#   1. Panel 0.5.0-r4: login tri-state (logged in / NeedsLogin /
+#      stopped; stopped never shows unlogged, stale auth link or the
+#      login button), last-IP persistence, login guard (existing
+#      login state -> start service only, never `tailscale up`),
+#      --accept-routes, up_in_progress pure-Lua /proc argv parse
+#      (pgrep self-match fix), cache/resource readable while stopped
+#      with staleness marks, firewall row by live rule while stopped.
+#   2. Cache writer hardened: mkdir lock, unique PID tmp files,
+#      `timeout 20` on tailscale queries (manual refresh, no cron).
+#   3. uci-defaults extended (still exactly 1 script): applies
+#      tailscale.settings.enabled to rc.d at boot, OpenClash overlay
+#      guard (broken upper clash_meta / duplicate Geo cleanup),
+#      logger on every action, non-zero exit when no lan zone.
+#   4. Panel keep.d: /etc/tailscale-lan-blocked +
+#      /etc/tailscale-simple-last-state survive sysupgrade.
+#   No component version or default changes vs v12.7.
+# v12.7-clean changes (historical, carried over):
 #   1. Tailscale 1.106.4 (same version as v12.6) is now SELF-BUILT as
 #      a single multicall binary (ts_include_cli + feature-omit tags
 #      + strip) instead of the official two static binaries
@@ -84,7 +102,7 @@ grep -q "^CONFIG_PACKAGE_coreutils-base64=y" .config || { echo "ERROR: .config m
 grep -q "^CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-112m-nmbm=y" .config || { echo "ERROR: .config missing 112m-nmbm target device symbol"; exit 1; }
 [ -d "$GITHUB_WORKSPACE/Files-ax3000t-112m" ] || { echo "ERROR: Files-ax3000t-112m/ missing from the repo checkout"; exit 1; }
 
-echo "=== AX3000T-112m clean DiyScript start (v12.7-clean) ==="
+echo "=== AX3000T-112m clean DiyScript start (v12.8-clean) ==="
 
 # ---------------------------------------------------------------- 1. OpenClash (official upstream v0.48.002)
 # The ImmortalWrt luci feed ships luci-app-openclash 0.47.156; the
@@ -179,9 +197,10 @@ echo "feed status.js OK: guide fix present in package/ + all $FEED_FIXED feed co
 # subnet-route approval / resource sections stayed empty until a cache
 # file existed. v12.5-clean bundles the writer INSIDE the panel package
 # (root/usr/bin/tailscale-status-cache, installed 0755 by the package
-# Makefile; byte-identical to the v11.x original, SHA256-gated below).
+# Makefile; v11.x original plus the v12.8 r4 hardening -- mkdir lock,
+# unique PID tmp files, timeout 20 on queries -- SHA256-gated below).
 # Still NO cron -- the cache refreshes only when the panel's manual
-# "refresh status" action runs it (controller line 547). What works
+# "refresh status" action runs it. What works
 # live: daemon start/stop/restart, login (auth link), Tailscale IP,
 # tailscaled version. The panel itself never crashes on a missing cache.
 if grep -q "^CONFIG_PACKAGE_luci-app-tailscale-simple=y" .config; then
@@ -220,19 +239,37 @@ if grep -q "^CONFIG_PACKAGE_luci-app-tailscale-simple=y" .config; then
 	# conflict with the feed daemon's config).
 	[ ! -e package/luci-app-tailscale-simple/root/etc/config/tailscale ] || { echo "ERROR: tailscale-simple ships its own /etc/config/tailscale (would conflict with the feed daemon's config)"; exit 1; }
 	# v12.5-clean: the panel package bundles the cache writer
-	# (root/usr/bin/tailscale-status-cache). Byte-identical to the
-	# v11.x original (canonical source: ax3000t-v116 Files overlay);
-	# the older v11.5 copy WITHOUT the resource snapshot must NOT be
-	# used -- the panel's resource section reads /tmp/tailscale-resource.json.
+	# (root/usr/bin/tailscale-status-cache), v11.x original plus the
+	# v12.8 r4 hardening (lock/unique tmp/timeout); the older v11.5
+	# copy WITHOUT the resource snapshot must NOT be used -- the
+	# panel's resource section reads /tmp/tailscale-resource.json.
 	[ -f package/luci-app-tailscale-simple/root/usr/bin/tailscale-status-cache ] || { echo "ERROR: tailscale-simple missing bundled cache writer root/usr/bin/tailscale-status-cache (v12.5)"; exit 1; }
 	[ -x package/luci-app-tailscale-simple/root/usr/bin/tailscale-status-cache ] || { echo "ERROR: bundled tailscale-status-cache is not executable (must install 0755)"; exit 1; }
-	echo "0cf0ee5a0069fd7586c1005d3a0d34ca28a91ae91fc9a899e2e346719646a05e  package/luci-app-tailscale-simple/root/usr/bin/tailscale-status-cache" | sha256sum -c - || { echo "ERROR: bundled tailscale-status-cache SHA256 mismatch (must be byte-identical to the v11.x original)"; exit 1; }
+	echo "31b38281d051c99f73b997866ccc4d370ee700110095d841f68fba824d55982d  package/luci-app-tailscale-simple/root/usr/bin/tailscale-status-cache" | sha256sum -c - || { echo "ERROR: bundled tailscale-status-cache SHA256 mismatch (must be the v12.8 r4 hardened writer)"; exit 1; }
+	grep -q 'tailscale-status-cache.lock' package/luci-app-tailscale-simple/root/usr/bin/tailscale-status-cache || { echo "ERROR: bundled tailscale-status-cache missing mkdir lock (v12.8)"; exit 1; }
+	grep -q 'timeout 20' package/luci-app-tailscale-simple/root/usr/bin/tailscale-status-cache || { echo "ERROR: bundled tailscale-status-cache missing timeout 20 queries (v12.8)"; exit 1; }
+	! grep -q 'cron job runs this script' package/luci-app-tailscale-simple/root/usr/bin/tailscale-status-cache || { echo "ERROR: bundled tailscale-status-cache still claims a cron job (manual refresh only, v12.8)"; exit 1; }
 	grep -q 'tailscale-resource.json' package/luci-app-tailscale-simple/root/usr/bin/tailscale-status-cache || { echo "ERROR: bundled tailscale-status-cache missing resource snapshot (v11.7 -- old v11.5 copy?)"; exit 1; }
 	sh -n package/luci-app-tailscale-simple/root/usr/bin/tailscale-status-cache || { echo "ERROR: bundled tailscale-status-cache fails shell syntax check"; exit 1; }
 	# The Makefile must install the writer explicitly to /usr/bin with
 	# mode 0755 (INSTALL_BIN), and the panel's manual refresh action
-	# must call exactly that path (controller line 547).
-	grep -q 'PKG_RELEASE:=3' package/luci-app-tailscale-simple/Makefile || { echo "ERROR: tailscale-simple PKG_RELEASE is not 3 (v12.7 panel change)"; exit 1; }
+	# must call exactly that path.
+	grep -q 'PKG_RELEASE:=4' package/luci-app-tailscale-simple/Makefile || { echo "ERROR: tailscale-simple PKG_RELEASE is not 4 (v12.8 panel r4)"; exit 1; }
+	# v12.8 r4: login tri-state + login guard + last-IP persistence +
+	# --accept-routes; up_in_progress must parse /proc argv in Lua,
+	# never pgrep -f (self-match); stopped state must not offer login.
+	grep -q 'login_state' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller missing login_state tri-state (v12.8 r4)"; exit 1; }
+	grep -q 'has_login_state' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller missing has_login_state login guard (v12.8 r4)"; exit 1; }
+	grep -q 'tailscale-simple-last-state' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller missing last-state persistence (v12.8 r4)"; exit 1; }
+	grep -q -- '--accept-routes' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple up command missing --accept-routes (v12.8 r4)"; exit 1; }
+	grep -q -- '--accept-routes' package/luci-app-tailscale-simple/luasrc/view/tailscale-simple/overview.htm || { echo "ERROR: tailscale-simple view SSH hint missing --accept-routes (v12.8 r4)"; exit 1; }
+	! grep -q "pgrep -f" package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller still uses pgrep -f (self-match, v12.8 r4)"; exit 1; }
+	grep -q '服务未运行（上次已登录' package/luci-app-tailscale-simple/luasrc/view/tailscale-simple/overview.htm || { echo "ERROR: tailscale-simple view missing stopped-state wording (v12.8 r4)"; exit 1; }
+	# v12.8: keep.d must preserve the LAN-blocked list and last IP
+	# across sysupgrade (audit blocker 5).
+	[ -f package/luci-app-tailscale-simple/root/lib/upgrade/keep.d/luci-app-tailscale-simple ] || { echo "ERROR: tailscale-simple missing keep.d entry (v12.8)"; exit 1; }
+	grep -qx '/etc/tailscale-lan-blocked' package/luci-app-tailscale-simple/root/lib/upgrade/keep.d/luci-app-tailscale-simple || { echo "ERROR: keep.d missing /etc/tailscale-lan-blocked (v12.8)"; exit 1; }
+	grep -qx '/etc/tailscale-simple-last-state' package/luci-app-tailscale-simple/root/lib/upgrade/keep.d/luci-app-tailscale-simple || { echo "ERROR: keep.d missing /etc/tailscale-simple-last-state (v12.8)"; exit 1; }
 	# v12.7: firewall-allowance detection must read the LIVE nft fw4
 	# input chain (not UCI intent) and the view must show the result;
 	# stale auto-refresh wording must be gone from the view.
@@ -248,7 +285,7 @@ if grep -q "^CONFIG_PACKAGE_luci-app-tailscale-simple=y" .config; then
 		echo "ERROR: a feed copy of luci-app-tailscale-simple exists -- stop rather than build a mixed tree"
 		exit 1
 	fi
-	echo "tailscale UI OK: hand-written luci-app-tailscale-simple 0.5.0-r3 (repo package/, LAN 192.168.3.0/24, firewall detection), package/ only, no feed copy"
+	echo "tailscale UI OK: hand-written luci-app-tailscale-simple 0.5.0-r4 (repo package/, LAN 192.168.3.0/24, firewall detection, login tri-state + guard, keep.d), package/ only, no feed copy"
 fi
 
 # ---------------------------------------------------------------- 1d. First-boot defaults: LAN 192.168.3.1, hostname AX3000T (v12.3-clean, user-requested)
@@ -398,7 +435,7 @@ echo "platform.sh OK: new compatible matches no special branch, falls to default
 # The overlay carries EXACTLY 3 real files under etc/openclash, all
 # baked into /rom:
 #   etc/openclash/GeoSite.dat, GeoIP.dat, Country.mmdb (Geo databases)
-# (v12.7-clean also bakes the self-built Tailscale 1.106.4 multicall
+# (v12.7-clean and later also bake the self-built Tailscale 1.106.4 multicall
 # binary at usr/sbin/tailscaled + tailscale symlink -- see 4b below;
 # outside etc/openclash, so the 3-file gate below is unaffected. The
 # overlay additionally carries etc/uci-defaults/99-tailscale-firstboot,
@@ -411,9 +448,10 @@ echo "platform.sh OK: new compatible matches no special branch, falls to default
 # and verified (size + SHA256 + ELF + version string) below, then placed
 # at files/etc/openclash/core/clash_meta so it is baked into /rom the
 # same way. OpenClash reads all 4 directly from /rom at startup -- no
-# download, no /tmp, no symlinks. There are deliberately NO uci-defaults,
-# NO rc.local, NO init scripts and NO other files in this overlay:
-# nothing here runs at boot, nothing copies anything to /tmp, nothing
+# download, no /tmp, no symlinks. The overlay's only boot-time item is
+# the single uci-defaults first-boot script gated below (firewall
+# device + dropbear + boot-state + OpenClash overlay guard): NO
+# rc.local, NO init scripts, nothing copies anything to /tmp, nothing
 # creates symlinks. (The old /tmp symlink scheme and its hooks are gone
 # by design.)
 mkdir -p files/etc/openclash/core
@@ -424,16 +462,24 @@ OVERLAY_COUNT=$(find files/etc/openclash -type f | wc -l)
 [ "$OVERLAY_COUNT" -eq 3 ] || { echo "ERROR: overlay must contain exactly 3 files under etc/openclash, found $OVERLAY_COUNT"; find files/etc/openclash -type f; exit 1; }
 # v12.7-clean: exactly ONE uci-defaults script ships (user-approved
 # first-boot defaults: tailscale0 -> LAN zone via device, dropbear
-# listen on all interfaces). Anything else in uci-defaults fails.
-[ -f files/etc/uci-defaults/99-tailscale-firstboot ] || { echo "ERROR: uci-defaults 99-tailscale-firstboot missing from overlay (v12.7)"; exit 1; }
+# listen on all interfaces; v12.8 adds boot-state persistence, the
+# OpenClash overlay guard and logger/non-zero-exit on failure).
+# Anything else in uci-defaults fails.
+[ -f files/etc/uci-defaults/99-tailscale-firstboot ] || { echo "ERROR: uci-defaults 99-tailscale-firstboot missing from overlay (v12.8)"; exit 1; }
 [ "$(find files/etc/uci-defaults -type f | wc -l)" -eq 1 ] || { echo "ERROR: overlay must contain exactly 1 uci-defaults script"; find files/etc/uci-defaults -type f; exit 1; }
 [ -x files/etc/uci-defaults/99-tailscale-firstboot ] || { echo "ERROR: uci-defaults 99-tailscale-firstboot not executable"; exit 1; }
 sh -n files/etc/uci-defaults/99-tailscale-firstboot || { echo "ERROR: uci-defaults 99-tailscale-firstboot fails shell syntax check"; exit 1; }
-grep -q 'add_list "firewall.@zone\[$i\].device=tailscale0"' files/etc/uci-defaults/99-tailscale-firstboot || { echo "ERROR: uci-defaults missing tailscale0 device add_list (v12.7)"; exit 1; }
-grep -q 'delete dropbear.@dropbear\[0\].Interface' files/etc/uci-defaults/99-tailscale-firstboot || { echo "ERROR: uci-defaults missing dropbear Interface delete (v12.7)"; exit 1; }
-[ ! -e files/etc/rc.local ] || { echo "ERROR: rc.local must not ship in v12.7-clean (no hooks)"; exit 1; }
-[ ! -e files/etc/init.d ] || { echo "ERROR: init.d must not ship in v12.7-clean (no custom init)"; exit 1; }
-[ ! -e files/etc/config ] || { echo "ERROR: etc/config must not ship in v12.7-clean (no baked configs)"; exit 1; }
+grep -q 'add_list "firewall.@zone\[$i\].device=tailscale0"' files/etc/uci-defaults/99-tailscale-firstboot || { echo "ERROR: uci-defaults missing tailscale0 device add_list (v12.8)"; exit 1; }
+grep -q 'delete dropbear.@dropbear\[0\].Interface' files/etc/uci-defaults/99-tailscale-firstboot || { echo "ERROR: uci-defaults missing dropbear Interface delete (v12.8)"; exit 1; }
+# v12.8: boot-state persistence (settings.enabled), OpenClash overlay
+# guard (clash_meta), logger on actions, non-zero exit on failure.
+grep -q 'tailscale.settings.enabled' files/etc/uci-defaults/99-tailscale-firstboot || { echo "ERROR: uci-defaults missing settings.enabled boot-state handling (v12.8)"; exit 1; }
+grep -q 'clash_meta' files/etc/uci-defaults/99-tailscale-firstboot || { echo "ERROR: uci-defaults missing OpenClash overlay guard (clash_meta, v12.8)"; exit 1; }
+grep -q 'logger -t tailscale-firstboot' files/etc/uci-defaults/99-tailscale-firstboot || { echo "ERROR: uci-defaults missing logger calls (v12.8)"; exit 1; }
+grep -q 'exit "$rc"' files/etc/uci-defaults/99-tailscale-firstboot || { echo "ERROR: uci-defaults missing non-zero exit path (v12.8)"; exit 1; }
+[ ! -e files/etc/rc.local ] || { echo "ERROR: rc.local must not ship in v12.8-clean (no hooks)"; exit 1; }
+[ ! -e files/etc/init.d ] || { echo "ERROR: init.d must not ship in v12.8-clean (no custom init)"; exit 1; }
+[ ! -e files/etc/config ] || { echo "ERROR: etc/config must not ship in v12.8-clean (no baked configs)"; exit 1; }
 # All 3 must be REAL files, never symlinks (no /tmp scheme, no /rom links).
 for f in etc/openclash/GeoSite.dat etc/openclash/GeoIP.dat etc/openclash/Country.mmdb; do
 	[ -f "files/$f" ] || { echo "ERROR: overlay file missing: $f"; exit 1; }
@@ -460,8 +506,8 @@ if command -v file >/dev/null 2>&1; then
 	file files/etc/openclash/core/clash_meta | grep -q "ARM aarch64" || { echo "ERROR: clash_meta is not ARM aarch64 ELF"; exit 1; }
 fi
 grep -aq "v1.19.34" files/etc/openclash/core/clash_meta || { echo "ERROR: clash_meta version string mismatch (expected v1.19.34)"; exit 1; }
-echo "overlay OK: 4 real files in /rom (GeoSite 4356022 + GeoIP 16546071 + Country.mmdb 7650367 + clash_meta v1.19.34 57344126, all SHA256 verified) + 1 uci-defaults first-boot script"
-# 4b. Tailscale 1.106.4 self-built multicall binary (v12.7-clean).
+echo "overlay OK: 4 real files in /rom (GeoSite 4356022 + GeoIP 16546071 + Country.mmdb 7650367 + clash_meta v1.19.34 57344126, all SHA256 verified) + 1 uci-defaults first-boot script (v12.8: firewall + dropbear + boot-state + overlay guard)"
+# 4b. Tailscale 1.106.4 self-built multicall binary (v12.7-clean, unchanged in v12.8).
 # v12.6 shipped the official static binaries (tailscaled 41,497,793 B
 # + real CLI 32,075,908 B): image 73MB, overlay only 4MB free. The
 # official distribution is two unstripped binaries with no CLI
@@ -531,7 +577,7 @@ if command -v file >/dev/null 2>&1; then
 	file files/usr/sbin/tailscaled | grep -q "ARM aarch64" || { echo "ERROR: tailscaled is not ARM aarch64 ELF"; exit 1; }
 fi
 echo "tailscaled OK: 1.106.4 self-built multicall $TS_SIZE B, aarch64, ts_include_cli + omit tags + strip, tailscale -> tailscaled symlink"
-# Tailscale init gate (v11.7 correction, carried into v12.7-clean):
+# Tailscale init gate (v11.7 correction, carried into v12.8-clean):
 # TS_ACCEPT_DNS is a containerboot-only variable (Tailscale's official
 # container launcher). tailscaled does NOT read it -- and procd keeps
 # only the LAST `procd_set_param env` line, so adding it clobbers
@@ -549,7 +595,7 @@ echo "tailscale init OK: TS_DEBUG_FIREWALL_MODE intact, no TS_ACCEPT_DNS (v11.7 
 # ---------------------------------------------------------------- 5. reverse gates (removed packages must not be selected)
 # Fail the build if any of these is selected in the input .config.
 for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
-	if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} must not ship in v12.7-clean"; exit 1; fi
+	if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} must not ship in v12.8-clean"; exit 1; fi
 done
 echo "reverse gates OK: none of the removed packages selected"
 
@@ -562,4 +608,4 @@ echo "reverse gates OK: none of the removed packages selected"
 grep -q 'PKG_NAME:=tailscale' package/feeds/packages/tailscale/Makefile || { echo "ERROR: tailscale feed Makefile does not look like tailscale"; exit 1; }
 echo "tailscale OK: official packages feed provides the daemon"
 
-echo "=== AX3000T-112m clean DiyScript done: openclash 0.48.002 + guide fix + tailscale-simple 0.5.0-r3 (cache writer bundled, manual refresh, firewall detection) + tailscale 1.106.4 self-built multicall + uci-defaults first-boot (firewall device + dropbear) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="
+echo "=== AX3000T-112m clean DiyScript done: openclash 0.48.002 + guide fix + tailscale-simple 0.5.0-r4 (cache writer bundled+hardened, manual refresh, firewall detection, login tri-state + guard, keep.d) + tailscale 1.106.4 self-built multicall + uci-defaults first-boot (firewall device + dropbear + boot-state + overlay guard) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="

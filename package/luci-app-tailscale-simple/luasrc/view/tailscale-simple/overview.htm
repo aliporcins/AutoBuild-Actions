@@ -15,15 +15,15 @@
 </div>
 <div class="cbi-value">
 	<label class="cbi-value-title">本机 Tailscale IP</label>
-	<div class="cbi-value-field"><% if ip4 then %><%=ip4%><% else %>—<% end %></div>
+	<div class="cbi-value-field"><% if ip4 then %><%=ip4%><% elseif last_ip then %>上次 IP <%=last_ip%>（当前未上线）<% else %>—<% end %></div>
 </div>
 <div class="cbi-value">
 	<label class="cbi-value-title">登录状态</label>
-	<div class="cbi-value-field"><% if logged_in then %><span style="color:#16a34a">✓ 已登录</span><% elseif login_url then %><span style="color:#d97706">未登录</span>，请点授权链接登录：<a href="<%=login_url%>" target="_blank"><%=login_url%></a><% else %>未登录（点下方“一键登录”后这里会显示授权链接）<% end %></div>
+	<div class="cbi-value-field"><% if login_state == "logged_in" or logged_in then %><span style="color:#16a34a">✓ 已登录</span><% elseif login_state == "stopped" or not running then %><% if last_ip then %>服务未运行（上次已登录，上次 IP <%=last_ip%>）<% else %>服务未运行（上次登录状态未知）<% end %><% elseif login_state == "starting" then %>已有登录状态，正在自动上线，请稍后刷新<% elseif login_url then %><span style="color:#d97706">未登录</span>，请点授权链接登录：<a href="<%=login_url%>" target="_blank"><%=login_url%></a><% else %>未登录（点下方“一键登录”后这里会显示授权链接）<% end %></div>
 </div>
 <div class="cbi-value">
 	<label class="cbi-value-title">防火墙放行</label>
-	<div class="cbi-value-field"><% if not running then %>服务未运行<% elseif firewall_allowed == true then %><span style="color:#16a34a">✓ 已放行（tailscale0 已进 LAN 区域）</span><% elseif firewall_allowed == false then %><span style="color:#dc2626">✗ 未放行（tailscale0 未进 LAN 区域，远程 SSH/访问会被防火墙挡住）</span><% else %>未知（查不到防火墙规则）<% end %></div>
+	<div class="cbi-value-field"><% if firewall_allowed == true and not running then %><span style="color:#16a34a">✓ 已放行（规则在位，服务未运行）</span><% elseif firewall_allowed == true then %><span style="color:#16a34a">✓ 已放行（tailscale0 已进 LAN 区域）</span><% elseif firewall_allowed == false then %><span style="color:#dc2626">✗ 未放行（tailscale0 未进 LAN 区域，远程 SSH/访问会被防火墙挡住）</span><% else %>未知（查不到防火墙规则）<% end %></div>
 </div>
 <div class="cbi-value">
 	<label class="cbi-value-title">已连接节点</label>
@@ -31,18 +31,19 @@
 </div>
 <div class="cbi-value">
 	<label class="cbi-value-title">子网路由 192.168.3.0/24</label>
-	<div class="cbi-value-field"><% if routes_advertised == true and routes_approved == true then %><span style="color:#16a34a">✓ 已批准并生效</span><% elseif routes_advertised == true then %>广播中（<a href="https://login.tailscale.com/admin/machines" target="_blank">去 Tailscale 后台批准</a>后才生效）<% elseif routes_advertised == false then %>未广播<% else %>未知（服务未运行或查不到）<% end %></div>
+	<div class="cbi-value-field"><% if routes_advertised == true and routes_approved == true then %><span style="color:#16a34a">✓ 已批准并生效</span><% elseif routes_advertised == true then %>广播中（<a href="https://login.tailscale.com/admin/machines" target="_blank">去 Tailscale 后台批准</a>后才生效）<% elseif routes_advertised == false then %>未广播<% else %>未知（暂无缓存或查不到）<% end %><% if cache_stale then %>（缓存数据，已过期）<% end %></div>
 </div>
 <div class="cbi-value">
 	<label class="cbi-value-title">状态缓存</label>
-	<div class="cbi-value-field"><% if cache_time then %>缓存于 <%=cache_time%>（手动刷新更新）<% if cache_stale then %><span style="color:#c66a5e">，已过期，请点“刷新状态”</span><% end %><% else %>暂无缓存（服务未运行或还没刷新过；点“刷新状态”立即查询）<% end %></div>
+	<div class="cbi-value-field"><% if cache_time then %>缓存于 <%=cache_time%>（手动刷新更新）<% if cache_stale then %><span style="color:#c66a5e">，已过期，请点“刷新状态”</span><% end %><% else %>暂无缓存（还没刷新过；点“刷新状态”立即查询）<% end %></div>
 </div>
 
-<% if running and res then %>
+<% if res then %>
 <h3>资源占用</h3>
+<p>资源快照<% if resource_time then %>于 <%=resource_time%><% end %>（手动刷新更新）<% if resource_stale then %><span style="color:#c66a5e">，已过期，请点“刷新状态”</span><% end %>；CPU% 为 tailscaled 生命周期平均，不是瞬时占用。</p>
 <div class="cbi-value">
 	<label class="cbi-value-title">tailscaled 内存</label>
-	<div class="cbi-value-field"><% if res.ts_rss_mb then %><span style="color:<%=res.ts_rss_color%>"><%=res.ts_rss_mb%> MB</span><% if res.ts_cpu_pct then %>（CPU <%=res.ts_cpu_pct%>%）<% end %><% else %>—<% end %></div>
+	<div class="cbi-value-field"><% if not running then %>未运行<% elseif res.ts_rss_mb then %><span style="color:<%=res.ts_rss_color%>"><%=res.ts_rss_mb%> MB</span><% if res.ts_cpu_pct then %>（CPU <%=res.ts_cpu_pct%>%，生命周期平均）<% end %><% else %>—<% end %></div>
 </div>
 <div class="cbi-value">
 	<label class="cbi-value-title">系统可用内存</label>
@@ -58,12 +59,12 @@
 	<div class="cbi-value-field"><%=res.clash_rss_mb%> MB（OpenClash 在运行）</div>
 </div>
 <% end %>
-<% if res.both_mb then %>
+<% if running and res.both_mb then %>
 <div class="cbi-value">
 	<div class="cbi-value-field"><span style="color:#dc2626">Tailscale 与 Clash 同时运行，可用内存不足（两者共占约 <%=res.both_mb%> MB；3000T 只有 234 MB 内存，只开一个才稳定）。</span></div>
 </div>
 <% end %>
-<% elseif running then %>
+<% else %>
 <h3>资源占用</h3>
 <div class="cbi-value">
 	<div class="cbi-value-field">暂无资源数据（缓存未生成；可点“刷新状态”立即查询）。</div>
@@ -85,11 +86,11 @@
 	<div class="cbi-value">
 		<label class="cbi-value-title">登录授权</label>
 		<div class="cbi-value-field">
-			<% if logged_in then %><span style="color:#16a34a">✓ 已登录，无需授权。</span><% else %><button type="submit" name="action" value="login" class="cbi-button cbi-button-apply">一键登录</button> 点后等几秒刷新页面，下方会出现授权链接。<% end %>
+			<% if login_state == "logged_in" or logged_in then %><span style="color:#16a34a">✓ 已登录，无需授权。</span><% elseif login_state == "stopped" or not running then %><% if last_ip then %>服务未运行（上次已登录）；点上方“启动”后会自动上线，无需重新授权。<% else %>服务未运行；先点上方“启动”，若确实未登录这里会出现一键登录。<% end %><% elseif login_state == "starting" then %>已有登录状态，正在自动上线，无需授权。<% else %><button type="submit" name="action" value="login" class="cbi-button cbi-button-apply">一键登录</button> 点后等几秒刷新页面，下方会出现授权链接。<% end %>
 		</div>
 	</div>
 </form>
-<% if login_url and not logged_in then %>
+<% if login_url and login_state == "needs_login" then %>
 <div class="cbi-value">
 	<label class="cbi-value-title">授权链接</label>
 	<div class="cbi-value-field"><a href="<%=login_url%>" target="_blank"><%=login_url%></a><p>点开链接登录你的 Tailscale 账号授权这台设备；授权后刷新本页，状态会变成已登录。</p></div>
@@ -145,6 +146,7 @@
 
 <h3>节点列表</h3>
 <p>「允许访问局域网」取消勾选后，该设备的 Tailscale 地址会被防火墙挡住，进不了局域网 192.168.3.0/24；重新勾选即放行。默认全部勾选（与以前一样）。本机不需要经防火墙进自己的局域网，没有勾选框。</p>
+<% if cache_time and (cache_stale or not running) then %><p>节点信息来自状态缓存（缓存于 <%=cache_time%><% if cache_stale then %>，已过期<% end %>），在线状态可能已变化；点“刷新状态”更新。</p><% end %>
 <% if nodes and #nodes > 0 then %>
 <table class="table">
 	<tr class="tr table-titles">
@@ -167,7 +169,7 @@
 	<% end %>
 </table>
 <% else %>
-<p>暂无节点信息（服务未运行或未登录）。</p>
+<p>暂无节点信息（暂无缓存或未登录）。</p>
 <% end %>
-<p>登录不成功或链接刷不出来时，用 SSH 跑 <code>tailscale up --advertise-routes=192.168.3.0/24</code>，按提示打开链接授权。</p>
+<p>登录不成功或链接刷不出来时，用 SSH 跑 <code>tailscale up --accept-dns=false --accept-routes --advertise-routes=192.168.3.0/24</code>，按提示打开链接授权。</p>
 <%+footer%>

@@ -21,7 +21,7 @@
 # 号（tailscale version 首行）；操作区加「刷新状态」按钮。
 # 0.5.0 (2026-12-07，v11.5；用户 2026-12-07 08:03 批准)：修 UI 加载慢
 # ——页面不再实时调 `tailscale status`（3000T 实测 8.31 秒），改读
-# /usr/bin/tailscale-status-cache 每 5 分钟刷新的 /tmp 缓存；「刷新
+# /usr/bin/tailscale-status-cache 手动刷新写入的 /tmp 缓存；「刷新
 # 状态」改成 POST 立即重查；加「去官网管理设备」按钮
 # （https://login.tailscale.com/admin/machines）。
 # 0.5.0-r2 (2026-12-10，v12.5-clean)：包内新增 root/usr/bin/
@@ -31,11 +31,18 @@
 # 0.5.0-r3 (2026-12-11，v12.7-clean)：面板加防火墙放行检测（读 nft
 # 实际生效规则）、修正过时文案（无 cron、手动刷新）、未登录授权
 # 链接更醒目。PKG_RELEASE 2→3。
+# 0.5.0-r4 (2026-12-11，v12.8-clean)：登录三态（已登录/未登录/
+# 服务未运行，停机不报未登录、不挂旧授权链接、不给一键登录）、
+# 上次 IP 持久化、login 防呆（已有登录态不跑 tailscale up）、
+# up 补 --accept-routes、up_in_progress 纯 Lua 遍历 /proc 修
+# pgrep 自匹配、停机也读缓存/资源并标过期、防火墙行停机按实际
+# 规则显示；缓存脚本加锁+唯一 tmp+timeout（手动刷新，无 cron）；
+# 新增 keep.d 保留局域网拦截名单与上次 IP。PKG_RELEASE 3→4。
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-tailscale-simple
 PKG_VERSION:=0.5.0
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=handwritten
 
@@ -45,7 +52,7 @@ LUCI_PKGARCH:=all
 
 include $(TOPDIR)/feeds/luci/luci.mk
 
-# v12.5-clean: explicit install section. This OVERRIDES luci.mk's
+# v12.8-clean (r4; install section added in v12.5-clean): explicit install section. This OVERRIDES luci.mk's
 # default Package/$(PKG_NAME)/install (a later define wins in make),
 # so it replicates the default verbatim for this package (luasrc +
 # root/ copy, cp -pR preserves modes) and adds ONE explicit step:
@@ -53,7 +60,8 @@ include $(TOPDIR)/feeds/luci/luci.mk
 # The root/ copy above would also carry it (root/usr/bin/ is part of
 # the tree), but the explicit INSTALL_BIN guarantees the mode even if
 # the copy ever lost it. No cron, no hooks -- the panel's manual
-# "refresh status" action (controller line 547) runs this script.
+# "refresh status" action runs this script. The root/ copy also
+# carries lib/upgrade/keep.d/luci-app-tailscale-simple (r4).
 define Package/$(PKG_NAME)/install
 	$(INSTALL_DIR) $(1)$(LUCI_LIBRARYDIR)
 	cp -pR $(PKG_BUILD_DIR)/luasrc/* $(1)$(LUCI_LIBRARYDIR)/

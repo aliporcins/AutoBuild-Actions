@@ -4,6 +4,18 @@
 # device xiaomi_mi-router-ax3000t-112m-nmbm (single UBI 112MB @ 0x600000,
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 #
+# v12.8-clean (2026-12-11, same branch build/ax3000t-112m-20261211-
+# v12.7-clean, pushed on top to keep the Actions cache warm): based on
+# v12.7-clean (run 48745523418 verified PASS 25/0, flashed). Changes
+# are panel/uci-defaults only, no component version or default
+# changes: panel 0.5.0-r4 (login tri-state, last-IP persistence,
+# login guard, --accept-routes, /proc argv up-check, stopped-state
+# cache/resource display, keep.d for LAN-blocked list + last IP),
+# cache writer lock/unique-tmp/timeout, uci-defaults boot-state
+# (settings.enabled) + OpenClash overlay guard + logger. Tailscale
+# stays the 1.106.4 self-built single multicall binary from v12.7.
+# Package set below is UNCHANGED from v12.7 (comments only here).
+#
 # v12.7-clean (2026-12-11, branch build/ax3000t-112m-20261211-v12.7-clean):
 # Based on v12.6-clean (commit 8fbf2a46, run 48691610023 verified
 # PASS, flashed and running). User-approved changes: (1) Tailscale
@@ -64,11 +76,12 @@
 # full metapackage including luci-app-package-manager) + Chinese
 # (default-settings-chn, CONFIG_LUCI_LANG_zh_Hans=y) + OpenClash
 # (luci-app-openclash, official upstream 0.48.002, vendored by the
-# DiyScript) + Tailscale daemon (tailscale 1.106.4, official
-# precompiled static binary from pkgs.tailscale.com, installed by the
-# DiyScript over the feed 1.80.3 binaries; feed package still provides
-# init script + config) + Tailscale LuCI panel
-# (luci-app-tailscale-simple 0.5.0, hand-written minimal panel,
+# DiyScript) + Tailscale daemon (tailscale 1.106.4, self-built single
+# multicall binary -- ts_include_cli + feature-omit tags + strip --
+# compiled by the DiyScript in the runner and installed over the feed
+# 1.80.3 binaries; feed package still provides init script + config)
+# + Tailscale LuCI panel
+# (luci-app-tailscale-simple 0.5.0-r4, hand-written minimal panel,
 # vendored in repo package/ by the DiyScript -- no official 24.10
 # feed ships it) + router essentials
 # (wireless drivers, PPPoE, firewall4, dnsmasq-full, openssl-util +
@@ -81,16 +94,18 @@
 #   luci-i18n-tailscale-community-zh-cn, luci-app-totp -- none of
 #   these are selected (workflow reverse-gates fail the build if any
 #   of them survives defconfig).
-# - Tailscale LuCI panel: luci-app-tailscale-simple 0.5.0 IS
+# - Tailscale LuCI panel: luci-app-tailscale-simple 0.5.0-r4 IS
 #   included (hand-written minimal panel, vendored in repo package/
-#   by the DiyScript from the v11.x line, newest copy v11.9).
+#   by the DiyScript from the v11.x line, newest copy v11.9; r4 adds
+#   the login tri-state/guard and stopped-state cache display).
 #   NOTE: 0.5.0 is a cached-status panel -- it reads /tmp cache files
-#   written by tailscale-status-cache. v12.4-clean shipped no cache
-#   writer, so those sections stayed empty; v12.5-clean bundles the
-#   writer in the panel package (manual refresh only, no cron), so
-#   the node list / subnet-route approval / resource sections now
-#   populate after pressing "刷新状态". Start/stop/login, Tailscale IP
-#   and tailscaled version work live. No official 24.10 feed ships any
+#   written by tailscale-status-cache (bundled in the panel package
+#   since v12.5-clean, hardened with lock/timeout in v12.8; manual
+#   refresh only, no cron), so the node list / subnet-route approval
+#   / resource sections populate after pressing "刷新状态" and stay
+#   readable (marked stale) while the daemon is stopped.
+#   Start/stop/login, Tailscale IP and tailscaled version work live.
+#   No official 24.10 feed ships any
 #   Tailscale panel (verified 404 on immortalwrt-24.10 and openwrt-24.10
 #   luci feeds, 2026-12-09); the community app was merged into official
 #   LuCI for 25.12+, not 24.10.
@@ -99,7 +114,7 @@
 #   and clash_meta v1.19.34. OpenClash reads all 4 directly from /rom;
 #   no download, no /tmp, no symlinks.
 #
-# Defaults after flashing (v12.7-clean, DiyScript source patch + uci-defaults):
+# Defaults after flashing (v12.8-clean, DiyScript source patch + uci-defaults):
 # LAN 192.168.3.1, hostname AX3000T. WiFi is ON by default with open
 # SSID ImmortalWrt and no encryption (mac80211.uc default -- NOT
 # changed in this version): after flashing, open http://192.168.3.1
@@ -306,7 +321,7 @@ CONFIG_PACKAGE_luci=y
 CONFIG_PACKAGE_luci-app-firewall=y
 CONFIG_PACKAGE_luci-app-openclash=y
 # v12.4-clean: Tailscale LuCI panel (luci-app-tailscale-simple
-# 0.5.0, hand-written minimal panel, vendored in repo package/ by
+# 0.5.0, r4 since v12.8-clean; hand-written minimal panel, vendored in repo package/ by
 # the DiyScript -- no official 24.10 feed ships it). Package name is
 # luci-app-tailscale-simple, NOT luci-app-tailscale.
 CONFIG_PACKAGE_luci-app-tailscale-simple=y

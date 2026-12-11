@@ -1,8 +1,11 @@
 #!/bin/sh
-# v12.7-clean first-boot defaults (user-approved 2026-12-11).
+# v12.8-clean first-boot defaults (user-approved 2026-12-11; extends the
+# v12.7-clean script, still exactly ONE uci-defaults script).
 # Runs once on first boot (and once after each sysupgrade, when the new
-# image's uci-defaults are present again), then OpenWrt deletes it.
-# Idempotent: safe to run when the settings are already in place.
+# image's uci-defaults are present again), then OpenWrt deletes it --
+# unless it exits non-zero, in which case it is kept and retried on the
+# next boot. Idempotent: safe to run when the settings are already in
+# place. Every action is logged via logger (no silent failures).
 #
 # 1. Firewall: add the daemon-created tailscale0 interface to the LAN
 #    zone via `device` (not `network` -- tailscale0 is not a network
@@ -11,17 +14,31 @@
 #    this, Tailscale logs in but inbound SSH/LuCI via Tailscale is
 #    rejected by the firewall until the user fixes it by hand.
 #    The LAN zone is found by name, not assumed to be @zone[0].
+#    If no lan zone is found, log an error and exit non-zero at the
+#    end so the script is kept for the next boot (v12.8; the v12.7
+#    version silently exited 0 and was deleted forever).
+rc=0
+found_lan=0
 i=0
 while uci -q get "firewall.@zone[$i].name" >/dev/null 2>&1; do
 	if [ "$(uci -q get "firewall.@zone[$i].name")" = "lan" ]; then
+		found_lan=1
 		if ! uci -q get "firewall.@zone[$i].device" | grep -qw tailscale0; then
 			uci add_list "firewall.@zone[$i].device=tailscale0"
+			logger -t tailscale-firstboot "added tailscale0 device to firewall lan zone (@zone[$i])"
+		else
+			logger -t tailscale-firstboot "tailscale0 already in firewall lan zone (@zone[$i])"
 		fi
 		break
 	fi
 	i=$((i + 1))
 done
-uci commit firewall
+if [ "$found_lan" -eq 1 ]; then
+	uci commit firewall
+else
+	logger -t tailscale-firstboot "ERROR: firewall lan zone not found, tailscale0 not added; will retry next boot"
+	rc=1
+fi
 #
 # 2. dropbear: listen on all interfaces. The stock default restricts
 #    dropbear to the LAN interface only, so SSH to the Tailscale IP
@@ -30,7 +47,79 @@ uci commit firewall
 #    the Interface restriction makes both addresses answer. The
 #    firewall still decides who can reach port 22 (WAN input is
 #    rejected by default; LAN + tailscale0 are allowed).
+#    NOTE: assumes the stock single dropbear section @dropbear[0]
+#    (true for the stock config; a hand-added second section would
+#    keep its own Interface restriction).
 uci -q delete dropbear.@dropbear[0].Interface
 uci commit dropbear
+logger -t tailscale-firstboot "dropbear Interface restriction removed (listen on all interfaces)"
 #
-exit 0
+# 3. Boot-state persistence (v12.8, audit blocker 1): the panel records
+#    the user's on/off intent in uci tailscale.settings.enabled
+#    (/etc/config survives sysupgrade), but rc.d does not -- the image
+#    ships S80tailscale enabled, so a user who stopped Tailscale got
+#    it back after flashing (competing with Clash for memory). Apply
+#    the recorded intent here: enabled=0 -> disable (+ stop as a
+#    fallback in case the daemon already started); enabled=1 or unset
+#    (fresh install) -> enable.
+#    TAILSCALE_INIT is overridable for fixture tests.
+TAILSCALE_INIT="${TAILSCALE_INIT:-/etc/init.d/tailscale}"
+ts_enabled="$(uci -q get tailscale.settings.enabled 2>/dev/null)"
+if [ "$ts_enabled" = "0" ]; then
+	"$TAILSCALE_INIT" disable >/dev/null 2>&1
+	"$TAILSCALE_INIT" stop >/dev/null 2>&1
+	logger -t tailscale-firstboot "tailscale.settings.enabled=0: service disabled at boot (user had it stopped)"
+else
+	"$TAILSCALE_INIT" enable >/dev/null 2>&1
+	logger -t tailscale-firstboot "tailscale.settings.enabled=${ts_enabled:-unset}: service enabled at boot"
+fi
+#
+# 4. OpenClash overlay guard (v12.8, audit blocker 4): a keep-config
+#    sysupgrade carries /overlay/upper/etc/openclash over, including
+#    a truncated clash_meta copy (interrupted online core update)
+#    that shadows the intact /rom core and Bus-errors on start, and
+#    byte-identical Geo copies wasting overlay (live-proven twice,
+#    v12.5->v12.7). Clean only what is provably redundant/broken:
+#    - upper core exists, size differs from rom core, AND running it
+#      with -v fails -> delete the upper file itself (deleting the
+#      upper file does not create a whiteout; the rom core shows
+#      through). A different-size core that runs fine is a user
+#      installed newer core and is kept.
+#    - Geo file in upper with SHA256 identical to rom -> delete the
+#      upper copy; different content is kept.
+#    UPPER_OC/ROM_OC are overridable for fixture tests.
+UPPER_OC="${UPPER_OC:-/overlay/upper/etc/openclash}"
+ROM_OC="${ROM_OC:-/rom/etc/openclash}"
+if [ -f "$UPPER_OC/core/clash_meta" ] && [ -f "$ROM_OC/core/clash_meta" ]; then
+	upper_size=$(wc -c < "$UPPER_OC/core/clash_meta" | tr -d ' ')
+	rom_size=$(wc -c < "$ROM_OC/core/clash_meta" | tr -d ' ')
+	if [ "$upper_size" != "$rom_size" ]; then
+		if command -v timeout >/dev/null 2>&1; then
+			timeout 10 "$UPPER_OC/core/clash_meta" -v >/dev/null 2>&1
+		else
+			"$UPPER_OC/core/clash_meta" -v >/dev/null 2>&1
+		fi
+		if [ $? -ne 0 ]; then
+			rm -f "$UPPER_OC/core/clash_meta"
+			logger -t tailscale-firstboot "removed broken upper clash_meta (${upper_size}B, rom ${rom_size}B, -v failed); rom core restored"
+		else
+			logger -t tailscale-firstboot "upper clash_meta differs from rom (${upper_size}B vs ${rom_size}B) but runs OK, keeping it"
+		fi
+	else
+		logger -t tailscale-firstboot "upper clash_meta same size as rom (${upper_size}B), keeping it"
+	fi
+fi
+for geo in GeoSite.dat GeoIP.dat Country.mmdb; do
+	if [ -f "$UPPER_OC/$geo" ] && [ -f "$ROM_OC/$geo" ]; then
+		upper_sha=$(sha256sum "$UPPER_OC/$geo" 2>/dev/null | awk '{print $1}')
+		rom_sha=$(sha256sum "$ROM_OC/$geo" 2>/dev/null | awk '{print $1}')
+		if [ -n "$upper_sha" ] && [ "$upper_sha" = "$rom_sha" ]; then
+			rm -f "$UPPER_OC/$geo"
+			logger -t tailscale-firstboot "removed duplicate upper $geo (SHA256 identical to rom)"
+		else
+			logger -t tailscale-firstboot "upper $geo differs from rom, keeping it"
+		fi
+	fi
+done
+#
+exit "$rc"

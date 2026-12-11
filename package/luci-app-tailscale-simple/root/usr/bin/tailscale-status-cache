@@ -1,16 +1,22 @@
 #!/bin/sh
 # tailscale-status-cache -- refresh the cached `tailscale status --json`
-# snapshot used by the luci-app-tailscale-simple panel (v11.5).
+# snapshot used by the luci-app-tailscale-simple panel (v11.5; r4 in
+# v12.8-clean adds locking, unique tmp files and timeouts).
 #
 # `tailscale status` takes ~8s on this box, so the panel no longer calls
-# it on every page load; a cron job runs this script every 5 minutes and
-# the panel reads the cache files. Atomic update via tmp+mv; a failed or
-# empty run leaves the previous cache in place. Also refreshes the
-# `tailscale debug prefs` snapshot (subnet-route advertised state) and,
-# since v11.7, a resource snapshot (/tmp/tailscale-resource.json) for
-# the panel's "资源占用" section (tailscaled RSS + CPU%, Clash RSS,
-# system memory + Swap). The resource part runs even when tailscaled
-# is stopped; the status/prefs parts are a no-op then.
+# it on every page load; the panel's manual "refresh status" action runs
+# this script (no cron) and the panel reads the cache files. Atomic
+# update via tmp+mv; a failed or empty run leaves the previous cache in
+# place. Also refreshes the `tailscale debug prefs` snapshot
+# (subnet-route advertised state) and, since v11.7, a resource snapshot
+# (/tmp/tailscale-resource.json) for the panel's "资源占用" section
+# (tailscaled RSS + CPU%, Clash RSS, system memory + Swap). The resource
+# part runs even when tailscaled is stopped; the status/prefs parts are
+# a no-op then.
+# r4 hardening: an atomic mkdir lock stops concurrent refreshes from
+# interleaving writes, tmp files carry the PID suffix, and the
+# tailscale queries run under `timeout 20` when available so a wedged
+# daemon cannot hang the refresh request forever.
 # No secrets: `tailscale status` output contains no keys/tokens (same
 # data the panel already displayed).
 CACHE=/tmp/tailscale-status.json
@@ -18,10 +24,38 @@ PREFS=/tmp/tailscale-prefs.txt
 TS=/tmp/tailscale-status.ts
 [ -x /usr/sbin/tailscale ] || exit 0
 
+# Lock (r4): mkdir is atomic. If another refresh holds the lock, exit
+# quietly -- it will publish fresh cache momentarily. A lock older
+# than 120s is stale (holder killed); remove it and retry once.
+LOCKDIR=/tmp/tailscale-status-cache.lock
+LOCK_HELD=""
+if ! mkdir "$LOCKDIR" 2>/dev/null; then
+	LOCK_MTIME=$(stat -c %Y "$LOCKDIR" 2>/dev/null)
+	NOW=$(date +%s)
+	if [ -n "$LOCK_MTIME" ] && [ $((NOW - LOCK_MTIME)) -gt 120 ]; then
+		rmdir "$LOCKDIR" 2>/dev/null
+		mkdir "$LOCKDIR" 2>/dev/null || exit 0
+	else
+		exit 0
+	fi
+fi
+LOCK_HELD=1
+trap '[ -n "$LOCK_HELD" ] && rmdir "$LOCKDIR" 2>/dev/null' EXIT INT TERM
+
+# Run a tailscale query under a 20s timeout when `timeout` exists
+# (busybox timeout on the router); fall back to a direct run.
+run_ts() {
+	if command -v timeout >/dev/null 2>&1; then
+		timeout 20 "$@"
+	else
+		"$@"
+	fi
+}
+
 # Resource snapshot (v11.7): the panel's "资源占用" section reads this
-# file (same 5-min cadence as the status cache; the panel "刷新状态"
-# action re-runs this script, so it refreshes too). Atomic tmp+mv; a
-# failed or empty run leaves the previous snapshot in place.
+# file (manual refresh only, same run as the status cache; the panel
+# "刷新状态" action runs this script, so it refreshes too). Atomic
+# tmp+mv; a failed or empty run leaves the previous snapshot in place.
 # Runs even when tailscaled is stopped (the snapshot is then fresh the
 # moment the daemon starts, and it still covers Clash/system memory).
 # Fields: ts_pid, ts_rss_kb (tailscaled VmRSS), ts_cpu_pct (lifetime
@@ -30,6 +64,7 @@ TS=/tmp/tailscale-status.ts
 # running), mem_total_kb, mem_avail_kb, swap_total_kb, swap_free_kb
 # (from /proc/meminfo).
 RES=/tmp/tailscale-resource.json
+RES_TMP="$RES.tmp.$$"
 TS_PID=$(pidof tailscaled 2>/dev/null | awk '{print $1}')
 if [ -n "$TS_PID" ]; then
 	TS_RSS=$(awk '/^VmRSS:/ {print $2}' "/proc/$TS_PID/status" 2>/dev/null)
@@ -68,22 +103,25 @@ printf '{"ts_pid":%s,"ts_rss_kb":%s,"ts_cpu_pct":%s,"clash_rss_kb":%s,"mem_total
 	"$(num_or_null "$MEM_TOTAL")" \
 	"$(num_or_null "$MEM_AVAIL")" \
 	"$(num_or_null "$SWAP_TOTAL")" \
-	"$(num_or_null "$SWAP_FREE")" > "$RES.tmp"
-if [ -s "$RES.tmp" ] && head -n 1 "$RES.tmp" | grep -q "^{"; then
-	mv "$RES.tmp" "$RES"
+	"$(num_or_null "$SWAP_FREE")" > "$RES_TMP"
+if [ -s "$RES_TMP" ] && head -n 1 "$RES_TMP" | grep -q "^{"; then
+	mv "$RES_TMP" "$RES"
 fi
-rm -f "$RES.tmp"
+rm -f "$RES_TMP"
 
 pidof tailscaled >/dev/null 2>&1 || exit 0
-if tailscale status --json > "$CACHE.tmp" 2>/dev/null; then
-	if [ -s "$CACHE.tmp" ] && head -n 1 "$CACHE.tmp" | grep -q "^{"; then
-		mv "$CACHE.tmp" "$CACHE"
-		date +%s > "$TS"
+CACHE_TMP="$CACHE.tmp.$$"
+if run_ts tailscale status --json > "$CACHE_TMP" 2>/dev/null; then
+	if [ -s "$CACHE_TMP" ] && head -n 1 "$CACHE_TMP" | grep -q "^{"; then
+		mv "$CACHE_TMP" "$CACHE"
+		date +%s > "$TS.tmp.$$" && mv "$TS.tmp.$$" "$TS"
+		rm -f "$TS.tmp.$$"
 	fi
 fi
-rm -f "$CACHE.tmp"
-if tailscale debug prefs > "$PREFS.tmp" 2>/dev/null && [ -s "$PREFS.tmp" ]; then
-	mv "$PREFS.tmp" "$PREFS"
+rm -f "$CACHE_TMP"
+PREFS_TMP="$PREFS.tmp.$$"
+if run_ts tailscale debug prefs > "$PREFS_TMP" 2>/dev/null && [ -s "$PREFS_TMP" ]; then
+	mv "$PREFS_TMP" "$PREFS"
 fi
-rm -f "$PREFS.tmp"
+rm -f "$PREFS_TMP"
 exit 0
