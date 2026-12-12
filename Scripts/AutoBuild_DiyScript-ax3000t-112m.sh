@@ -1,5 +1,14 @@
 #!/bin/bash
 # AutoBuild DiyScript -- Xiaomi Mi Router AX3000T (112M UBI, NMBM layout)
+# CLEAN BUILD v12.10-clean (2026-12-12). Based on v12.9-clean (same
+# branch, run 48877395248 verified PASS 26/0, flashed). ONLY change:
+# ADD sing-box-tiny 1.12.25 + luci-app-homeproxy (+ zh-cn i18n)
+# alongside OpenClash, both default OFF, for memory comparison and
+# sing-box+Tailscale coexistence trial. Tiny variant: Clash API +
+# gVisor TUN + QUIC + uTLS + WireGuard by default; no embedded
+# Tailscale endpoint. keep.d narrowed (config only). Gates in
+# sections 4 (keep.d exact) and 5b (seed symbols, feed Makefiles,
+# default-off configs).
 # CLEAN BUILD v12.9-clean (2026-12-12). Based on v12.8-clean (same
 # branch build/ax3000t-112m-20261211-v12.7-clean, run 48806565268
 # verified PASS 28/0, flashed and running; v12.9 is pushed on the
@@ -120,7 +129,7 @@ grep -q "^CONFIG_PACKAGE_coreutils-base64=y" .config || { echo "ERROR: .config m
 grep -q "^CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-112m-nmbm=y" .config || { echo "ERROR: .config missing 112m-nmbm target device symbol"; exit 1; }
 [ -d "$GITHUB_WORKSPACE/Files-ax3000t-112m" ] || { echo "ERROR: Files-ax3000t-112m/ missing from the repo checkout"; exit 1; }
 
-echo "=== AX3000T-112m clean DiyScript start (v12.9-clean) ==="
+echo "=== AX3000T-112m clean DiyScript start (v12.10-clean) ==="
 
 # ---------------------------------------------------------------- 1. OpenClash (official upstream v0.48.002)
 # The ImmortalWrt luci feed ships luci-app-openclash 0.47.156; the
@@ -570,6 +579,29 @@ diff -u /tmp/keepd-openclash-expected files/lib/upgrade/keep.d/luci-app-openclas
 if grep -qx '/etc/openclash/' files/lib/upgrade/keep.d/luci-app-openclash; then echo "ERROR: overlay keep.d still whole-directory (v12.9)"; exit 1; fi
 if grep -q 'core/clash_meta\|Country.mmdb\|GeoIP.dat\|GeoSite.dat' files/lib/upgrade/keep.d/luci-app-openclash; then echo "ERROR: overlay keep.d must not list core/Geo (v12.9)"; exit 1; fi
 echo "overlay keep.d OK: luci-app-openclash narrowed (user data only, no core/Geo)"
+# v12.10: image keep.d for HomeProxy + sing-box must be the narrowed
+# config-only lists. HomeProxy's package conffiles also list
+# /etc/homeproxy/ruleset/ (downloaded .srs rule-sets, re-downloadable,
+# can be MBs) -- deliberately NOT in keep.d (v12.8 whole-dir lesson).
+# sing-box conffiles list /etc/sing-box/ whole-dir -- narrowed here to
+# the config file only.
+[ -f files/lib/upgrade/keep.d/luci-app-homeproxy ] || { echo "ERROR: overlay missing lib/upgrade/keep.d/luci-app-homeproxy (v12.10)"; exit 1; }
+cat > /tmp/keepd-homeproxy-expected <<'KEEPEOF'
+/etc/config/homeproxy
+/etc/homeproxy/certs/
+/etc/homeproxy/resources/direct_list.txt
+/etc/homeproxy/resources/proxy_list.txt
+KEEPEOF
+diff -u /tmp/keepd-homeproxy-expected files/lib/upgrade/keep.d/luci-app-homeproxy || { echo "ERROR: overlay keep.d/luci-app-homeproxy differs from narrowed list (v12.10)"; exit 1; }
+if grep -q 'ruleset' files/lib/upgrade/keep.d/luci-app-homeproxy; then echo "ERROR: overlay keep.d/luci-app-homeproxy must not list ruleset/ (v12.10)"; exit 1; fi
+[ -f files/lib/upgrade/keep.d/sing-box ] || { echo "ERROR: overlay missing lib/upgrade/keep.d/sing-box (v12.10)"; exit 1; }
+cat > /tmp/keepd-singbox-expected <<'KEEPEOF'
+/etc/config/sing-box
+/etc/sing-box/config.json
+KEEPEOF
+diff -u /tmp/keepd-singbox-expected files/lib/upgrade/keep.d/sing-box || { echo "ERROR: overlay keep.d/sing-box differs from narrowed list (v12.10)"; exit 1; }
+if grep -qx '/etc/sing-box/' files/lib/upgrade/keep.d/sing-box; then echo "ERROR: overlay keep.d/sing-box whole-directory (v12.10)"; exit 1; fi
+echo "overlay keep.d OK: luci-app-homeproxy + sing-box narrowed (config only, no rulesets)"
 # v12.9: overlay guard must be SHA-based, not size-only.
 grep -q 'SHA256 identical to rom' files/etc/uci-defaults/99-tailscale-firstboot || { echo "ERROR: uci-defaults overlay guard not SHA-based (v12.9)"; exit 1; }
 if grep -q 'same size as rom' files/etc/uci-defaults/99-tailscale-firstboot; then echo "ERROR: uci-defaults still size-only guard (v12.9)"; exit 1; fi
@@ -690,10 +722,40 @@ echo "tailscale init OK: TS_DEBUG_FIREWALL_MODE intact, no TS_ACCEPT_DNS (v11.7 
 
 # ---------------------------------------------------------------- 5. reverse gates (removed packages must not be selected)
 # Fail the build if any of these is selected in the input .config.
-for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
-	if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} must not ship in v12.9-clean"; exit 1; fi
+for pkg in luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
+	if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} must not ship in v12.10-clean"; exit 1; fi
 done
 echo "reverse gates OK: none of the removed packages selected"
+
+# ---------------------------------------------------------------- 5b. sing-box-tiny + HomeProxy (v12.10-clean)
+# Seed symbols must be present pre-defconfig (workflow re-gates them
+# post-defconfig); the FULL sing-box package must NOT be selected
+# (tiny PROVIDES sing-box for HomeProxy's dep and CONFLICTS full).
+for pkg in sing-box-tiny luci-app-homeproxy luci-i18n-homeproxy-zh-cn ucode-mod-digest; do
+	grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || { echo "ERROR: .config missing CONFIG_PACKAGE_${pkg}=y (v12.10)"; exit 1; }
+done
+if grep -q "^CONFIG_PACKAGE_sing-box=y" .config; then echo "ERROR: full sing-box selected in seed (v12.10 ships sing-box-tiny only)"; exit 1; fi
+for tag in CLASH_API GVISOR QUIC UTLS WIREGUARD; do
+	grep -q "^CONFIG_SING_BOX_TINY_BUILD_${tag}=y" .config || { echo "ERROR: .config missing CONFIG_SING_BOX_TINY_BUILD_${tag}=y (v12.10)"; exit 1; }
+done
+if grep -q "^CONFIG_SING_BOX_TINY_BUILD_TAILSCALE=y" .config; then echo "ERROR: embedded Tailscale endpoint must not build (v12.10)"; exit 1; fi
+# Feed packages must exist with the expected shape (fail fast on feed
+# moves instead of shipping a silently different sing-box).
+SB_MK="feeds/packages/net/sing-box/Makefile"
+[ -f "$SB_MK" ] || { echo "ERROR: sing-box Makefile missing: $SB_MK (feed layout moved?)"; exit 1; }
+grep -q 'PKG_NAME:=sing-box' "$SB_MK" || { echo "ERROR: sing-box feed Makefile does not look like sing-box"; exit 1; }
+grep -q 'define Package/sing-box-tiny' "$SB_MK" || { echo "ERROR: sing-box-tiny variant missing from feed Makefile (v12.10)"; exit 1; }
+grep -q 'PROVIDES:=sing-box' "$SB_MK" || { echo "ERROR: sing-box-tiny no longer PROVIDES sing-box (HomeProxy dep would pull full)"; exit 1; }
+echo "sing-box feed version: $(grep -m1 '^PKG_VERSION:=' "$SB_MK")"
+# Default OFF: feed sing-box config ships enabled '0'.
+grep -q "option enabled '0'" feeds/packages/net/sing-box/files/sing-box.conf || { echo "ERROR: sing-box default config is not enabled=0 (v12.10 default-off)"; exit 1; }
+HP_MK="feeds/luci/applications/luci-app-homeproxy/Makefile"
+[ -f "$HP_MK" ] || { echo "ERROR: luci-app-homeproxy Makefile missing: $HP_MK (feed layout moved?)"; exit 1; }
+grep -q '+sing-box' "$HP_MK" || { echo "ERROR: luci-app-homeproxy no longer depends on +sing-box"; exit 1; }
+# Default OFF: HomeProxy ships main_node 'nil' (start_service no-ops)
+# and server enabled '0'.
+grep -q "option main_node 'nil'" feeds/luci/applications/luci-app-homeproxy/root/etc/config/homeproxy || { echo "ERROR: homeproxy default main_node is not nil (v12.10 default-off)"; exit 1; }
+echo "sing-box-tiny + homeproxy OK: seed symbols present, full sing-box absent, no embedded Tailscale, both default OFF (v12.10)"
 
 # Tailscale feed package (init script + config) is still required --
 # the daemon binary itself is self-built (see 4b), but without the
@@ -704,4 +766,4 @@ echo "reverse gates OK: none of the removed packages selected"
 grep -q 'PKG_NAME:=tailscale' package/feeds/packages/tailscale/Makefile || { echo "ERROR: tailscale feed Makefile does not look like tailscale"; exit 1; }
 echo "tailscale OK: official packages feed provides the daemon"
 
-echo "=== AX3000T-112m clean DiyScript done: openclash 0.48.002 + guide fix + keep.d narrowed + tailscale-simple 0.5.0-r5 (cache writer bundled+hardened, manual refresh, firewall detection, login tri-state + guard + logged-out pass, keep.d) + tailscale 1.106.4 self-built multicall + uci-defaults first-boot (firewall device + dropbear + boot-state + SHA overlay guard) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="
+echo "=== AX3000T-112m clean DiyScript done: sing-box-tiny + homeproxy (default OFF, v12.10) + openclash 0.48.002 + guide fix + keep.d narrowed + tailscale-simple 0.5.0-r5 (cache writer bundled+hardened, manual refresh, firewall detection, login tri-state + guard + logged-out pass, keep.d) + tailscale 1.106.4 self-built multicall + uci-defaults first-boot (firewall device + dropbear + boot-state + SHA overlay guard) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="

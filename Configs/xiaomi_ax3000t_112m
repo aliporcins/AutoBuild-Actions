@@ -4,6 +4,19 @@
 # device xiaomi_mi-router-ax3000t-112m-nmbm (single UBI 112MB @ 0x600000,
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 #
+# v12.10-clean (2026-12-12, same branch build/ax3000t-112m-20261211-
+# v12.7-clean, pushed on top to keep the Actions cache warm): based on
+# v12.9-clean (run 48877395248 verified PASS 26/0, flashed). ONLY
+# change: ADD sing-box-tiny 1.12.25 (ImmortalWrt packages feed
+# openwrt-24.10) + luci-app-homeproxy + luci-i18n-homeproxy-zh-cn
+# alongside OpenClash, both default OFF (sing-box enabled=0,
+# HomeProxy main_node=nil), so the user can compare memory use and
+# try running sing-box together with Tailscale. Tiny variant chosen
+# over full: defaults already carry Clash API + gVisor TUN + QUIC +
+# uTLS + WireGuard; full only adds ACME/DHCP/embedded-Tailscale-
+# endpoint/V2Ray-API (not wanted -- no second Tailscale identity).
+# keep.d narrowed for both (config only, no downloaded rulesets).
+#
 # v12.9-clean (2026-12-12, same branch build/ax3000t-112m-20261211-
 # v12.7-clean, pushed on top to keep the Actions cache warm): based on
 # v12.8-clean (run 48806565268 verified PASS 28/0, flashed). Fixes
@@ -95,7 +108,7 @@
 # coreutils-base64 for the OpenClash subscription decode path).
 #
 # What is NOT in this build (deliberately):
-# - sing-box, daed, AdGuardHome, PassWall, UPnP, bandwidth monitor,
+# - daed, AdGuardHome, PassWall, UPnP, bandwidth monitor,
 #   Cloudflare tunnel, autoreboot, usteer, umdns, ttyd, v2ray-geoip /
 #   v2ray-geosite, luci-app-ramfree, luci-app-tailscale-community,
 #   luci-i18n-tailscale-community-zh-cn, luci-app-totp -- none of
@@ -326,6 +339,10 @@ CONFIG_PACKAGE_logd=y
 CONFIG_PACKAGE_lua=y
 CONFIG_PACKAGE_luci=y
 CONFIG_PACKAGE_luci-app-firewall=y
+# v12.10-clean: HomeProxy (sing-box LuCI platform, ImmortalWrt luci
+# feed) next to OpenClash for side-by-side comparison; default OFF
+# (main_node=nil in /etc/config/homeproxy, start_service no-ops).
+CONFIG_PACKAGE_luci-app-homeproxy=y
 CONFIG_PACKAGE_luci-app-openclash=y
 # v12.4-clean: Tailscale LuCI panel (luci-app-tailscale-simple
 # 0.5.0, r4 since v12.8-clean; hand-written minimal panel, vendored in repo package/ by
@@ -336,6 +353,7 @@ CONFIG_PACKAGE_luci-base=y
 CONFIG_PACKAGE_luci-compat=y
 CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
 CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-homeproxy-zh-cn=y
 CONFIG_PACKAGE_luci-lib-base=y
 CONFIG_PACKAGE_luci-lib-chartjs=y
 CONFIG_PACKAGE_luci-lib-ip=y
@@ -372,6 +390,21 @@ CONFIG_PACKAGE_rpcd-mod-iwinfo=y
 CONFIG_PACKAGE_rpcd-mod-luci=y
 CONFIG_PACKAGE_rpcd-mod-ucode=y
 CONFIG_PACKAGE_shellsync=y
+# v12.10-clean: sing-box TINY variant (PROVIDES sing-box, satisfies
+# HomeProxy's +sing-box dep; CONFLICTS with the full sing-box
+# package -- workflow gates fail if the full one is selected).
+# Default OFF (option enabled '0' in /etc/config/sing-box).
+CONFIG_PACKAGE_sing-box-tiny=y
+# Tiny build tags, explicit (all are also the aarch64 defaults in
+# the feed Makefile): Clash API for dashboard panels, gVisor for
+# TUN stack, QUIC for Hysteria2/HTTP3-DNS, uTLS, WireGuard.
+# Deliberately NOT set: SING_BOX_TINY_BUILD_TAILSCALE (no embedded
+# Tailscale endpoint / second identity), ACME, DHCP, V2Ray API.
+CONFIG_SING_BOX_TINY_BUILD_CLASH_API=y
+CONFIG_SING_BOX_TINY_BUILD_GVISOR=y
+CONFIG_SING_BOX_TINY_BUILD_QUIC=y
+CONFIG_SING_BOX_TINY_BUILD_UTLS=y
+CONFIG_SING_BOX_TINY_BUILD_WIREGUARD=y
 CONFIG_PACKAGE_tailscale=y
 CONFIG_PACKAGE_terminfo=y
 CONFIG_PACKAGE_ubi-utils=y
@@ -390,6 +423,7 @@ CONFIG_PACKAGE_ucode-mod-nl80211=y
 CONFIG_PACKAGE_ucode-mod-rtnl=y
 CONFIG_PACKAGE_ucode-mod-ubus=y
 CONFIG_PACKAGE_ucode-mod-uci=y
+CONFIG_PACKAGE_ucode-mod-digest=y
 CONFIG_PACKAGE_ucode-mod-uloop=y
 CONFIG_PACKAGE_uhttpd=y
 CONFIG_PACKAGE_uhttpd-mod-ubus=y

@@ -1,0 +1,4 @@
+/etc/config/homeproxy
+/etc/homeproxy/certs/
+/etc/homeproxy/resources/direct_list.txt
+/etc/homeproxy/resources/proxy_list.txt

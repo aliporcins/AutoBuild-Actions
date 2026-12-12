@@ -275,15 +275,24 @@ jobs:
         # set (standard LuCI metapackage `luci`, feed tailscale daemon,
         # upstream OpenClash 0.48.002, Tailscale panel
         # luci-app-tailscale-simple). No ramfree, no community panel.
-        for pkg in luci luci-app-openclash luci-app-tailscale-simple luci-app-firewall luci-base luci-compat tailscale dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-tun odhcpd-ipv6only odhcp6c firewall4 ip6tables-nft iptables-nft openssl-util coreutils-base64; do
+        for pkg in luci luci-app-openclash luci-app-tailscale-simple luci-app-firewall luci-base luci-compat tailscale dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-tun odhcpd-ipv6only odhcp6c firewall4 ip6tables-nft iptables-nft openssl-util coreutils-base64 sing-box-tiny luci-app-homeproxy luci-i18n-homeproxy-zh-cn ucode-mod-digest; do
           grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || { echo "ERROR: CONFIG_PACKAGE_${pkg} dropped by defconfig"; exit 1; }
         done
-        # v12.9-clean reverse gate on the POST-defconfig .config: none of
+        # v12.10-clean: sing-box TINY build tags must survive defconfig
+        # (Clash API panel, gVisor TUN, QUIC, uTLS, WireGuard); the
+        # embedded Tailscale endpoint must NOT build, and the FULL
+        # sing-box package must not be selected (tiny PROVIDES it).
+        for tag in CLASH_API GVISOR QUIC UTLS WIREGUARD; do
+          grep -q "^CONFIG_SING_BOX_TINY_BUILD_${tag}=y" .config || { echo "ERROR: CONFIG_SING_BOX_TINY_BUILD_${tag} dropped by defconfig"; exit 1; }
+        done
+        if grep -q "^CONFIG_SING_BOX_TINY_BUILD_TAILSCALE=y" .config; then echo "ERROR: embedded Tailscale endpoint selected (must not ship in v12.10-clean)"; exit 1; fi
+        if grep -q "^CONFIG_PACKAGE_sing-box=y" .config; then echo "ERROR: full sing-box selected by defconfig (v12.10 ships sing-box-tiny only)"; exit 1; fi
+        # v12.10-clean reverse gate on the POST-defconfig .config: none of
         # the removed packages may be selected (a metapackage select or a
         # stale seed line would re-add them silently). Fail here, in
         # ~1 minute, not 5h later at the manifest gate.
-        for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
-          if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} selected by defconfig (must not ship in v12.9-clean)"; exit 1; fi
+        for pkg in luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
+          if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} selected by defconfig (must not ship in v12.10-clean)"; exit 1; fi
         done
         # v11.2: do NOT gate on BUSYBOX_* symbols here. BUSYBOX_DEFAULT_*
         # symbols are promptless, so Kconfig drops any .config assignment
@@ -322,6 +331,18 @@ jobs:
         ROOTFS_BASE64=$(ls build_dir/target-*/root-*/usr/bin/base64 build_dir/target-*/root-*/usr/libexec/base64-coreutils 2>/dev/null | head -n1)
         [ -n "$ROOTFS_BASE64" ] || { echo "ERROR: base64 CLI not in built rootfs (subscription base64 fallback dead)"; exit 1; }
         echo "base64 decode path OK: $ROOTFS_OPENSSL + $ROOTFS_BASE64 in target rootfs"
+        # v12.10-clean image-level gate: sing-box binary + HomeProxy
+        # init/config must be in the assembled rootfs, both default
+        # OFF (sing-box enabled=0, HomeProxy main_node=nil).
+        ROOTFS_SINGBOX=$(ls build_dir/target-*/root-*/usr/bin/sing-box 2>/dev/null | head -n1)
+        [ -n "$ROOTFS_SINGBOX" ] || { echo "ERROR: sing-box binary not in built rootfs (v12.10)"; exit 1; }
+        ROOTFS_DIR=$(dirname "$(dirname "$(dirname "$ROOTFS_SINGBOX")")")
+        [ -f "$ROOTFS_DIR/etc/init.d/homeproxy" ] || { echo "ERROR: homeproxy init not in built rootfs (v12.10)"; exit 1; }
+        grep -q "option enabled '0'" "$ROOTFS_DIR/etc/config/sing-box" || { echo "ERROR: sing-box not default OFF in rootfs (v12.10)"; exit 1; }
+        grep -q "option main_node 'nil'" "$ROOTFS_DIR/etc/config/homeproxy" || { echo "ERROR: homeproxy main_node not nil in rootfs (v12.10 default-off)"; exit 1; }
+        [ -f "$ROOTFS_DIR/lib/upgrade/keep.d/luci-app-homeproxy" ] || { echo "ERROR: keep.d/luci-app-homeproxy not in rootfs (v12.10)"; exit 1; }
+        [ -f "$ROOTFS_DIR/lib/upgrade/keep.d/sing-box" ] || { echo "ERROR: keep.d/sing-box not in rootfs (v12.10)"; exit 1; }
+        echo "sing-box-tiny + homeproxy OK: binary + init in rootfs, both default OFF, keep.d present (v12.10)"
 
     - name: Checkout Firmware
       if: steps.compile.outcome == 'success' && !cancelled()
@@ -350,9 +371,15 @@ jobs:
         # LuCI -- including luci-app-package-manager -- DOES ship; it is
         # part of the clean build, not a removal.)
         for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
-          if grep -q "^${pkg} - " "$MANIFEST"; then echo "ERROR: ${pkg} must not ship in v12.9-clean"; exit 1; fi
+          if grep -q "^${pkg} - " "$MANIFEST"; then echo "ERROR: ${pkg} must not ship in v12.10-clean"; exit 1; fi
         done
-        echo "shipped versions OK: openclash 0.48.002, tailscale + luci-app-tailscale-simple present, removed packages absent"
+        # v12.10-clean: sing-box-TINY + HomeProxy must ship (the plain
+        # 'sing-box - ' line above stays banned = full variant).
+        grep -q '^sing-box-tiny - ' "$MANIFEST" || { echo "ERROR: sing-box-tiny missing from shipped manifest (v12.10)"; exit 1; }
+        grep -q '^luci-app-homeproxy - ' "$MANIFEST" || { echo "ERROR: luci-app-homeproxy missing from shipped manifest (v12.10)"; exit 1; }
+        grep -q '^luci-i18n-homeproxy-zh-cn - ' "$MANIFEST" || { echo "ERROR: luci-i18n-homeproxy-zh-cn missing from shipped manifest (v12.10)"; exit 1; }
+        grep '^sing-box-tiny - ' "$MANIFEST"
+        echo "shipped versions OK: openclash 0.48.002, tailscale + luci-app-tailscale-simple + sing-box-tiny + luci-app-homeproxy present, removed packages absent"
         # The sysupgrade product must be a .bin tar (kernel + root squashfs),
         # NOT a FIT .itb. Fail the run rather than uploading a wrong-format image.
         ls bin/Firmware/*squashfs-sysupgrade.bin >/dev/null || { echo "ERROR: no squashfs-sysupgrade.bin in bin/Firmware"; exit 1; }
