@@ -331,7 +331,7 @@ if grep -q "^CONFIG_PACKAGE_luci-app-tailscale-simple=y" .config; then
 	# The Makefile must install the writer explicitly to /usr/bin with
 	# mode 0755 (INSTALL_BIN), and the panel's manual refresh action
 	# must call exactly that path.
-	grep -q 'PKG_RELEASE:=5' package/luci-app-tailscale-simple/Makefile || { echo "ERROR: tailscale-simple PKG_RELEASE is not 5 (v12.9 panel r5)"; exit 1; }
+	grep -q 'PKG_RELEASE:=6' package/luci-app-tailscale-simple/Makefile || { echo "ERROR: tailscale-simple PKG_RELEASE is not 6 (v12.11 panel r6)"; exit 1; }
 	# v12.9 r5: login guard must let logged-out state through
 	# (BackendState=NeedsLogin/"Logged out" overrides stale evidence).
 	grep -q 'backend_logged_out' package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua || { echo "ERROR: tailscale-simple controller missing backend_logged_out (v12.9 r5)"; exit 1; }
