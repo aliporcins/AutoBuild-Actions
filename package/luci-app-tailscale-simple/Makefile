@@ -41,11 +41,15 @@
 # 0.5.0-r5 (2026-12-12，v12.9-clean)：login 防呆放行登出态——缓存
 # BackendState=NeedsLogin 或 "Logged out" 时压过 state Config/上次
 # IP 陈旧证据，放行 tailscale up。PKG_RELEASE 4→5。
+# 0.5.0-r6 (2026-12-12，v12.11-clean)：停机态 UI 收拢——停机只
+# 显示未运行+上次 IP（合并一行）+启动按钮+系统内存，隐藏缓存的
+# 已连接节点/子网路由/状态缓存行、tailscaled 内存行、登录授权
+# 说明行；运行态/未登录态不变。PKG_RELEASE 5→6。
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-tailscale-simple
 PKG_VERSION:=0.5.0
-PKG_RELEASE:=5
+PKG_RELEASE:=6
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=handwritten
 

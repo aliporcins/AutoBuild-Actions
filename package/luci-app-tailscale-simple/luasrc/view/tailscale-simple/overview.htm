@@ -13,19 +13,20 @@
 	<label class="cbi-value-title">版本</label>
 	<div class="cbi-value-field"><% if ts_version then %><%=ts_version%><% else %>—<% end %></div>
 </div>
-<div class="cbi-value">
+<% if running then %><div class="cbi-value">
 	<label class="cbi-value-title">本机 Tailscale IP</label>
 	<div class="cbi-value-field"><% if ip4 then %><%=ip4%><% elseif last_ip then %>上次 IP <%=last_ip%>（当前未上线）<% else %>—<% end %></div>
 </div>
+<% end %>
 <div class="cbi-value">
 	<label class="cbi-value-title">登录状态</label>
-	<div class="cbi-value-field"><% if login_state == "logged_in" or logged_in then %><span style="color:#16a34a">✓ 已登录</span><% elseif login_state == "stopped" or not running then %><% if last_ip then %>服务未运行（上次已登录，上次 IP <%=last_ip%>）<% else %>服务未运行（上次登录状态未知）<% end %><% elseif login_state == "starting" then %>已有登录状态，正在自动上线，请稍后刷新<% elseif login_url then %><span style="color:#d97706">未登录</span>，请点授权链接登录：<a href="<%=login_url%>" target="_blank"><%=login_url%></a><% else %>未登录（点下方“一键登录”后这里会显示授权链接）<% end %></div>
+	<div class="cbi-value-field"><% if login_state == "logged_in" or logged_in then %><span style="color:#16a34a">✓ 已登录</span><% elseif login_state == "stopped" or not running then %><% if last_ip then %>未运行，上次 IP <%=last_ip%>，启动后自动上线<% else %>未运行，启动后若未登录会出现一键登录<% end %><% elseif login_state == "starting" then %>已有登录状态，正在自动上线，请稍后刷新<% elseif login_url then %><span style="color:#d97706">未登录</span>，请点授权链接登录：<a href="<%=login_url%>" target="_blank"><%=login_url%></a><% else %>未登录（点下方“一键登录”后这里会显示授权链接）<% end %></div>
 </div>
 <div class="cbi-value">
 	<label class="cbi-value-title">防火墙放行</label>
 	<div class="cbi-value-field"><% if firewall_allowed == true and not running then %><span style="color:#16a34a">✓ 已放行（规则在位，服务未运行）</span><% elseif firewall_allowed == true then %><span style="color:#16a34a">✓ 已放行（tailscale0 已进 LAN 区域）</span><% elseif firewall_allowed == false then %><span style="color:#dc2626">✗ 未放行（tailscale0 未进 LAN 区域，远程 SSH/访问会被防火墙挡住）</span><% else %>未知（查不到防火墙规则）<% end %></div>
 </div>
-<div class="cbi-value">
+<% if running then %><div class="cbi-value">
 	<label class="cbi-value-title">已连接节点</label>
 	<div class="cbi-value-field"><%=peers%> 台（不含本机）</div>
 </div>
@@ -36,15 +37,16 @@
 <div class="cbi-value">
 	<label class="cbi-value-title">状态缓存</label>
 	<div class="cbi-value-field"><% if cache_time then %>缓存于 <%=cache_time%>（手动刷新更新）<% if cache_stale then %><span style="color:#c66a5e">，已过期，请点“刷新状态”</span><% end %><% else %>暂无缓存（还没刷新过；点“刷新状态”立即查询）<% end %></div>
-</div>
+</div><% end %>
 
 <% if res then %>
 <h3>资源占用</h3>
-<p>资源快照<% if resource_time then %>于 <%=resource_time%><% end %>（手动刷新更新）<% if resource_stale then %><span style="color:#c66a5e">，已过期，请点“刷新状态”</span><% end %>；CPU% 为 tailscaled 生命周期平均，不是瞬时占用。</p>
-<div class="cbi-value">
+<p>资源快照<% if resource_time then %>于 <%=resource_time%><% end %>（手动刷新更新）<% if running and resource_stale then %><span style="color:#c66a5e">，已过期，请点“刷新状态”</span><% end %>；CPU% 为 tailscaled 生命周期平均，不是瞬时占用。</p>
+<% if running then %><div class="cbi-value">
 	<label class="cbi-value-title">tailscaled 内存</label>
-	<div class="cbi-value-field"><% if not running then %>未运行<% elseif res.ts_rss_mb then %><span style="color:<%=res.ts_rss_color%>"><%=res.ts_rss_mb%> MB</span><% if res.ts_cpu_pct then %>（CPU <%=res.ts_cpu_pct%>%，生命周期平均）<% end %><% else %>—<% end %></div>
+	<div class="cbi-value-field"><% if res.ts_rss_mb then %><span style="color:<%=res.ts_rss_color%>"><%=res.ts_rss_mb%> MB</span><% if res.ts_cpu_pct then %>（CPU <%=res.ts_cpu_pct%>%，生命周期平均）<% end %><% else %>—<% end %></div>
 </div>
+<% end %>
 <div class="cbi-value">
 	<label class="cbi-value-title">系统可用内存</label>
 	<div class="cbi-value-field"><% if res.mem_avail_mb and res.mem_total_mb then %><span style="color:<%=res.mem_avail_color%>"><%=res.mem_avail_mb%> MB / <%=res.mem_total_mb%> MB</span><% elseif res.mem_avail_mb then %><span style="color:<%=res.mem_avail_color%>"><%=res.mem_avail_mb%> MB</span><% else %>—<% end %></div>
@@ -82,14 +84,14 @@
 		</div>
 	</div>
 </form>
-<form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "tailscale-simple", "action")%>">
+<% if running then %><form method="post" action="<%=luci.dispatcher.build_url("admin", "services", "tailscale-simple", "action")%>">
 	<div class="cbi-value">
 		<label class="cbi-value-title">登录授权</label>
 		<div class="cbi-value-field">
 			<% if login_state == "logged_in" or logged_in then %><span style="color:#16a34a">✓ 已登录，无需授权。</span><% elseif login_state == "stopped" or not running then %><% if last_ip then %>服务未运行（上次已登录）；点上方“启动”后会自动上线，无需重新授权。<% else %>服务未运行；先点上方“启动”，若确实未登录这里会出现一键登录。<% end %><% elseif login_state == "starting" then %>已有登录状态，正在自动上线，无需授权。<% else %><button type="submit" name="action" value="login" class="cbi-button cbi-button-apply">一键登录</button> 点后等几秒刷新页面，下方会出现授权链接。<% end %>
 		</div>
 	</div>
-</form>
+</form><% end %>
 <% if login_url and login_state == "needs_login" then %>
 <div class="cbi-value">
 	<label class="cbi-value-title">授权链接</label>

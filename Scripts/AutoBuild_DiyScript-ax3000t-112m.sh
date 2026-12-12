@@ -366,7 +366,7 @@ if grep -q "^CONFIG_PACKAGE_luci-app-tailscale-simple=y" .config; then
 		echo "ERROR: a feed copy of luci-app-tailscale-simple exists -- stop rather than build a mixed tree"
 		exit 1
 	fi
-	echo "tailscale UI OK: hand-written luci-app-tailscale-simple 0.5.0-r5 (repo package/, LAN 192.168.3.0/24, firewall detection, login tri-state + guard + logged-out pass, keep.d), package/ only, no feed copy"
+	echo "tailscale UI OK: hand-written luci-app-tailscale-simple 0.5.0-r6 (repo package/, LAN 192.168.3.0/24, firewall detection, login tri-state + guard + logged-out pass, keep.d), package/ only, no feed copy"
 fi
 
 # ---------------------------------------------------------------- 1d. First-boot defaults: LAN 192.168.3.1, hostname AX3000T (v12.3-clean, user-requested)
@@ -747,6 +747,24 @@ grep -q 'PKG_NAME:=sing-box' "$SB_MK" || { echo "ERROR: sing-box feed Makefile d
 grep -q 'define Package/sing-box-tiny' "$SB_MK" || { echo "ERROR: sing-box-tiny variant missing from feed Makefile (v12.10)"; exit 1; }
 grep -q 'PROVIDES:=sing-box' "$SB_MK" || { echo "ERROR: sing-box-tiny no longer PROVIDES sing-box (HomeProxy dep would pull full)"; exit 1; }
 echo "sing-box feed version: $(grep -m1 '^PKG_VERSION:=' "$SB_MK")"
+# v12.11: narrow sing-box conffiles at the generation source. The
+# feed conffiles list /etc/sing-box/ whole-dir, so the package
+# keep.d/sing-box-tiny backs up the whole directory on sysupgrade
+# (v12.10 observation; v12.8 whole-dir lesson). Patch to the config
+# file only, matching the image keep.d/sing-box list (section 4).
+python3 - "$SB_MK" <<'PYEOF' || { echo "ERROR: sing-box conffiles narrowing patch failed"; exit 1; }
+import sys
+path = sys.argv[1]
+src = open(path).read()
+anchor = "define Package/sing-box/conffiles\n/etc/config/sing-box\n/etc/sing-box/\nendef\n"
+assert src.count(anchor) == 1, 'conffiles anchor count != 1: %d' % src.count(anchor)
+narrowed = "define Package/sing-box/conffiles\n/etc/config/sing-box\n/etc/sing-box/config.json\nendef\n"
+open(path, 'w').write(src.replace(anchor, narrowed))
+print('sing-box conffiles narrowing patch OK')
+PYEOF
+grep -qx '/etc/sing-box/config.json' "$SB_MK" || { echo "ERROR: sing-box conffiles narrowing missing after patch (v12.11)"; exit 1; }
+if grep -qx '/etc/sing-box/' "$SB_MK"; then echo "ERROR: sing-box conffiles still whole-directory /etc/sing-box/ after patch (v12.11)"; exit 1; fi
+echo "sing-box conffiles OK: narrowed to config only at generation source (v12.11)"
 # Default OFF: feed sing-box config ships enabled '0'.
 grep -q "option enabled '0'" feeds/packages/net/sing-box/files/sing-box.conf || { echo "ERROR: sing-box default config is not enabled=0 (v12.10 default-off)"; exit 1; }
 HP_MK="feeds/luci/applications/luci-app-homeproxy/Makefile"
@@ -766,4 +784,4 @@ echo "sing-box-tiny + homeproxy OK: seed symbols present, full sing-box absent, 
 grep -q 'PKG_NAME:=tailscale' package/feeds/packages/tailscale/Makefile || { echo "ERROR: tailscale feed Makefile does not look like tailscale"; exit 1; }
 echo "tailscale OK: official packages feed provides the daemon"
 
-echo "=== AX3000T-112m clean DiyScript done: sing-box-tiny + homeproxy (default OFF, v12.10) + openclash 0.48.002 + guide fix + keep.d narrowed + tailscale-simple 0.5.0-r5 (cache writer bundled+hardened, manual refresh, firewall detection, login tri-state + guard + logged-out pass, keep.d) + tailscale 1.106.4 self-built multicall + uci-defaults first-boot (firewall device + dropbear + boot-state + SHA overlay guard) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="
+echo "=== AX3000T-112m clean DiyScript done: sing-box-tiny + homeproxy (default OFF, v12.10) + openclash 0.48.002 + guide fix + keep.d narrowed + tailscale-simple 0.5.0-r6 (cache writer bundled+hardened, manual refresh, firewall detection, login tri-state + guard + logged-out pass, stopped-state UI收拢, keep.d) + tailscale 1.106.4 self-built multicall + uci-defaults first-boot (firewall device + dropbear + boot-state + SHA overlay guard) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="
