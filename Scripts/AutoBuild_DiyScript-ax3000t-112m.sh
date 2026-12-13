@@ -1,5 +1,17 @@
 #!/bin/bash
 # AutoBuild DiyScript -- Xiaomi Mi Router AX3000T (112M UBI, NMBM layout)
+# CLEAN BUILD v12.13-clean (2026-12-13). Based on v12.12-clean
+# (run 49069950802 verified PASS 14/0). ONLY change: OpenClash
+# init core-chown guard (section 1b3) -- the unconditional
+# `chown root:root "$CLASH"` before procd_open_instance follows
+# the /etc/openclash/clash symlink to core/clash_meta and its
+# ownership change triggers overlayfs copy-up of the 57MB baked
+# core into the writable overlay (~25MB). Guard it so chown runs
+# only when an upper (user-updated) core exists; the ROM master
+# is left untouched. Same one-line patch the user applied live
+# on the router 2026-12-13, now baked in. Everything else
+# identical to v12.12 (autoreboot/ttyd/WoL default OFF, Clash
+# retained, sing-box/HomeProxy/Tailscale panel r6 unchanged).
 # CLEAN BUILD v12.12-clean (2026-12-13). Based on v12.11-clean
 # (run 48973193498 verified PASS 12/0, flashed). ONLY changes:
 # ADD scheduled reboot UI (luci-app-autoreboot from the ImmortalWrt
@@ -137,7 +149,7 @@ grep -q "^CONFIG_PACKAGE_coreutils-base64=y" .config || { echo "ERROR: .config m
 grep -q "^CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-112m-nmbm=y" .config || { echo "ERROR: .config missing 112m-nmbm target device symbol"; exit 1; }
 [ -d "$GITHUB_WORKSPACE/Files-ax3000t-112m" ] || { echo "ERROR: Files-ax3000t-112m/ missing from the repo checkout"; exit 1; }
 
-echo "=== AX3000T-112m clean DiyScript start (v12.12-clean) ==="
+echo "=== AX3000T-112m clean DiyScript start (v12.13-clean) ==="
 
 # ---------------------------------------------------------------- 1. OpenClash (official upstream v0.48.002)
 # The ImmortalWrt luci feed ships luci-app-openclash 0.47.156; the
@@ -243,6 +255,39 @@ PYEOF
 grep -qx '/etc/openclash/config/' "$OC_UCI_DEFAULTS" || { echo "ERROR: keep.d narrowing missing config/ after patch"; exit 1; }
 if grep -qx '/etc/openclash/' "$OC_UCI_DEFAULTS"; then echo "ERROR: keep.d still whole-directory /etc/openclash/ after patch"; exit 1; fi
 echo "openclash keep.d OK: narrowed to user data (no core/, no Geo) at generation source"
+# ---------------------------------------------------------------- 1b3. OpenClash core chown copy-up guard (v12.13-clean)
+# Upstream init (root/etc/init.d/openclash) runs an unconditional
+# `chown root:root "$CLASH"` right before procd_open_instance.
+# $CLASH=/etc/openclash/clash is a symlink to core/clash_meta; when
+# the core is the ROM-baked master, the ownership change triggers
+# overlayfs copy-up and the whole 57MB core is duplicated into the
+# writable overlay (~25MB of overlay space). Guard the chown so it
+# only runs when an upper copy exists (a user-updated core, where
+# fixing ownership is actually needed); with only the ROM master
+# present it is skipped and no copy-up happens. This is the exact
+# one-line patch applied live on the router 2026-12-13, baked in.
+# The other chown in the script (inside `if [ ! -x "$CLASH" ]`,
+# paired with chmod 4755) is conditional already and untouched --
+# the anchor below includes the procd_open_instance line so only
+# the unconditional site matches, exactly once.
+OC_INIT="package/luci-app-openclash/root/etc/init.d/openclash"
+[ -f "$OC_INIT" ] || { echo "ERROR: OpenClash init script missing (upstream tree moved?)"; exit 1; }
+python3 - "$OC_INIT" <<'PYEOF' || { echo "ERROR: OpenClash chown guard patch failed"; exit 1; }
+import sys
+p = sys.argv[1]
+src = open(p).read()
+old = '   chown root:root "$CLASH"\n   procd_open_instance "openclash"\n'
+new = '   [ -f /overlay/upper/etc/openclash/core/clash_meta ] && chown root:root "$CLASH"\n   procd_open_instance "openclash"\n'
+assert src.count(old) == 1, 'unconditional chown anchor count != 1: %d (upstream init structure changed?)' % src.count(old)
+assert '/overlay/upper/etc/openclash/core/clash_meta' not in src, 'chown guard already applied?'
+src = src.replace(old, new, 1)
+open(p, 'w').write(src)
+print('openclash chown guard patch OK')
+PYEOF
+grep -qxF '   [ -f /overlay/upper/etc/openclash/core/clash_meta ] && chown root:root "$CLASH"' "$OC_INIT" || { echo "ERROR: chown guard line missing after patch"; exit 1; }
+if grep -qxF '   chown root:root "$CLASH"' "$OC_INIT"; then echo "ERROR: unconditional chown line still present after patch"; exit 1; fi
+sh -n "$OC_INIT" || { echo "ERROR: OpenClash init fails shell syntax check after chown guard patch"; exit 1; }
+echo "openclash chown guard OK: core chown only when upper core exists (no ROM copy-up)"
 # Feed sync MUST come AFTER the patches (run 48325685258 lesson): the build
 # compiles feeds/luci/applications/luci-app-openclash, not package/. If
 # the feed copy is overwritten before the patch, it keeps the UNPATCHED
@@ -257,9 +302,11 @@ for d in $(find feeds -type d -name luci-app-openclash 2>/dev/null || true); do
 	grep -q 'return; // disabled: guide no longer auto-opens (v12.2-clean)' "$d/root/www/luci-static/resources/openclash/js/status.js" || { echo "ERROR: status.js guide fix missing in feed copy $d (build would ship unpatched UI)"; exit 1; }
 	grep -qx '/etc/openclash/config/' "$d/root/etc/uci-defaults/luci-openclash" || { echo "ERROR: keep.d narrowing missing in feed copy $d (build would ship whole-dir keep.d)"; exit 1; }
 	if grep -qx '/etc/openclash/' "$d/root/etc/uci-defaults/luci-openclash"; then echo "ERROR: keep.d whole-directory line still in feed copy $d"; exit 1; fi
+	grep -qxF '   [ -f /overlay/upper/etc/openclash/core/clash_meta ] && chown root:root "$CLASH"' "$d/root/etc/init.d/openclash" || { echo "ERROR: chown guard missing in feed copy $d (build would ship copy-up init)"; exit 1; }
+	if grep -qxF '   chown root:root "$CLASH"' "$d/root/etc/init.d/openclash"; then echo "ERROR: unconditional chown still in feed copy $d"; exit 1; fi
 done
 [ "$FEED_FIXED" -ge 1 ] || { echo "ERROR: no feed copy of luci-app-openclash found after overwrite (build path unknown)"; exit 1; }
-echo "feed openclash OK: guide fix + keep.d narrowing present in package/ + all $FEED_FIXED feed copie(s)"
+echo "feed openclash OK: guide fix + keep.d narrowing + chown guard present in package/ + all $FEED_FIXED feed copie(s)"
 
 # ---------------------------------------------------------------- 1c. Tailscale LuCI panel: hand-written minimal panel (v12.4-clean, user-requested; v12.5-clean bundles the cache writer)
 # v12.3-clean shipped the community app (Tokisaki-Galaxy
@@ -871,4 +918,4 @@ echo "ttyd + wol OK: seed symbols present, ttyd default OFF @lan /bin/login, eth
 grep -q 'PKG_NAME:=tailscale' package/feeds/packages/tailscale/Makefile || { echo "ERROR: tailscale feed Makefile does not look like tailscale"; exit 1; }
 echo "tailscale OK: official packages feed provides the daemon"
 
-echo "=== AX3000T-112m clean DiyScript done: autoreboot (default OFF) + ttyd (default OFF, @lan) + wol (v12.12) + sing-box-tiny + homeproxy (default OFF, v12.10) + openclash 0.48.002 + guide fix + keep.d narrowed + tailscale-simple 0.5.0-r6 (cache writer bundled+hardened, manual refresh, firewall detection, login tri-state + guard + logged-out pass, stopped-state UI收拢, keep.d) + tailscale 1.106.4 self-built multicall + uci-defaults first-boot (firewall device + dropbear + boot-state + SHA overlay guard) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="
+echo "=== AX3000T-112m clean DiyScript done: openclash chown guard (v12.13) + autoreboot (default OFF) + ttyd (default OFF, @lan) + wol (v12.12) + sing-box-tiny + homeproxy (default OFF, v12.10) + openclash 0.48.002 + guide fix + keep.d narrowed + tailscale-simple 0.5.0-r6 (cache writer bundled+hardened, manual refresh, firewall detection, login tri-state + guard + logged-out pass, stopped-state UI收拢, keep.d) + tailscale 1.106.4 self-built multicall + uci-defaults first-boot (firewall device + dropbear + boot-state + SHA overlay guard) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="
