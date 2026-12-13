@@ -2,8 +2,8 @@
 # AutoBuild DiyScript -- Xiaomi Mi Router AX3000T (112M UBI, NMBM layout)
 # CLEAN BUILD v12.12-clean (2026-12-13). Based on v12.11-clean
 # (run 48973193498 verified PASS 12/0, flashed). ONLY changes:
-# ADD scheduled reboot UI (luci-app-autoreboot, f8q8 pinned source,
-# section 1e; default OFF incl. init enable-test fix + weekday),
+# ADD scheduled reboot UI (luci-app-autoreboot from the ImmortalWrt
+# luci feed, section 1e gates; default OFF, weekday+time UI),
 # ttyd web terminal (feed; default OFF via 5c config patch, @lan,
 # /bin/login) and Wake-on-LAN (etherwake + luci-app-wol, feed).
 # OpenClash retained unchanged. Reverse gates no longer ban
@@ -411,84 +411,31 @@ grep -Fq "hostname='ImmortalWrt'" "$CG" && { echo "ERROR: old hostname ImmortalW
 echo "defaults OK: first-boot LAN 192.168.3.1, hostname AX3000T (source patch, no hooks)"
 
 # ---------------------------------------------------------------- 1e. Scheduled reboot UI (v12.12-clean, user-approved)
-# luci-app-autoreboot is NOT in the 24.10 feeds; vendor the f8q8
-# source pinned to its only commit (same lineage as the generic
-# DiyScript block; Wenjw28 source is 404). Default OFF is enforced
-# three ways: shipped config enable='0', an init enable-test fix
-# (upstream `if [ $enable ]` is TRUE for enable=0, so the stock
-# init writes a daily reboot cron line even when disabled -- the
-# generic block's sed alone never actually disabled it), and gates
-# below. Weekday support added (upstream only had hour/minute):
-# config week='*' (daily) or 0-6, UI ListValue, cron dow field.
-# While disabled the init only strips reboot cron lines; other
-# crontab lines (HomeProxy 02:00 update) are untouched.
+# luci-app-autoreboot IS in the ImmortalWrt luci feed (24.10):
+# modern JS UI, zh_Hans po, conffiles /etc/config/autoreboot, and
+# the shipped default is enabled='0'. (First v12.12 build vendored
+# the f8q8 source into package/ instead; the feed package shadowed
+# it, the rootfs gate caught the mismatch and blocked the release
+# -- run 49050585023. Do not vendor a duplicate.) Gates below pin
+# the feed defaults we rely on: default OFF, init only touches its
+# own #autoreboot_ cron lines (HomeProxy 02:00 line preserved),
+# weekday option in the UI. If upstream changes any of these, the
+# build blocks here instead of shipping a surprise.
 grep -q "^CONFIG_PACKAGE_luci-app-autoreboot=y" .config || { echo "ERROR: .config missing CONFIG_PACKAGE_luci-app-autoreboot=y (v12.12)"; exit 1; }
-git clone -q https://github.com/f8q8/luci-app-autoreboot /tmp/autoreboot-src || { echo "ERROR: autoreboot clone failed"; exit 1; }
-git -C /tmp/autoreboot-src checkout -q d211e5681093967015bf87167fd54a09f0727f3e || { echo "ERROR: autoreboot checkout pinned commit failed"; exit 1; }
-[ "$(git -C /tmp/autoreboot-src rev-parse HEAD)" = "d211e5681093967015bf87167fd54a09f0727f3e" ] || { echo "ERROR: autoreboot HEAD is not the pinned commit"; exit 1; }
-cp -a /tmp/autoreboot-src package/luci-app-autoreboot
-rm -rf package/luci-app-autoreboot/.git
-[ "$(find package/luci-app-autoreboot/files -type f | wc -l)" -eq 4 ] || { echo "ERROR: autoreboot files/ layout changed (expected exactly 4 files)"; exit 1; }
-for f in root/etc/config/autoreboot root/etc/init.d/autoreboot root/usr/lib/lua/luci/controller/autoreboot.lua root/usr/lib/lua/luci/model/cbi/autoreboot.lua; do
-	[ -f "package/luci-app-autoreboot/files/$f" ] || { echo "ERROR: autoreboot file missing: files/$f"; exit 1; }
+grep -q "^CONFIG_PACKAGE_luci-i18n-autoreboot-zh-cn=y" .config || { echo "ERROR: .config missing CONFIG_PACKAGE_luci-i18n-autoreboot-zh-cn=y (v12.12)"; exit 1; }
+[ ! -e package/luci-app-autoreboot ] || { echo "ERROR: vendored package/luci-app-autoreboot shadows the feed package (v12.12)"; exit 1; }
+AR=feeds/luci/applications/luci-app-autoreboot
+for f in Makefile root/etc/config/autoreboot root/etc/init.d/autoreboot htdocs/luci-static/resources/view/autoreboot.js po/zh_Hans/autoreboot.po; do
+	[ -f "$AR/$f" ] || { echo "ERROR: feed autoreboot file missing: $f (v12.12)"; exit 1; }
 done
-chmod 755 package/luci-app-autoreboot/files/root/etc/init.d/autoreboot
-python3 - <<'PYEOF' || { echo "ERROR: autoreboot patch failed"; exit 1; }
-def patch(path, pairs):
-    src = open(path).read()
-    for old, new in pairs:
-        assert src.count(old) == 1, '%s anchor count %d: %r' % (path, src.count(old), old[:60])
-        src = src.replace(old, new)
-    open(path, 'w').write(src)
-    print('patched', path)
-B = 'package/luci-app-autoreboot/'
-patch(B + 'files/root/etc/config/autoreboot', [
-    ("option enable '1'", "option enable '0'"),
-    ("\toption hour '5'\n", "\toption hour '5'\n\toption week '*'\n"),
-])
-patch(B + 'files/root/etc/init.d/autoreboot', [
-    ("\tif [ $enable ]; then\n", "\tif [ \"$enable\" = \"1\" ]; then\n"),
-    ("\t\tconfig_get hour $1 hour\n",
-     "\t\tconfig_get hour $1 hour\n\t\tconfig_get week $1 week\n\t\t[ -n \"$week\" ] || week='*'\n"),
-    ('echo "$minute $hour * * * reboot &"',
-     'echo "$minute $hour * * $week reboot &"'),
-])
-patch(B + 'files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua', [
-    ('translate("配置定时重启。")', 'translate("小米 AX3000T 定时重启插件。")'),
-    ('hour = s:option(Value, "hour", translate("时"))\n',
-     'hour = s:option(Value, "hour", translate("时"))\n'
-     'week = s:option(ListValue, "week", translate("星期"))\n'
-     'week:value("*", translate("每天"))\n'
-     'week:value("1", translate("星期一"))\n'
-     'week:value("2", translate("星期二"))\n'
-     'week:value("3", translate("星期三"))\n'
-     'week:value("4", translate("星期四"))\n'
-     'week:value("5", translate("星期五"))\n'
-     'week:value("6", translate("星期六"))\n'
-     'week:value("0", translate("星期日"))\n'
-     'week.default = "*"\n'),
-])
-patch(B + 'Makefile', [
-    ("\tPKGARCH:=all\n", "\tDEPENDS:=+luci-base +luci-compat\n\tPKGARCH:=all\n"),
-    ("define Build/Prepare\n",
-     "define Package/luci-app-autoreboot/conffiles\n/etc/config/autoreboot\nendef\n\ndefine Build/Prepare\n"),
-])
-print('autoreboot patches OK')
-PYEOF
-grep -q "option enable '0'" package/luci-app-autoreboot/files/root/etc/config/autoreboot || { echo "ERROR: autoreboot default enable=0 missing (v12.12)"; exit 1; }
-if grep -q "option enable '1'" package/luci-app-autoreboot/files/root/etc/config/autoreboot; then echo "ERROR: autoreboot config still enable=1 (v12.12)"; exit 1; fi
-grep -q "option week '\*'" package/luci-app-autoreboot/files/root/etc/config/autoreboot || { echo "ERROR: autoreboot default week missing (v12.12)"; exit 1; }
-grep -qF 'if [ "$enable" = "1" ]; then' package/luci-app-autoreboot/files/root/etc/init.d/autoreboot || { echo "ERROR: autoreboot init enable-test fix missing (v12.12)"; exit 1; }
-if grep -qF 'if [ $enable ]; then' package/luci-app-autoreboot/files/root/etc/init.d/autoreboot; then echo "ERROR: autoreboot init still has always-true enable test (v12.12)"; exit 1; fi
-grep -qF '$minute $hour * * $week reboot' package/luci-app-autoreboot/files/root/etc/init.d/autoreboot || { echo "ERROR: autoreboot cron weekday field missing (v12.12)"; exit 1; }
-sh -n package/luci-app-autoreboot/files/root/etc/init.d/autoreboot || { echo "ERROR: autoreboot init fails shell syntax check (v12.12)"; exit 1; }
-grep -q 'ListValue, "week"' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua || { echo "ERROR: autoreboot UI weekday option missing (v12.12)"; exit 1; }
-grep -q '小米 AX3000T 定时重启插件' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua || { echo "ERROR: autoreboot description fix missing (v12.12)"; exit 1; }
-grep -q '_("定时重启")' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/controller/autoreboot.lua || { echo "ERROR: autoreboot menu name missing (v12.12)"; exit 1; }
-grep -q "DEPENDS:=+luci-base +luci-compat" package/luci-app-autoreboot/Makefile || { echo "ERROR: autoreboot DEPENDS missing (v12.12)"; exit 1; }
-grep -qx '/etc/config/autoreboot' package/luci-app-autoreboot/Makefile || { echo "ERROR: autoreboot conffiles missing (v12.12 keep.d)"; exit 1; }
-grep -q 'call BuildPackage' package/luci-app-autoreboot/Makefile || { echo "ERROR: autoreboot BuildPackage line missing (v12.12)"; exit 1; }
-echo "autoreboot OK: f8q8 pinned d211e56, default OFF (config+init fix), weekday UI, conffiles keep.d (v12.12)"
+grep -q "option enabled '0'" "$AR/root/etc/config/autoreboot" || { echo "ERROR: feed autoreboot default enabled=0 missing (v12.12)"; exit 1; }
+if grep -q "option enabled '1'" "$AR/root/etc/config/autoreboot"; then echo "ERROR: feed autoreboot config is enabled=1 (v12.12)"; exit 1; fi
+grep -q 'config_get_bool enabled "$cfg" "enabled" "0"' "$AR/root/etc/init.d/autoreboot" || { echo "ERROR: feed autoreboot init enabled check changed (v12.12)"; exit 1; }
+grep -qF 'sed "/#${CONF}_/d"' "$AR/root/etc/init.d/autoreboot" || { echo "ERROR: feed autoreboot init cron-line isolation changed (v12.12)"; exit 1; }
+sh -n "$AR/root/etc/init.d/autoreboot" || { echo "ERROR: feed autoreboot init fails shell syntax check (v12.12)"; exit 1; }
+grep -q "'week'" "$AR/htdocs/luci-static/resources/view/autoreboot.js" || { echo "ERROR: feed autoreboot UI weekday option missing (v12.12)"; exit 1; }
+grep -qx '/etc/config/autoreboot' "$AR/Makefile" || { echo "ERROR: feed autoreboot conffiles missing (v12.12 keep.d)"; exit 1; }
+echo "autoreboot OK: ImmortalWrt luci feed package, default OFF (enabled=0), weekday UI, conffiles keep.d (v12.12)"
 
 # ---------------------------------------------------------------- 2. DTS + filogic.mk
 # The stock DTS chain is: mt7981b-xiaomi-mi-router-ax3000t.dts includes

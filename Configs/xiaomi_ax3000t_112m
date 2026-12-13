@@ -7,7 +7,7 @@
 # v12.12-clean (2026-12-13, same branch): based on v12.11-clean
 # (run 48973193498 verified PASS 12/0, flashed). ONLY changes, all
 # user-approved 2026-12-13: ADD (1) luci-app-autoreboot scheduled
-# reboot UI (f8q8 source vendored+pinned by DiyScript section 1e,
+# reboot UI (ImmortalWrt luci feed, DiyScript section 1e gates,
 # default OFF, weekday+time in UI), (2) ttyd + luci-app-ttyd web
 # terminal (feed, default OFF -- DiyScript 5c patches the feed
 # default enable=1 to 0; interface @lan, command /bin/login),
@@ -351,9 +351,11 @@ CONFIG_PACKAGE_libyaml=y
 CONFIG_PACKAGE_logd=y
 CONFIG_PACKAGE_lua=y
 CONFIG_PACKAGE_luci=y
-# v12.12-clean: scheduled reboot UI (f8q8 source, DiyScript 1e;
-# default OFF, never writes a reboot cron line while disabled).
+# v12.12-clean: scheduled reboot UI (ImmortalWrt luci feed,
+# DiyScript 1e gates; default OFF enabled=0, init only touches its
+# own #autoreboot_ cron lines).
 CONFIG_PACKAGE_luci-app-autoreboot=y
+CONFIG_PACKAGE_luci-i18n-autoreboot-zh-cn=y
 CONFIG_PACKAGE_luci-app-firewall=y
 # v12.10-clean: HomeProxy (sing-box LuCI platform, ImmortalWrt luci
 # feed) next to OpenClash for side-by-side comparison; default OFF
