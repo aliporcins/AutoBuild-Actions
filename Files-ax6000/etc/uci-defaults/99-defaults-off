@@ -2,31 +2,34 @@
 # 99-defaults-off - default OFF for services the user closed on 2026-12-02.
 # Idempotent. Runs at first boot (START=10), before rc.d services start.
 #
-# Placement (Files overlay): files/etc/uci-defaults/99-defaults-off
-# Mode: 0644 is enough - /etc/init.d/boot SOURCES uci-defaults scripts
-#   (( . "./$file" ) && rm -f "$file"), exec bit is NOT required.
-#   0755 also works. The file is deleted after a successful (exit 0) run.
-#
 # Services disabled here (their /etc/rc.d autostart links are removed, so a
 # fresh flash has them OFF by default; the user can re-enable any of them
 # in LuCI, which re-creates the link):
-#   openclash  - S99 link was in the image although its config enable='0'
-#                already gated the start; the init still ran once per boot.
 #   miniupnpd  - autostart was on in the image.
 #   etherwake  - S60 link was in the image (dead config: only a fake example
 #                target, no real target); autostart was on.
 #
-# sing-box REMOVED 2026-12-03 (user decision: OpenClash only). Its init,
-# panel and config are gone from the image, so there is nothing to
-# disable here.
+# v9 (2026-12-13): OpenClash is gone from the image, so its disable line
+# is gone too. sing-box/HomeProxy default OFF via their configs
+# (sing-box enabled='0', HomeProxy main_node='nil'); their rc.d links are
+# deliberately left alone so enabling them in LuCI survives reboots.
+# ttyd defaults OFF via option enable '0' in /etc/config/ttyd (patched
+# into the feed default at build time); autoreboot via enable='0'.
 #
-# The 04:00 subscription-refresh cron is dropped as well (the baked
-# crontab no longer contains it). The sed line below is only a safety net
-# for a sysupgrade-preserved crontab that still has the line; it is a
-# no-op when the line is already absent. The .lua helper file itself
-# stays in the image (manual refresh in the panel still uses it).
+# Upgrade cleanup (v9): a keep-settings sysupgrade from v8 preserves
+# /etc/rc.local with the old OpenClash /tmp-core hook (zz-openclash-
+# tmpcore installed it). The hook lines are no-ops now (/rom has no
+# openclash files) but remove our own hook lines so no residue stays.
+# Only the exact lines that hook wrote are deleted; user lines stay.
+if [ -f /etc/rc.local ] && grep -q "OpenClash small-flash core in tmp" /etc/rc.local; then
+	sed -i '/# OpenClash small-flash core in tmp/d' /etc/rc.local
+	sed -i '\#mkdir -p /tmp/etc/openclash/core#d' /etc/rc.local
+	sed -i '\#/rom/etc/openclash/core/clash_meta#d' /etc/rc.local
+	sed -i '\#/rom/etc/openclash/Country.mmdb#d' /etc/rc.local
+	sed -i '\#/rom/etc/openclash/GeoSite.dat#d' /etc/rc.local
+fi
 
-for svc in openclash miniupnpd etherwake; do
+for svc in miniupnpd etherwake; do
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable
 done
 

@@ -1,5 +1,8 @@
 # OpenWrt NSS (kuncy7/openwrt-nss-edma, kernel 6.18) / qualcommax ipq50xx / xiaomi_ax6000 -- seed .config for aliporcins/AutoBuild-Actions-BETA
-# Xiaomi AX6000 (RA72, IPQ5018) NSS test build: luci-app-openclash + NSS hardware offload.
+# Xiaomi AX6000 (RA72, IPQ5018) NSS build: sing-box-tiny + HomeProxy + NSS hardware offload.
+# v9 clean (2026-12-13, user scheme A): OpenClash removed entirely (package, mihomo
+# core bake-in, tmpcore/keepd/kernel-restore hooks); proxy is feed sing-box-tiny
+# 1.14.0 + HomeProxy (pinned immortalwrt/homeproxy clone, DiyScript), default OFF.
 # Built from kuncy7/openwrt-nss-edma branch c3po-tag-8021q (OpenWrt main 2026-10-09 + kernel 6.18 + NSS).
 # Parallel to the OpenWrt 25.12 fourth build (Configs/xiaomi_ax6000): this file and its
 # workflow (AutoBuild-xiaomi_ax6000_nss.yml) are independent -- the 25.12 build is untouched.
@@ -82,10 +85,8 @@ CONFIG_PACKAGE_miniupnpd-nftables=y
 CONFIG_PACKAGE_luci-app-upnp=y
 CONFIG_PACKAGE_luci-i18n-upnp-zh-cn=y
 # CONFIG_PACKAGE_luci-app-filemanager is not set
-# Ruby STAYS 2026-11-22 (user correction: it is luci-app-openclash's hard
-# dependency -- ruby + ruby-yaml -- so it cannot be removed; defconfig
-# re-selects it even when pinned off. The 2026-11-21 pin-off lines were
-# removed; ruby was present in oc48013/oc48014 via the dependency anyway.)
+# Ruby was luci-app-openclash's hard dependency (2026-11-22); OpenClash
+# is gone in v9 (2026-12-13), so ruby/ruby-yaml drop out with it.
 # Traffic monitor (added 2026-11-20, user request; scheme B same as x86_64):
 # nlbwmon only (official feed). It counts via conntrack, so software
 # flow offloading does NOT affect it. wrtbwmon was considered and
@@ -96,8 +97,8 @@ CONFIG_PACKAGE_nlbwmon=y
 CONFIG_PACKAGE_luci-app-nlbwmon=y
 CONFIG_PACKAGE_luci-lib-chartjs=y
 CONFIG_PACKAGE_luci-i18n-nlbwmon-zh-cn=y
-# cloudflared REMOVED 2026-12-04 (user decision: v5 slim build; OpenClash
-# proxy is enough, and the image must fit the 652-PEB rootfs partition --
+# cloudflared REMOVED 2026-12-04 (user decision: v5 slim build; the
+# image must fit the 652-PEB rootfs partition --
 # v5 447cd at 685 PEB bricked the router). It was restored 2026-12-03
 # alongside tailscale, but tailscale stays and cloudflared goes. The
 # tunnel can be installed later via opkg if needed.
@@ -161,19 +162,30 @@ CONFIG_PACKAGE_luci-app-wol=y
 # External packages (cloned at pinned commits by Scripts/AutoBuild_DiyScript.sh)
 # CONFIG_PACKAGE_daed is not set
 # CONFIG_PACKAGE_luci-app-daede is not set
-CONFIG_PACKAGE_luci-app-openclash=y
-# openssl CLI (2026-12-06 fix): the AX6000 sing-box controller decodes
-# subscriptions with `openssl base64 -d`, but the openssl binary was never
-# in the image (live: `openssl: not found`, no base64 either), so the decode
-# silently produced empty output and subscription refresh found 0 nodes.
-# openssl-util provides /usr/bin/openssl. (Same gap as 3000T v11.)
+# OpenClash REMOVED 2026-12-13 (v9 clean, user scheme A): package, mihomo
+# core bake-in and the tmpcore/keepd/kernel-restore hooks are all gone.
+# The DiyScript OpenClash clone block stays for x86_64, guarded by this
+# symbol; the reverse gates fail the build if it is ever re-selected here.
+# CONFIG_PACKAGE_luci-app-openclash is not set
+# Proxy (v9): feed sing-box-tiny 1.14.0 (PROVIDES sing-box, CONFLICTS the
+# full package; tiny tags are hard-coded in the feed Makefile: gVisor TUN
+# + QUIC + uTLS + Clash API, no embedded Tailscale/WireGuard -- fy VLESS
+# unaffected) + HomeProxy UI (immortalwrt/homeproxy pinned clone in the
+# DiyScript; official feeds have no HomeProxy). Both default OFF:
+# sing-box enabled='0', HomeProxy main_node='nil' (gated in DiyScript,
+# re-verified in rootfs at package-check time).
+CONFIG_PACKAGE_sing-box-tiny=y
+# CONFIG_PACKAGE_sing-box is not set
+CONFIG_PACKAGE_luci-app-homeproxy=y
+CONFIG_PACKAGE_luci-i18n-homeproxy-zh-cn=y
+CONFIG_PACKAGE_ucode-mod-digest=y
+CONFIG_PACKAGE_kmod-nft-tproxy=y
+# openssl CLI (2026-12-06 fix): /usr/bin/openssl was missing from the
+# image (`openssl: not found` live); openssl-util provides it. Kept in
+# v9 as a general diagnostic tool (same gap as 3000T v11).
 CONFIG_PACKAGE_openssl-util=y
-# sing-box REMOVED 2026-12-03 (user decision: OpenClash only). The lx
-# binary + LuCI UI + starter config are gone from Files-ax6000/ and the
-# DiyScript (the feed sing-box-tiny was already removed 2026-11-22).
-# CONFIG_PACKAGE_sing-box-tiny is not set
-# CONFIG_PACKAGE_luci-app-lucky is not set (removed 2026-11-19, user decision: room for OpenClash Meta core)
-# CONFIG_PACKAGE_lucky is not set (removed 2026-11-19, user decision: room for OpenClash Meta core)
+# CONFIG_PACKAGE_luci-app-lucky is not set (removed 2026-11-19, user decision)
+# CONFIG_PACKAGE_lucky is not set (removed 2026-11-19, user decision)
 # luci-app-diskman removed 2026-11-18 (user-approved first-tier cleanup;
 # no USB port, no drives to manage on AX6000).
 # luci-app-ramfree + luci-app-autoreboot RESTORED 2026-11-22 (user correction:

@@ -282,13 +282,6 @@ jobs:
         echo "Verified: MAGIC_SYSRQ_SERIAL and DEVMEM are off in the NSS tree"
 
     - name: Run Diy Scripts
-      env:
-        # v5 (2026-11-25): the AX6000's own WARP account (ECDSA, MASQUE).
-        # Injected by AutoBuild_DiyScript.sh into the sing-box starter
-        # AFTER the keyless repo checks. Never committed to git.
-        AX6000_WARP_PRIVATE_KEY: ${{ secrets.AX6000_WARP_PRIVATE_KEY }}
-        AX6000_WARP_IPV4: ${{ secrets.AX6000_WARP_IPV4 }}
-        AX6000_WARP_IPV6: ${{ secrets.AX6000_WARP_IPV6 }}
       run: |
         chmod +x Scripts/AutoBuild_*.sh
         cd openwrt
@@ -354,9 +347,15 @@ jobs:
         # all -- the vendored package was never copied into the build
         # tree, so defconfig silently dropped it (community was
         # already removed). A silent drop here must fail the build.
-        for pkg in luci-app-autoreboot luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn usteer wpad-openssl luci-app-tailscale-simple; do
+        for pkg in luci-app-autoreboot luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn usteer wpad-openssl luci-app-tailscale-simple sing-box-tiny luci-app-homeproxy luci-i18n-homeproxy-zh-cn ttyd luci-app-ttyd etherwake luci-app-wol tailscale; do
           grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || { echo "ERROR: CONFIG_PACKAGE_${pkg} dropped by defconfig"; exit 1; }
         done
+        # v9 reverse gates (2026-12-13): OpenClash and the FULL sing-box
+        # must NOT survive defconfig (tiny PROVIDES sing-box for
+        # HomeProxy; full would mean the dep resolved the wrong variant).
+        if grep -q "^CONFIG_PACKAGE_luci-app-openclash=y" .config; then echo "ERROR: luci-app-openclash selected after defconfig (v9 removed it)"; exit 1; fi
+        if grep -q "^CONFIG_PACKAGE_sing-box=y" .config; then echo "ERROR: full sing-box selected after defconfig (v9 ships sing-box-tiny only)"; exit 1; fi
+        echo "v9 defconfig gates OK: sing-box-tiny+homeproxy+zh-cn present, openclash/full-sing-box absent"
         grep -q "^CONFIG_LUCI_LANG_zh_Hans=y" .config || { echo "ERROR: CONFIG_LUCI_LANG_zh_Hans dropped by defconfig"; exit 1; }
         # LITE firmware (2026-11-24): zram must survive defconfig (AX6000
         # has 422MB RAM; a running proxy leaves 23-50MB). If the feed
@@ -468,7 +467,10 @@ jobs:
         echo "=== WARN-ONLY: shipped manifest pinned versions (§1) ==="
         for MANIFEST in $(find bin -name '*.manifest' -type f 2>/dev/null); do
           echo "Manifest: $MANIFEST"
-          grep -q '^luci-app-openclash - 0\.48\.002' "$MANIFEST" && echo "§1 OK: openclash 0.48.002" || echo "WARN: shipped openclash is not pinned 0.48.002 ($(grep '^luci-app-openclash - ' "$MANIFEST" || echo 'absent'))"
+          grep -q '^luci-app-openclash - ' "$MANIFEST" && echo "WARN: shipped manifest still contains luci-app-openclash (v9 removed it): $(grep '^luci-app-openclash - ' "$MANIFEST")" || echo "§1 OK: openclash absent from manifest (v9 reverse assertion)"
+          grep -q '^luci-app-homeproxy - ' "$MANIFEST" && echo "§1 OK: homeproxy in manifest ($(grep '^luci-app-homeproxy - ' "$MANIFEST"))" || echo "WARN: homeproxy absent from manifest (v9)"
+          grep -q '^sing-box-tiny - ' "$MANIFEST" && echo "§1 OK: sing-box-tiny in manifest ($(grep '^sing-box-tiny - ' "$MANIFEST"))" || echo "WARN: sing-box-tiny absent from manifest (v9)"
+          grep -q '^luci-i18n-homeproxy-zh-cn - ' "$MANIFEST" && echo "§1 OK: homeproxy zh-cn in manifest" || echo "WARN: luci-i18n-homeproxy-zh-cn absent from manifest (v9)"
           grep -q '^luci-app-autoreboot - 1\.0' "$MANIFEST" && echo "§1 OK: autoreboot 1.0" || echo "WARN: shipped autoreboot is not pinned f8q8 1.0 ($(grep '^luci-app-autoreboot - ' "$MANIFEST" || echo 'absent'))"
           grep -q '^luci-app-ramfree - 1\.0' "$MANIFEST" && echo "§1 OK: ramfree 1.0" || echo "WARN: shipped ramfree is not pinned sbwml 1.0 ($(grep '^luci-app-ramfree - ' "$MANIFEST" || echo 'absent'))"
         done

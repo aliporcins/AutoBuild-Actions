@@ -159,6 +159,9 @@ Firmware_Diy() {
 	}
 
 	# OpenClash UI (core downloads on first run -- accepted)
+	# v9 (2026-12-13): AX6000 dropped OpenClash (scheme A); x86_64 still
+	# selects it, so the clone is guarded by the symbol, not deleted.
+	if grep -q "^CONFIG_PACKAGE_luci-app-openclash=y" .config 2>/dev/null; then
 	# NOTE (2026-11-04, runs 11+12): full `git clone` of OpenClash
 	# stalled twice (80-105 min no output, then fetch-pack disconnect
 	# / early EOF, exit 128). Only the pinned commit's tree is used
@@ -179,6 +182,80 @@ Firmware_Diy() {
 	fi
 	cp -a /tmp/openclash-src/luci-app-openclash package/luci-app-openclash
 	overwrite_feed_copy luci-app-openclash 'PKG_VERSION:=0.48.002'
+	fi # end OpenClash (guarded: only when selected)
+
+	# HomeProxy UI (2026-12-13 v9, AX6000 scheme A): official feeds have
+	# no HomeProxy (openwrt/luci + packages 404, verified 2026-12-13), so
+	# clone the upstream single-package repo immortalwrt/homeproxy at a
+	# pinned commit, same pattern as autoreboot/ramfree/openclash above.
+	# Pin fadaa676104f59ff6ace480a780a258d846d0aec (2026-10-02, verified
+	# via GitHub API: Makefile LUCI_DEPENDS +sing-box +firewall4
+	# +kmod-nft-tproxy +ucode-mod-digest; root/etc/config/homeproxy ships
+	# main_node 'nil' + server enabled '0' = default OFF; po/zh_Hans
+	# present, luci.mk generates luci-i18n-homeproxy-zh-cn).
+	# conffiles narrowed at the source: drop /etc/homeproxy/ruleset/
+	# (downloaded .srs rule-sets, re-downloadable, can be MBs -- the
+	# whole-dir sysupgrade-backup lesson); the image keep.d list in the
+	# sysupgrade block below pins the same narrowed set.
+	if grep -q "^CONFIG_PACKAGE_luci-app-homeproxy=y" .config 2>/dev/null; then
+	rm -rf /tmp/homeproxy-src /tmp/homeproxy.tar.gz
+	git init -q /tmp/homeproxy-src
+	git -C /tmp/homeproxy-src remote add origin https://github.com/immortalwrt/homeproxy
+	if git -C /tmp/homeproxy-src fetch -q --depth 1 origin fadaa676104f59ff6ace480a780a258d846d0aec; then
+		git -C /tmp/homeproxy-src checkout -q FETCH_HEAD
+	else
+		echo "SHA fetch failed, falling back to codeload tarball"
+		rm -rf /tmp/homeproxy-src
+		mkdir -p /tmp/homeproxy-src
+		curl -fsSL -o /tmp/homeproxy.tar.gz https://codeload.github.com/immortalwrt/homeproxy/tar.gz/fadaa676104f59ff6ace480a780a258d846d0aec
+		tar -xzf /tmp/homeproxy.tar.gz -C /tmp/homeproxy-src --strip-components=1
+	fi
+	[ -f /tmp/homeproxy-src/Makefile ] || { echo "ERROR: homeproxy clone missing Makefile"; exit 1; }
+	cp -a /tmp/homeproxy-src package/luci-app-homeproxy
+	rm -rf package/luci-app-homeproxy/.git
+	grep -q "PKG_NAME:=luci-app-homeproxy" package/luci-app-homeproxy/Makefile || { echo "ERROR: homeproxy Makefile PKG_NAME wrong"; exit 1; }
+	grep -q "+sing-box" package/luci-app-homeproxy/Makefile || { echo "ERROR: homeproxy no longer depends on +sing-box"; exit 1; }
+	grep -q "+kmod-nft-tproxy" package/luci-app-homeproxy/Makefile || { echo "ERROR: homeproxy missing +kmod-nft-tproxy dep"; exit 1; }
+	grep -q "+ucode-mod-digest" package/luci-app-homeproxy/Makefile || { echo "ERROR: homeproxy missing +ucode-mod-digest dep"; exit 1; }
+	[ -f package/luci-app-homeproxy/po/zh_Hans/homeproxy.po ] || { echo "ERROR: homeproxy zh_Hans translation missing (i18n zh-cn would not generate)"; exit 1; }
+	grep -q "option main_node 'nil'" package/luci-app-homeproxy/root/etc/config/homeproxy || { echo "ERROR: homeproxy default main_node is not nil (v9 default-off)"; exit 1; }
+	grep -q "option enabled '0'" package/luci-app-homeproxy/root/etc/config/homeproxy || { echo "ERROR: homeproxy server default is not enabled=0 (v9 default-off)"; exit 1; }
+	sed -i '\#^/etc/homeproxy/ruleset/$#d' package/luci-app-homeproxy/Makefile
+	if grep -q "^/etc/homeproxy/ruleset/$" package/luci-app-homeproxy/Makefile; then echo "ERROR: homeproxy conffiles still list ruleset/ after narrowing"; exit 1; fi
+	grep -qx "/etc/config/homeproxy" package/luci-app-homeproxy/Makefile || { echo "ERROR: homeproxy conffiles lost /etc/config/homeproxy"; exit 1; }
+	overwrite_feed_copy luci-app-homeproxy 'PKG_NAME:=luci-app-homeproxy'
+	echo "homeproxy OK: pinned fadaa676 cloned, deps + zh_Hans + default-off verified, conffiles narrowed (no ruleset/)"
+	fi # end HomeProxy (guarded: only when selected)
+
+	# sing-box feed gates + conffiles narrowing (2026-12-13 v9, AX6000):
+	# feed sing-box 1.14.0, tiny variant PROVIDES sing-box (satisfies
+	# HomeProxy's dep) and CONFLICTS the full package; tiny tags are
+	# hard-coded (gVisor/QUIC/uTLS/Clash API, no embedded Tailscale).
+	# Narrow conffiles /etc/sing-box/ whole-dir -> config.json only, at
+	# the generation source (3000T v12.11 same fix). Default OFF:
+	# feed config ships enabled '0'.
+	if grep -q "^CONFIG_PACKAGE_sing-box-tiny=y" .config 2>/dev/null; then
+	SB_MK="feeds/packages/net/sing-box/Makefile"
+	[ -f "$SB_MK" ] || { echo "ERROR: sing-box Makefile missing: $SB_MK (feed layout moved?)"; exit 1; }
+	grep -q "PKG_NAME:=sing-box" "$SB_MK" || { echo "ERROR: sing-box feed Makefile does not look like sing-box"; exit 1; }
+	grep -q "define Package/sing-box-tiny" "$SB_MK" || { echo "ERROR: sing-box-tiny variant missing from feed Makefile (v9)"; exit 1; }
+	grep -q "PROVIDES:=sing-box" "$SB_MK" || { echo "ERROR: sing-box-tiny no longer PROVIDES sing-box (HomeProxy dep would pull full)"; exit 1; }
+	echo "sing-box feed version: $(grep -m1 '^PKG_VERSION:=' "$SB_MK")"
+	python3 - "$SB_MK" <<'PYEOF' || { echo "ERROR: sing-box conffiles narrowing patch failed"; exit 1; }
+import sys
+path = sys.argv[1]
+src = open(path).read()
+anchor = "define Package/sing-box/conffiles\n/etc/config/sing-box\n/etc/sing-box/\nendef\n"
+assert src.count(anchor) == 1, 'conffiles anchor count != 1: %d' % src.count(anchor)
+narrowed = "define Package/sing-box/conffiles\n/etc/config/sing-box\n/etc/sing-box/config.json\nendef\n"
+open(path, 'w').write(src.replace(anchor, narrowed))
+print('sing-box conffiles narrowing patch OK')
+PYEOF
+	grep -qx "/etc/sing-box/config.json" "$SB_MK" || { echo "ERROR: sing-box conffiles narrowing missing after patch (v9)"; exit 1; }
+	if grep -qx "/etc/sing-box/" "$SB_MK"; then echo "ERROR: sing-box conffiles still whole-directory /etc/sing-box/ after patch (v9)"; exit 1; fi
+	grep -q "option enabled '0'" feeds/packages/net/sing-box/files/sing-box.conf || { echo "ERROR: sing-box default config is not enabled=0 (v9 default-off)"; exit 1; }
+	echo "sing-box-tiny OK: feed variant + conffiles narrowed + default OFF (v9)"
+	fi # end sing-box-tiny gates (guarded: only when selected)
 
 	# Lucky UI + binary package (both dirs in the same pinned repo)
 	# -- x86_64 (main router) ONLY, restored 2026-11-20 (user
@@ -276,6 +353,18 @@ Firmware_Diy() {
 	# ends with $(eval $(call BuildPackage,luci-app-autoreboot)), so
 	# no append is needed -- just fail fast if the line is absent.
 	grep -q 'call BuildPackage' package/luci-app-autoreboot/Makefile || { echo "ERROR: autoreboot BuildPackage line missing"; exit 1; }
+	# conffiles (2026-12-13 v9, same as 3000T v12.12): config file only,
+	# so sysupgrade keep.d backs up /etc/config/autoreboot and nothing else.
+	python3 - <<'PYEOF' || { echo "ERROR: autoreboot conffiles patch failed"; exit 1; }
+path = 'package/luci-app-autoreboot/Makefile'
+src = open(path).read()
+anchor = "define Build/Prepare\n"
+assert src.count(anchor) == 1, 'autoreboot Build/Prepare anchor count != 1'
+src = src.replace(anchor, "define Package/luci-app-autoreboot/conffiles\n/etc/config/autoreboot\nendef\n\n" + anchor)
+open(path, 'w').write(src)
+print('autoreboot conffiles patch OK')
+PYEOF
+	grep -qx "/etc/config/autoreboot" package/luci-app-autoreboot/Makefile || { echo "ERROR: autoreboot conffiles missing after patch (v9)"; exit 1; }
 
 	# Scheduled reboot UI text (2026-11-19, user decision): f8q8's
 	# menu name is already Chinese ("定时重启"); its description is
@@ -315,48 +404,43 @@ Firmware_Diy() {
 	# still selects CONFIG_PACKAGE_cloudflared per user decision
 	# 2026-11-20 (kept as-is).
 
-	# Mount Points + Plugins menu entries (2026-11-19, mounts-fix +
-	# plugins-hide, user decision) -- AX6000 (qualcommax) ONLY.
-	# This build deletes block-mount (AX6000 has no USB port), so
-	# /sbin/block is gone and the LuCI Mount Points page
-	# (admin/system/mounts) fails when opened; and the Plugins page
-	# (admin/system/plugins) is unused clutter. x86_64 (main router)
-	# HAS USB + block-mount, so Mount Points stays and the Plugins
-	# page is left alone; the 25.12 feed menu entry count also
-	# differs from the NSS 15, so the check below would fail there.
-	# Hide both menu entries via the standard buildroot files/
-	# overlay (same role as ImageBuilder FILES= for the AX3000T
-	# oc48007 fix): files/ is copied into the target rootfs after
-	# package files, so it overrides luci-mod-system's menu JSON.
-	# The overlay is vendored at Files-ax6000/ and derived from the
-	# NSS tree's own menu file (15 entries) by deleting ONLY the
-	# mounts and plugins blocks -- do NOT reuse the AX3000T 12-entry
-	# file, the 24.10 menu lacks the pwpolicy entry the NSS menu has.
-	# Fail fast if the feed file drifts (upstream restructuring must
-	# abort here, not ship a stale menu).
+	# Mount Points + Plugins menu entries -- AX6000 (qualcommax) ONLY.
+	# This build deletes block-mount (AX6000 has no USB port), so the
+	# LuCI Mount Points page (admin/system/mounts) fails when opened;
+	# and the Plugins page (admin/system/plugins) is unused clutter.
+	# x86_64 (main router) HAS USB + block-mount, so both stay there.
+	# v9 (2026-12-13): the overlay is GENERATED at build time from the
+	# feed's own luci-mod-system.json (delete mounts + plugins keys),
+	# replacing the vendored copy -- upstream drift broke the vendored
+	# equality assert on 2026-12-09 (run 48190588199) and would keep
+	# breaking it. Generation + assertions: feed must contain both
+	# keys, overlay must be exactly feed-minus-two, entry count drops
+	# by exactly 2, and no mounts/plugins//sbin/block string remains.
 	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
-	mkdir -p files/usr/share/luci/menu.d
-	cp -a "$GITHUB_WORKSPACE/Files-ax6000/usr/share/luci/menu.d/luci-mod-system.json" files/usr/share/luci/menu.d/luci-mod-system.json
-	[ -f files/usr/share/luci/menu.d/luci-mod-system.json ] || { echo "ERROR: mounts menu overlay missing from tree files/"; exit 1; }
 	FEED_MENU=$(find feeds -path '*luci-mod-system*menu.d/luci-mod-system.json' -type f 2>/dev/null)
 	[ "$(printf '%s' "$FEED_MENU" | grep -c .)" -eq 1 ] || { echo "ERROR: expected exactly 1 luci-mod-system menu file under feeds, got: $FEED_MENU"; exit 1; }
+	mkdir -p files/usr/share/luci/menu.d
 	python3 - "$FEED_MENU" files/usr/share/luci/menu.d/luci-mod-system.json <<'PYEOF'
 import json, sys
 feed_path, overlay_path = sys.argv[1], sys.argv[2]
 with open(feed_path) as f:
     feed = json.load(f)
-with open(overlay_path) as f:
-    overlay = json.load(f)
 assert 'admin/system/mounts' in feed, 'feed menu has no mounts entry (upstream changed?)'
 assert 'admin/system/plugins' in feed, 'feed menu has no plugins entry (upstream changed?)'
-assert len(feed) == 15, 'feed menu entry count changed: %d (expected 15)' % len(feed)
-expected = {k: v for k, v in feed.items() if k not in ('admin/system/mounts', 'admin/system/plugins')}
-assert overlay == expected, 'overlay is not exactly feed-minus-mounts-minus-plugins (upstream drift?)'
-assert len(overlay) == 13, 'overlay entry count: %d (expected 13)' % len(overlay)
+overlay = {k: v for k, v in feed.items() if k not in ('admin/system/mounts', 'admin/system/plugins')}
+assert len(overlay) == len(feed) - 2, 'overlay count %d != feed %d - 2' % (len(overlay), len(feed))
+with open(overlay_path, 'w') as f:
+    json.dump(overlay, f, indent='\t')
+    f.write('\n')
+# Re-read what was written and verify it, not just the in-memory dict.
+with open(overlay_path) as f:
+    written = json.load(f)
+assert written == overlay, 'written overlay != generated overlay'
 blob = open(overlay_path, 'rb').read()
 assert b'mounts' not in blob and b'/sbin/block' not in blob and b'plugins' not in blob, 'overlay still mentions mounts, plugins or /sbin/block'
-print('menu overlay check OK: feed 15 entries -> overlay 13, mounts + plugins + /sbin/block gone')
+print('menu overlay generated OK: feed %d entries -> overlay %d, mounts + plugins + /sbin/block gone' % (len(feed), len(overlay)))
 PYEOF
+	[ -f files/usr/share/luci/menu.d/luci-mod-system.json ] || { echo "ERROR: generated menu overlay missing from tree files/"; exit 1; }
 	fi # end AX6000-only menu overlay
 
 	# LED night-off timer + default timezone (2026-11-19, user request)
@@ -400,8 +484,8 @@ PYEOF
 	# NEVER max_inactivity=0 (0-second timeout = instant kick, 2026-12-02
 	# AX6000 outage); the script carries a fail-closed grep for it below.
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/99-wifi-no-kick" files/etc/uci-defaults/99-wifi-no-kick
-	# Defaults-off (2026-12-02): openclash/miniupnpd/etherwake autostart OFF
-	# at first boot (services the user closed on 2026-12-02).
+	# Defaults-off (2026-12-02; v9: miniupnpd/etherwake autostart OFF,
+	# OpenClash gone, rc.local hook cleanup for v8 upgrades)
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/99-defaults-off" files/etc/uci-defaults/99-defaults-off
 	# Tailscale last state (2026-12-05): first-boot script that restores
 	# the Tailscale boot state from /etc/config/tailscale
@@ -477,8 +561,11 @@ PYEOF
 	grep -q "disassoc_low_ack=0" files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick missing disassoc_low_ack=0"; exit 1; }
 	! grep -q "max_inactivity=0" files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick must never set max_inactivity=0 (instant kick)"; exit 1; }
 	sh -n files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick fails shell syntax check"; exit 1; }
-	# Defaults-off (2026-12-02): openclash/miniupnpd/etherwake autostart OFF.
-	grep -q "openclash" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing openclash"; exit 1; }
+	# Defaults-off (v9): miniupnpd/etherwake autostart OFF; the v8
+	# rc.local OpenClash hook cleanup must be present, and no service
+	# disable may target the removed openclash init.
+	grep -q "OpenClash small-flash core in tmp" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing rc.local hook cleanup (v9)"; exit 1; }
+	if grep -q "for svc in openclash" files/etc/uci-defaults/99-defaults-off; then echo "ERROR: 99-defaults-off still disables openclash (v9 removed)"; exit 1; fi
 	grep -q "miniupnpd" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing miniupnpd"; exit 1; }
 	grep -q "etherwake" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing etherwake"; exit 1; }
 	sh -n files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off fails shell syntax check"; exit 1; }
@@ -498,24 +585,31 @@ PYEOF
 	# "total-available" (that string never appears in the file -- the
 	# 0.4.2 gate text was wrong about the spelling, v6 fixes it).
 	grep -q "mem.total-mem.available" files/www/luci-static/resources/view/status/include/20_memory.js || { echo "ERROR: 20_memory.js missing mem.total-mem.available patch (upstream file shipped?)"; exit 1; }
-	# Tailscale simple panel gate (2026-12-04 v6): the vendored package
-	# must carry all three 0.4.2 files, or the build would silently ship
-	# a panel with a missing controller/view/init (0.2.0 had no init).
-	for pf in luasrc/controller/tailscale-simple.lua luasrc/view/tailscale-simple/overview.htm root/etc/init.d/tailscale-lan-filter; do
+	# Tailscale simple panel gate (v9: synced to 3000T 0.5.0-r6 --
+	# stopped-state UI, login tri-state + guard, last-IP persistence,
+	# status cache writer, keep.d). AX6000 adaptations gated here:
+	# LAN_ROUTE 192.168.2.0/24, NO --accept-routes (AP shares the LAN
+	# with the main router), --accept-dns=false kept, set_contains
+	# exact nft match kept, persist_boot_state kept.
+	for pf in luasrc/controller/tailscale-simple.lua luasrc/view/tailscale-simple/overview.htm root/etc/init.d/tailscale-lan-filter root/usr/bin/tailscale-status-cache root/lib/upgrade/keep.d/luci-app-tailscale-simple; do
 		[ -f "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/$pf" ] || { echo "ERROR: tailscale-simple package missing $pf"; exit 1; }
 	done
-	grep -q "0.4.2" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/Makefile" || { echo "ERROR: tailscale-simple Makefile is not 0.4.2"; exit 1; }
+	grep -q "^PKG_VERSION:=0.5.0$" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/Makefile" || { echo "ERROR: tailscale-simple Makefile is not 0.5.0"; exit 1; }
+	grep -q "^PKG_RELEASE:=6$" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/Makefile" || { echo "ERROR: tailscale-simple Makefile is not r6"; exit 1; }
 	grep -q "ts_lan_filter" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/root/etc/init.d/tailscale-lan-filter" || { echo "ERROR: tailscale-lan-filter init missing ts_lan_filter table"; exit 1; }
-	# Tailscale simple panel copy (2026-12-04 v7, F-TS fix): v6 gated
-	# only the repo-side files and never copied the package into the
-	# openwrt build tree, so make defconfig silently dropped
-	# CONFIG_PACKAGE_luci-app-tailscale-simple and the image shipped
-	# with no Tailscale panel at all (community removed, simple never
-	# built). Copy it into the tree now (Firmware_Diy runs before the
-	# second make defconfig) and assert the three files landed in the
-	# tree, not just in the repo.
+	grep -q 'local LAN_ROUTE = "192.168.2.0/24"' "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua" || { echo "ERROR: tailscale-simple LAN_ROUTE is not 192.168.2.0/24 (AX6000)"; exit 1; }
+	if grep -q "192.168.3.0/24" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/luasrc/view/tailscale-simple/overview.htm" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/root/etc/init.d/tailscale-lan-filter"; then echo "ERROR: tailscale-simple still carries 3000T LAN 192.168.3.0/24"; exit 1; fi
+	if grep -q -- "--accept-routes" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/luasrc/view/tailscale-simple/overview.htm"; then echo "ERROR: tailscale-simple must not use --accept-routes on AX6000 (AP, same LAN as main router)"; exit 1; fi
+	grep -q -- "--accept-dns=false" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua" || { echo "ERROR: tailscale-simple missing --accept-dns=false"; exit 1; }
+	grep -q "set_contains" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua" || { echo "ERROR: tailscale-simple missing set_contains exact nft match"; exit 1; }
+	grep -q "persist_boot_state" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/luasrc/controller/tailscale-simple.lua" || { echo "ERROR: tailscale-simple missing persist_boot_state"; exit 1; }
+	grep -qx "/etc/tailscale-lan-blocked" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/root/lib/upgrade/keep.d/luci-app-tailscale-simple" || { echo "ERROR: tailscale-simple keep.d missing lan-blocked"; exit 1; }
+	grep -qx "/etc/tailscale-simple-last-state" "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/root/lib/upgrade/keep.d/luci-app-tailscale-simple" || { echo "ERROR: tailscale-simple keep.d missing last-state"; exit 1; }
+	sh -n "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple/root/usr/bin/tailscale-status-cache" || { echo "ERROR: tailscale-status-cache fails shell syntax check"; exit 1; }
+	# Panel copy into the build tree (v7 F-TS fix: gating repo files
+	# alone shipped an image with no panel at all).
 	cp -a "$GITHUB_WORKSPACE/package/luci-app-tailscale-simple" package/luci-app-tailscale-simple
-	for pf in luasrc/controller/tailscale-simple.lua luasrc/view/tailscale-simple/overview.htm root/etc/init.d/tailscale-lan-filter; do
+	for pf in luasrc/controller/tailscale-simple.lua luasrc/view/tailscale-simple/overview.htm root/etc/init.d/tailscale-lan-filter root/usr/bin/tailscale-status-cache root/lib/upgrade/keep.d/luci-app-tailscale-simple; do
 		[ -f "package/luci-app-tailscale-simple/$pf" ] || { echo "ERROR: tailscale-simple $pf missing from build tree"; exit 1; }
 	done
 	[ -f package/luci-app-tailscale-simple/Makefile ] || { echo "ERROR: tailscale-simple Makefile missing from build tree"; exit 1; }
@@ -618,54 +712,26 @@ PYEOF
 	echo "config_generate defaults OK: LAN via Default_IP, hostname ax6000, timezone CST-8 / Asia/Shanghai"
 	fi # end AX6000-only build defaults (config_generate)
 
-	# sysupgrade backup + leftover cleanup (2026-11-23 fixed firmware)
-	# -- AX6000 (qualcommax) ONLY. Two parts:
-	# (a) /etc/sysupgrade.conf + the OpenClash keep.d override: add
-	#     the user config no keep.d entry or package conffile covers
-	#     (/etc/openclash/config/*.yaml)
-	#     so "keep settings" preserves them. The 57MB clash_meta
-	#     binary + 10MB GeoSite.dat are baked into the image / are
-	#     re-downloaded and are NOT in the backup.
-	#     (2026-11-25 v3: the old "/etc/openclash/config/" dir line
-	#     plus the package's own "/etc/openclash/" keep.d entry
-	#     together dragged ~11.5MB into the backup tar; on 22MB free
-	#     RAM the save stage hung ~10 min and the v2 flash died
-	#     before writing. Both lists now name small files only --
-	#     the keep.d override replaces the package's whole-dir entry
-	#     via the files/ overlay, which is copied after package
-	#     files and therefore wins.)
+	# sysupgrade backup + leftover cleanup -- AX6000 (qualcommax) ONLY.
+	# (a) /etc/sysupgrade.conf + narrowed keep.d lists (v9): HomeProxy
+	#     (config/certs/direct+proxy lists, NO ruleset/), sing-box
+	#     (config + config.json, NO whole dir), autoreboot/ttyd/
+	#     etherwake (config file only). Package conffiles were narrowed
+	#     at their sources above (homeproxy/sing-box/autoreboot); the
+	#     image keep.d copies pin the exact lists. OpenClash keep.d and
+	#     its zz-fix/tmpcore hooks are deleted in v9.
 	# (b) /etc/init.d/sysupgrade-cleanup (+ rc.d symlink): delete
-	#     /overlay/sysupgrade.tgz on EVERY boot. OpenWrt's NAND
-	#     sysupgrade moves the backup tarball to the rootfs_data
-	#     volume and never deletes it after restore; the one-shot
-	#     99-firstboot-init delete only covers the first flash.
+	#     /overlay/sysupgrade.tgz on EVERY boot (NAND sysupgrade leaves
+	#     the backup tarball in rootfs_data and never deletes it).
+	# (c) ath11k calibration files (per-device, SHA-pinned below).
 	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
 	mkdir -p files/etc files/etc/init.d files/etc/rc.d files/lib/upgrade/keep.d
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/sysupgrade.conf" files/etc/sysupgrade.conf
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/init.d/sysupgrade-cleanup" files/etc/init.d/sysupgrade-cleanup
-	cp -a "$GITHUB_WORKSPACE/Files-ax6000/lib/upgrade/keep.d/luci-app-openclash" files/lib/upgrade/keep.d/luci-app-openclash
-	# (2026-11-25 v5) zz-fix-openclash-keepd: the OpenClash package's
-	# first-boot script /etc/uci-defaults/luci-openclash lines 38-40
-	# unconditionally rewrite /lib/upgrade/keep.d/luci-app-openclash
-	# back to the whole-dir default, undoing the slim keep.d above
-	# (v3 live system: backup ballooned to 4.2MB again). This
-	# uci-defaults script sorts after "luci-openclash" ("zz-...") so it
-	# runs after the package overwrite and restores the slim version
-	# from the ROM copy (/rom/lib/upgrade/keep.d/luci-app-openclash).
-	mkdir -p files/etc/uci-defaults
-	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/zz-fix-openclash-keepd" files/etc/uci-defaults/zz-fix-openclash-keepd
-	chmod 755 files/etc/uci-defaults/zz-fix-openclash-keepd
-	# (2026-12-05 v8) zz-openclash-tmpcore: first-boot script that sets
-	# small_flash_memory=1 (no openclash config is vendored for AX6000;
-	# the package generates it) and installs the /tmp core hook in
-	# rc.local so manual core updates work (57MB core cannot fit the
-	# 24.1MB overlay; with small_flash_memory=1 the core lives in /tmp).
-	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/zz-openclash-tmpcore" files/etc/uci-defaults/zz-openclash-tmpcore
-	chmod 755 files/etc/uci-defaults/zz-openclash-tmpcore
-	# The rc.d symlink is GENERATED here, not vendored in the repo:
-	# the git-data API push used for this repo cannot carry symlinks,
-	# so there is no Files-ax6000/etc/rc.d/ in git. ln -sf creates
-	# the same symlink the buildroot files/ overlay would have copied.
+	for kd in luci-app-homeproxy sing-box luci-app-autoreboot ttyd etherwake; do
+		cp -a "$GITHUB_WORKSPACE/Files-ax6000/lib/upgrade/keep.d/$kd" "files/lib/upgrade/keep.d/$kd"
+		[ -f "files/lib/upgrade/keep.d/$kd" ] || { echo "ERROR: keep.d/$kd missing from tree files/"; exit 1; }
+	done
 	ln -sf ../init.d/sysupgrade-cleanup files/etc/rc.d/S99sysupgrade-cleanup
 	chmod 755 files/etc/init.d/sysupgrade-cleanup
 	[ -f files/etc/sysupgrade.conf ] || { echo "ERROR: sysupgrade.conf missing from tree files/"; exit 1; }
@@ -673,43 +739,34 @@ PYEOF
 	[ -x files/etc/init.d/sysupgrade-cleanup ] || { echo "ERROR: sysupgrade-cleanup init not executable in tree files/"; exit 1; }
 	[ -L files/etc/rc.d/S99sysupgrade-cleanup ] || { echo "ERROR: S99sysupgrade-cleanup is not a symlink in tree files/"; exit 1; }
 	[ "$(readlink files/etc/rc.d/S99sysupgrade-cleanup)" = "../init.d/sysupgrade-cleanup" ] || { echo "ERROR: S99sysupgrade-cleanup symlink target wrong"; exit 1; }
-	grep -Fq '/etc/openclash/config/*.yaml' files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf missing /etc/openclash/config/*.yaml"; exit 1; }
-	# Tailscale last state (2026-12-05): sysupgrade.conf must list the
-	# tailscale config (carries settings.enabled).
 	grep -q "^/etc/config/tailscale$" files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf missing /etc/config/tailscale"; exit 1; }
-	! grep -q "^/etc/openclash/config/$" files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf must not list bare /etc/openclash/config/ dir (use the *.yaml glob)"; exit 1; }
-	! grep -q "^/etc/openclash/$" files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf must not list bare /etc/openclash/ (57MB binary)"; exit 1; }
-	[ -f files/lib/upgrade/keep.d/luci-app-openclash ] || { echo "ERROR: openclash keep.d override missing from tree files/"; exit 1; }
-	! grep -q "^/etc/openclash/$" files/lib/upgrade/keep.d/luci-app-openclash || { echo "ERROR: openclash keep.d must not list bare /etc/openclash/ (10MB GeoSite.dat)"; exit 1; }
-	! grep -v '^#' files/lib/upgrade/keep.d/luci-app-openclash | grep -q "GeoSite" || { echo "ERROR: openclash keep.d must not list GeoSite.dat"; exit 1; }
-	! grep -v '^#' files/lib/upgrade/keep.d/luci-app-openclash | grep -q "clash_meta" || { echo "ERROR: openclash keep.d must not list clash_meta"; exit 1; }
-	grep -Fq '/etc/openclash/config/*.yaml' files/lib/upgrade/keep.d/luci-app-openclash || { echo "ERROR: openclash keep.d missing config/*.yaml"; exit 1; }
-	grep -Fq '/etc/openclash/custom/' files/lib/upgrade/keep.d/luci-app-openclash || { echo "ERROR: openclash keep.d missing custom/"; exit 1; }
-	grep -Fq '/etc/openclash/overwrite/' files/lib/upgrade/keep.d/luci-app-openclash || { echo "ERROR: openclash keep.d missing overwrite/"; exit 1; }
-	[ -f files/etc/uci-defaults/zz-fix-openclash-keepd ] || { echo "ERROR: zz-fix-openclash-keepd missing from tree files/"; exit 1; }
-	[ -x files/etc/uci-defaults/zz-fix-openclash-keepd ] || { echo "ERROR: zz-fix-openclash-keepd not executable in tree files/"; exit 1; }
-	grep -Fq '/rom/lib/upgrade/keep.d/luci-app-openclash' files/etc/uci-defaults/zz-fix-openclash-keepd || { echo "ERROR: zz-fix-openclash-keepd must restore keep.d from /rom"; exit 1; }
-	sh -n files/etc/uci-defaults/zz-fix-openclash-keepd || { echo "ERROR: zz-fix-openclash-keepd fails shell syntax check"; exit 1; }
-	[ -f files/etc/uci-defaults/zz-openclash-tmpcore ] || { echo "ERROR: zz-openclash-tmpcore missing from tree files/"; exit 1; }
-	[ -x files/etc/uci-defaults/zz-openclash-tmpcore ] || { echo "ERROR: zz-openclash-tmpcore not executable in tree files/"; exit 1; }
-	# OpenClash tmpcore (2026-12-05, v8): first-boot script must set
-	# small_flash_memory=1 and install the /tmp core hook in rc.local.
-	# New gate: warning-only on first run (v8); promote to blocking in
-	# v9 after one successful build proves the check works.
-	grep -q "small_flash_memory" files/etc/uci-defaults/zz-openclash-tmpcore || echo "WARNING: zz-openclash-tmpcore missing small_flash_memory uci set"
-	grep -q "OpenClash small-flash core in tmp" files/etc/uci-defaults/zz-openclash-tmpcore || echo "WARNING: zz-openclash-tmpcore missing rc.local hook marker"
-	sh -n files/etc/uci-defaults/zz-openclash-tmpcore || { echo "ERROR: zz-openclash-tmpcore fails shell syntax check"; exit 1; }
+	grep -q "^/etc/sing-box/config.json$" files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf missing /etc/sing-box/config.json"; exit 1; }
+	grep -q "^/etc/config/homeproxy$" files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf missing /etc/config/homeproxy"; exit 1; }
+	if grep -q "openclash" files/etc/sysupgrade.conf; then echo "ERROR: sysupgrade.conf still mentions openclash (v9 removed)"; exit 1; fi
+	cat > /tmp/keepd-homeproxy-expected <<'KEEPEOF'
+/etc/config/homeproxy
+/etc/homeproxy/certs/
+/etc/homeproxy/resources/direct_list.txt
+/etc/homeproxy/resources/proxy_list.txt
+KEEPEOF
+	diff -u /tmp/keepd-homeproxy-expected files/lib/upgrade/keep.d/luci-app-homeproxy || { echo "ERROR: keep.d/luci-app-homeproxy differs from narrowed list (v9)"; exit 1; }
+	cat > /tmp/keepd-singbox-expected <<'KEEPEOF'
+/etc/config/sing-box
+/etc/sing-box/config.json
+KEEPEOF
+	diff -u /tmp/keepd-singbox-expected files/lib/upgrade/keep.d/sing-box || { echo "ERROR: keep.d/sing-box differs from narrowed list (v9)"; exit 1; }
+	for kd in luci-app-autoreboot:/etc/config/autoreboot ttyd:/etc/config/ttyd etherwake:/etc/config/etherwake; do
+		kd_name="${kd%%:*}"; kd_path="${kd#*:}"
+		[ "$(cat "files/lib/upgrade/keep.d/$kd_name")" = "$kd_path" ] || { echo "ERROR: keep.d/$kd_name is not exactly $kd_path (v9)"; exit 1; }
+	done
 	grep -q "rm -f /overlay/sysupgrade.tgz" files/etc/init.d/sysupgrade-cleanup || { echo "ERROR: sysupgrade-cleanup missing rm /overlay/sysupgrade.tgz"; exit 1; }
 	grep -q "^START=99$" files/etc/init.d/sysupgrade-cleanup || { echo "ERROR: sysupgrade-cleanup missing START=99"; exit 1; }
 	sh -n files/etc/init.d/sysupgrade-cleanup || { echo "ERROR: sysupgrade-cleanup fails shell syntax check"; exit 1; }
-	echo "sysupgrade backup+cleanup check OK: sysupgrade.conf + openclash keep.d override + cleanup init + rc.d symlink in tree files/"
+	echo "sysupgrade backup+cleanup check OK: sysupgrade.conf + narrowed keep.d (homeproxy/sing-box/autoreboot/ttyd/etherwake) + cleanup init + rc.d symlink in tree files/"
 	# ath11k WiFi calibration (2026-11-29 AP build) -- AX6000
 	# (qualcommax) ONLY: bake the two calibration files from the
 	# live box into the image so WiFi comes up even if the files
-	# are not regenerated at boot (whether they self-generate is
-	# undetermined; the live files are per-device and belong to
-	# this exact box). 131,072 B each, SHA256-verified below.
-	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
+	# are not regenerated at boot. 131,072 B each, SHA256-verified.
 	mkdir -p files/lib/firmware/ath11k/IPQ5018/hw1.0 files/lib/firmware/ath11k/QCN9074/hw1.0
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/lib/firmware/ath11k/IPQ5018/hw1.0/cal-ahb-c000000.wifi.bin" files/lib/firmware/ath11k/IPQ5018/hw1.0/cal-ahb-c000000.wifi.bin
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/lib/firmware/ath11k/QCN9074/hw1.0/cal-pci-0000:01:00.0.bin" files/lib/firmware/ath11k/QCN9074/hw1.0/cal-pci-0000:01:00.0.bin
@@ -718,8 +775,7 @@ PYEOF
 	[ "$(sha256sum files/lib/firmware/ath11k/IPQ5018/hw1.0/cal-ahb-c000000.wifi.bin | cut -d' ' -f1)" = "35876654e265d82a5d08e335593e85de380ff2a3283361a6369763adcf269ec1" ] || { echo "ERROR: IPQ5018 cal file SHA256 mismatch"; exit 1; }
 	[ "$(sha256sum files/lib/firmware/ath11k/QCN9074/hw1.0/cal-pci-0000:01:00.0.bin | cut -d' ' -f1)" = "4bf9681943ec711be3a9bdbb9362f3e5a1a47dd9969bd7fde11868f9ac9a3977" ] || { echo "ERROR: QCN9074 cal file SHA256 mismatch"; exit 1; }
 	echo "ath11k calibration check OK: 2 files in tree files/, 131072 B each, SHA256 verified"
-	fi # end AX6000-only ath11k calibration
-	fi # end AX6000-only sysupgrade backup+cleanup
+	fi # end AX6000-only sysupgrade backup+cleanup + ath11k calibration
 
 	# libwebsockets pin to 4.3.3 (2026-12-01) -- AX6000 (qualcommax)
 	# ONLY: ttyd 1.7.7 + libwebsockets 5.1.0 exits ~20ms after
@@ -752,6 +808,10 @@ PYEOF
 	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
 	LWS_MK="feeds/packages/libs/libwebsockets/Makefile"
 	[ -f "$LWS_MK" ] || { echo "ERROR: libwebsockets feed Makefile missing: $LWS_MK"; exit 1; }
+	# v9 recheck (2026-12-13): upstream feed still ships libwebsockets
+	# 5.1.0 + ttyd 1.7.7 (verified via GitHub API), so the pin stays.
+	echo "libwebsockets feed version before pin: $(grep -m1 '^PKG_VERSION:=' "$LWS_MK")"
+	echo "ttyd feed version: $(grep -m1 '^PKG_VERSION:=' feeds/packages/utils/ttyd/Makefile 2>/dev/null || echo unknown)" 
 	sed -i 's/^PKG_VERSION:=.*/PKG_VERSION:=4.3.3/' "$LWS_MK"
 	sed -i 's/^PKG_HASH:=.*/PKG_HASH:=6fd33527b410a37ebc91bb64ca51bdabab12b076bc99d153d7c5dd405e4bdf90/' "$LWS_MK"
 	sed -i 's/^[[:space:]]*ABI_VERSION:=.*/  ABI_VERSION:=19/' "$LWS_MK"
@@ -764,95 +824,53 @@ PYEOF
 	fi # end AX6000-only libwebsockets 4.3.3 pin
 
 
-	# OpenClash Meta core (2026-11-19, user decision) -- AX6000
-	# (qualcommax) ONLY: bake the mihomo binary into the image so
-	# OpenClash works out of the box (the core was missing; 5.1M
-	# overlay could never hold it). Downloaded here at build time
-	# (pinned release, hash-verified) into the tree files/ overlay
-	# at the path OpenClash expects (/etc/openclash/core/clash_meta,
-	# per luci-app-openclash openclash_core.sh: meta_core_path).
-	# Source: MetaCubeX/mihomo Prerelease-Alpha 8800161 linux-arm64.
-	# (Updated 2026-11-24 from alpha-100ff73: the rolling Prerelease-Alpha
-	# release pruned the 100ff73 asset on 2026-11-24, so the old pin 404s;
-	# c7af25c is the current alpha, verified locally before pinning:
-	# .gz 20,699,230 B SHA256 ed32ca6d..., binary 57,409,662 B SHA256
-	# 5e7875e1.... No stable release is newer than alpha-100ff73
-	# (v1.19.34 is 2026-11-11, older than the Nov 20 alpha build), so
-	# the alpha channel is kept; this pin is NOT chased daily.)
-	# (Updated 2026-11-25 from alpha-c7af25c: same pruning, c7af25c 404s
-	# on 2026-11-25; dd74780 is the current alpha, verified locally:
-	# .gz 20,698,749 B SHA256 998030ac..., binary 57,409,662 B SHA256
-	# ba6bbd15....)
-	# (Updated 2026-11-29 from alpha-dd74780: same pruning, dd74780 404s
-	# on 2026-11-29 (run 46224354810, router-mode build); 5807ee0 is the
-	# current alpha, verified locally: .gz 20,698,631 B SHA256
-	# 6dd540c6..., binary 57,409,662 B SHA256 00acb450....)
-	# (Updated 2026-11-30 from alpha-5807ee0: same pruning, 5807ee0 asset
-	# pruned (0 left in Prerelease-Alpha, 2026-11-30 audit); faf5a5e is the
-	# current alpha, verified locally: .gz 20,697,504 B SHA256
-	# 23c0e18e..., binary 57,409,662 B SHA256 b62d7528....)
-	# (Updated 2026-12-05 from alpha-faf5a5e: same pruning, faf5a5e 404s
-	# on 2026-12-05 (v7/v8 builds); 8800161 is the current alpha,
-	# verified locally: .gz 20,690,875 B SHA256 50c55b37..., binary
-	# 57,344,126 B SHA256 8ba2cf98....)
-	# The binary is
-	# NOT vendored in the repo (57M is too large for the git-data API
-	# push; it is fetched here like the other externals). Fail fast
-	# if the download, the .gz hash, the size, the arch, or the
-	# binary hash does not match. Space: Lucky (~14M,
-	# incompressible) + cloudflared (~25M) removed frees ~39M
-	# uncompressed; mihomo is 57,409,662 B uncompressed but
-	# xz-compresses to ~13.7M, so the squashfs SHRINKS ~7M and fits
-	# the 70.6M rootfs UBI volume with room to spare.
-	# x86_64 (main router) is amd64, NOT arm64: the arm64 binary
-	# cannot run there. Skip this block on x86_64; OpenClash keeps
-	# its previous behavior of downloading the correct-arch core on
-	# first run (as the current production firmware does).
+	# ttyd default OFF (2026-12-13 v9, same as 3000T v12.12) -- AX6000
+	# (qualcommax) ONLY: the feed ttyd config ships no enable option and
+	# the init defaults enable=1, so the web terminal autostarted in v8.
+	# Patch the feed default to enable '0'; interface stays '@lan' (LAN
+	# only, never WAN) and command stays '/bin/login' (root password
+	# required). User enables it in LuCI Services -> Terminal.
 	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
-	mkdir -p files/etc/openclash/core
-	MIHOMO_URL="https://github.com/MetaCubeX/mihomo/releases/download/Prerelease-Alpha/mihomo-linux-arm64-alpha-8800161.gz"
-	MIHOMO_GZ_SHA256="50c55b3774d49a87d417416835de668edc52f12c33bf2452bb267da438ab7ae1"
-	curl -fsSL -o mihomo-linux-arm64-alpha-8800161.gz "$MIHOMO_URL" || { echo "ERROR: mihomo download failed"; exit 1; }
-	echo "$MIHOMO_GZ_SHA256  mihomo-linux-arm64-alpha-8800161.gz" | sha256sum -c - || { echo "ERROR: mihomo .gz SHA256 mismatch"; exit 1; }
-	gzip -dc mihomo-linux-arm64-alpha-8800161.gz > files/etc/openclash/core/clash_meta || { echo "ERROR: mihomo gunzip failed"; exit 1; }
-	chmod 755 files/etc/openclash/core/clash_meta
-	rm -f mihomo-linux-arm64-alpha-8800161.gz
-	[ -f files/etc/openclash/core/clash_meta ] || { echo "ERROR: clash_meta missing from tree files/"; exit 1; }
-	[ -x files/etc/openclash/core/clash_meta ] || { echo "ERROR: clash_meta not executable in tree files/"; exit 1; }
-	[ "$(wc -c < files/etc/openclash/core/clash_meta)" -eq 57344126 ] || { echo "ERROR: clash_meta size changed (expected 57344126)"; exit 1; }
-	echo "8ba2cf98d966a10e811e9acd7896086a3eb065d9d5643d04aa66f8bdbf10dac9  files/etc/openclash/core/clash_meta" | sha256sum -c - || { echo "ERROR: clash_meta SHA256 mismatch"; exit 1; }
-	file files/etc/openclash/core/clash_meta | grep -q "ARM aarch64" || { echo "ERROR: clash_meta is not ARM aarch64 ELF"; exit 1; }
-	file files/etc/openclash/core/clash_meta | grep -q "ELF 64-bit" || { echo "ERROR: clash_meta is not 64-bit ELF"; exit 1; }
-	echo "Meta core check OK: clash_meta 57344126 B, aarch64 ELF, SHA256 verified"
-	fi # end AX6000-only mihomo arm64 core
+	TTYD_CONF="feeds/packages/utils/ttyd/files/ttyd.config"
+	[ -f "$TTYD_CONF" ] || { echo "ERROR: ttyd default config missing: $TTYD_CONF"; exit 1; }
+	python3 - "$TTYD_CONF" <<'PYEOF' || { echo "ERROR: ttyd default-off patch failed"; exit 1; }
+import sys
+path = sys.argv[1]
+src = open(path).read()
+assert "option enable" not in src, 'ttyd config already has enable option (feed changed, re-verify default)'
+anchor = "config ttyd\n"
+assert src.count(anchor) == 1, 'ttyd config anchor count != 1'
+open(path, 'w').write(src.replace(anchor, anchor + "\toption enable '0'\n"))
+print('ttyd default-off patch OK')
+PYEOF
+	grep -q "option enable '0'" "$TTYD_CONF" || { echo "ERROR: ttyd default enable=0 missing after patch (v9)"; exit 1; }
+	grep -q "option interface '@lan'" "$TTYD_CONF" || { echo "ERROR: ttyd interface is not @lan (v9 LAN-only)"; exit 1; }
+	grep -q "option command '/bin/login'" "$TTYD_CONF" || { echo "ERROR: ttyd command is not /bin/login (v9 password login)"; exit 1; }
+	TTYD_INIT="feeds/packages/utils/ttyd/files/ttyd.init"
+	grep -q "'enable:bool:1'" "$TTYD_INIT" || { echo "ERROR: ttyd init enable default anchor moved (re-verify default-off logic)"; exit 1; }
+	grep -q '\[ "$enable" = 0 \] && return 1' "$TTYD_INIT" || { echo "ERROR: ttyd init does not honor enable=0 (v9)"; exit 1; }
+	echo "ttyd OK: default OFF, @lan, /bin/login (v9)"
+	fi # end AX6000-only ttyd default-off
 
-	# Clash kernel restore init (2026-11-24 lite firmware) -- AX6000
-	# (qualcommax) ONLY: bake /etc/init.d/clash-kernel-restore (START=98,
-	# runs before OpenClash START=99) so a deleted/whiteouted core is
-	# restored from ROM to /tmp on every boot. The 12MB overlay cannot
-	# hold the 57MB core, and the UI "delete core" leaves a whiteout
-	# that hides the ROM file (2026-11-24: the user deleted the core,
-	# overlay stayed 10.5MB free, the UI update kept failing with
-	# "No space left"). The script is idempotent and version-tolerant:
-	# it only restores when the core path is missing/empty/broken and
-	# never downgrades a core the user updated via the UI.
-	# The rc.d symlink is GENERATED here, not vendored (the git-data
-	# API push cannot carry symlinks -- same as sysupgrade-cleanup).
+	# Reverse gates (2026-12-13 v9 clean): OpenClash must be ABSENT from
+	# the AX6000 seed and overlay -- package symbol, mihomo bake-in,
+	# tmpcore/keepd hooks, kernel-restore init, keep.d, small_flash and
+	# rc.local cp lines. A re-appearance fails the build instead of
+	# silently shipping the old hook stack again.
 	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
-	mkdir -p files/etc/init.d files/etc/rc.d
-	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/init.d/clash-kernel-restore" files/etc/init.d/clash-kernel-restore
-	ln -sf ../init.d/clash-kernel-restore files/etc/rc.d/S98clash-kernel-restore
-	chmod 755 files/etc/init.d/clash-kernel-restore
-	[ -f files/etc/init.d/clash-kernel-restore ] || { echo "ERROR: clash-kernel-restore init missing from tree files/"; exit 1; }
-	[ -x files/etc/init.d/clash-kernel-restore ] || { echo "ERROR: clash-kernel-restore init not executable in tree files/"; exit 1; }
-	[ -L files/etc/rc.d/S98clash-kernel-restore ] || { echo "ERROR: S98clash-kernel-restore is not a symlink in tree files/"; exit 1; }
-	[ "$(readlink files/etc/rc.d/S98clash-kernel-restore)" = "../init.d/clash-kernel-restore" ] || { echo "ERROR: S98clash-kernel-restore symlink target wrong"; exit 1; }
-	grep -q "^START=98$" files/etc/init.d/clash-kernel-restore || { echo "ERROR: clash-kernel-restore missing START=98"; exit 1; }
-	grep -q "/rom/etc/openclash/core/clash_meta" files/etc/init.d/clash-kernel-restore || { echo "ERROR: clash-kernel-restore missing ROM source path"; exit 1; }
-	grep -q "/tmp/clash-kernel-restore.log" files/etc/init.d/clash-kernel-restore || { echo "ERROR: clash-kernel-restore missing log path"; exit 1; }
-	sh -n files/etc/init.d/clash-kernel-restore || { echo "ERROR: clash-kernel-restore fails shell syntax check"; exit 1; }
-	echo "clash-kernel-restore check OK: init + rc.d symlink in tree files/"
-	fi # end AX6000-only clash-kernel-restore init
+	if grep -q "^CONFIG_PACKAGE_luci-app-openclash=y" .config; then echo "ERROR: luci-app-openclash selected in AX6000 seed (v9 removed it)"; exit 1; fi
+	if grep -q "^CONFIG_PACKAGE_sing-box=y" .config; then echo "ERROR: full sing-box selected in AX6000 seed (v9 ships sing-box-tiny only)"; exit 1; fi
+	for pkg in sing-box-tiny luci-app-homeproxy luci-i18n-homeproxy-zh-cn; do
+		grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || { echo "ERROR: .config missing CONFIG_PACKAGE_${pkg}=y (v9)"; exit 1; }
+	done
+	for gone in etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/zz-fix-openclash-keepd etc/init.d/clash-kernel-restore lib/upgrade/keep.d/luci-app-openclash etc/openclash/core/clash_meta; do
+		[ ! -e "files/$gone" ] || { echo "ERROR: files/$gone present in overlay (v9 removed OpenClash hooks)"; exit 1; }
+	done
+	[ ! -d files/etc/openclash ] || { echo "ERROR: files/etc/openclash present in overlay (v9 removed OpenClash)"; exit 1; }
+	if [ -f files/etc/rc.local ] && grep -q "openclash\|clash_meta\|small_flash" files/etc/rc.local; then echo "ERROR: rc.local overlay carries OpenClash hook lines (v9)"; exit 1; fi
+	if grep -rq "small_flash_memory" files/etc/uci-defaults/ 2>/dev/null; then echo "ERROR: uci-defaults still set small_flash_memory (v9)"; exit 1; fi
+	echo "reverse gates OK: no OpenClash package/hooks/core in AX6000 seed+overlay; sing-box-tiny+homeproxy selected (v9)"
+	fi # end AX6000-only v9 reverse gates
 
 	# pbr stop/start nft residue fix (2026-11-21, main-router next build).
 	# ROOT CAUSE (verified on the live main router 2026-11-21): pbr
