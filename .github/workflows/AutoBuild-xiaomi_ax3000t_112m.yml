@@ -275,7 +275,7 @@ jobs:
         # set (standard LuCI metapackage `luci`, feed tailscale daemon,
         # upstream OpenClash 0.48.002, Tailscale panel
         # luci-app-tailscale-simple). No ramfree, no community panel.
-        for pkg in luci luci-app-openclash luci-app-tailscale-simple luci-app-firewall luci-base luci-compat tailscale dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-tun odhcpd-ipv6only odhcp6c firewall4 ip6tables-nft iptables-nft openssl-util coreutils-base64 sing-box-tiny luci-app-homeproxy luci-i18n-homeproxy-zh-cn ucode-mod-digest; do
+        for pkg in luci luci-app-openclash luci-app-tailscale-simple luci-app-firewall luci-base luci-compat tailscale dnsmasq-full wpad-openssl fitblk autocore default-settings default-settings-chn curl kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware eip197-mini-firmware kmod-nft-fullcone kmod-nft-tproxy ppp ppp-mod-pppoe kmod-ppp kmod-pppoe kmod-sched-core kmod-tun odhcpd-ipv6only odhcp6c firewall4 ip6tables-nft iptables-nft openssl-util coreutils-base64 sing-box-tiny luci-app-homeproxy luci-i18n-homeproxy-zh-cn ucode-mod-digest luci-app-autoreboot ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn etherwake luci-app-wol luci-i18n-wol-zh-cn; do
           grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || { echo "ERROR: CONFIG_PACKAGE_${pkg} dropped by defconfig"; exit 1; }
         done
         # v12.10-clean: sing-box TINY build tags must survive defconfig
@@ -291,8 +291,8 @@ jobs:
         # the removed packages may be selected (a metapackage select or a
         # stale seed line would re-add them silently). Fail here, in
         # ~1 minute, not 5h later at the manifest gate.
-        for pkg in luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
-          if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} selected by defconfig (must not ship in v12.10-clean)"; exit 1; fi
+        for pkg in luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn luci-app-totp usteer umdns v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
+          if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} selected by defconfig (must not ship in v12.12-clean)"; exit 1; fi
         done
         # v11.2: do NOT gate on BUSYBOX_* symbols here. BUSYBOX_DEFAULT_*
         # symbols are promptless, so Kconfig drops any .config assignment
@@ -343,6 +343,21 @@ jobs:
         [ -f "$ROOTFS_DIR/lib/upgrade/keep.d/luci-app-homeproxy" ] || { echo "ERROR: keep.d/luci-app-homeproxy not in rootfs (v12.10)"; exit 1; }
         [ -f "$ROOTFS_DIR/lib/upgrade/keep.d/sing-box" ] || { echo "ERROR: keep.d/sing-box not in rootfs (v12.10)"; exit 1; }
         echo "sing-box-tiny + homeproxy OK: binary + init in rootfs, both default OFF, keep.d present (v12.10)"
+        # v12.12-clean image-level gates: autoreboot (default OFF),
+        # ttyd (default OFF, @lan, /bin/login), etherwake/WoL, and
+        # config-only keep.d for all three in the assembled rootfs.
+        [ -f "$ROOTFS_DIR/etc/init.d/autoreboot" ] || { echo "ERROR: autoreboot init not in built rootfs (v12.12)"; exit 1; }
+        grep -q "option enable '0'" "$ROOTFS_DIR/etc/config/autoreboot" || { echo "ERROR: autoreboot not default OFF in rootfs (v12.12)"; exit 1; }
+        grep -qF 'if [ "$enable" = "1" ]; then' "$ROOTFS_DIR/etc/init.d/autoreboot" || { echo "ERROR: autoreboot init enable-test fix missing in rootfs (v12.12)"; exit 1; }
+        [ -x "$ROOTFS_DIR/usr/bin/ttyd" ] || { echo "ERROR: ttyd binary not in built rootfs (v12.12)"; exit 1; }
+        grep -q "option enable '0'" "$ROOTFS_DIR/etc/config/ttyd" || { echo "ERROR: ttyd not default OFF in rootfs (v12.12)"; exit 1; }
+        grep -q "option interface '@lan'" "$ROOTFS_DIR/etc/config/ttyd" || { echo "ERROR: ttyd interface not @lan in rootfs (v12.12)"; exit 1; }
+        grep -q "option command '/bin/login'" "$ROOTFS_DIR/etc/config/ttyd" || { echo "ERROR: ttyd command not /bin/login in rootfs (v12.12)"; exit 1; }
+        [ -x "$ROOTFS_DIR/usr/bin/etherwake" ] || { echo "ERROR: etherwake binary not in built rootfs (v12.12)"; exit 1; }
+        for kd in luci-app-autoreboot ttyd etherwake; do
+          [ -f "$ROOTFS_DIR/lib/upgrade/keep.d/$kd" ] || { echo "ERROR: keep.d/$kd not in rootfs (v12.12)"; exit 1; }
+        done
+        echo "autoreboot + ttyd + wol OK: binaries/init in rootfs, both default OFF, keep.d present (v12.12)"
 
     - name: Checkout Firmware
       if: steps.compile.outcome == 'success' && !cancelled()
@@ -370,8 +385,8 @@ jobs:
         # v12.9-clean: none of the removed packages may ship. (Standard
         # LuCI -- including luci-app-package-manager -- DOES ship; it is
         # part of the clean build, not a removal.)
-        for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
-          if grep -q "^${pkg} - " "$MANIFEST"; then echo "ERROR: ${pkg} must not ship in v12.10-clean"; exit 1; fi
+        for pkg in sing-box luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn luci-app-totp usteer umdns v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
+          if grep -q "^${pkg} - " "$MANIFEST"; then echo "ERROR: ${pkg} must not ship in v12.12-clean"; exit 1; fi
         done
         # v12.10-clean: sing-box-TINY + HomeProxy must ship (the plain
         # 'sing-box - ' line above stays banned = full variant).
@@ -379,6 +394,10 @@ jobs:
         grep -q '^luci-app-homeproxy - ' "$MANIFEST" || { echo "ERROR: luci-app-homeproxy missing from shipped manifest (v12.10)"; exit 1; }
         grep -q '^luci-i18n-homeproxy-zh-cn - ' "$MANIFEST" || { echo "ERROR: luci-i18n-homeproxy-zh-cn missing from shipped manifest (v12.10)"; exit 1; }
         grep '^sing-box-tiny - ' "$MANIFEST"
+        # v12.12-clean: autoreboot + ttyd + WoL must ship.
+        for pkg in luci-app-autoreboot ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn etherwake luci-app-wol luci-i18n-wol-zh-cn; do
+          grep -q "^${pkg} - " "$MANIFEST" || { echo "ERROR: ${pkg} missing from shipped manifest (v12.12)"; exit 1; }
+        done
         echo "shipped versions OK: openclash 0.48.002, tailscale + luci-app-tailscale-simple + sing-box-tiny + luci-app-homeproxy present, removed packages absent"
         # The sysupgrade product must be a .bin tar (kernel + root squashfs),
         # NOT a FIT .itb. Fail the run rather than uploading a wrong-format image.

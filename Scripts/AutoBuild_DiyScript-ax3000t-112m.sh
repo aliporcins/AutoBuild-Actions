@@ -1,5 +1,13 @@
 #!/bin/bash
 # AutoBuild DiyScript -- Xiaomi Mi Router AX3000T (112M UBI, NMBM layout)
+# CLEAN BUILD v12.12-clean (2026-12-13). Based on v12.11-clean
+# (run 48973193498 verified PASS 12/0, flashed). ONLY changes:
+# ADD scheduled reboot UI (luci-app-autoreboot, f8q8 pinned source,
+# section 1e; default OFF incl. init enable-test fix + weekday),
+# ttyd web terminal (feed; default OFF via 5c config patch, @lan,
+# /bin/login) and Wake-on-LAN (etherwake + luci-app-wol, feed).
+# OpenClash retained unchanged. Reverse gates no longer ban
+# autoreboot/ttyd (user-approved additions).
 # CLEAN BUILD v12.10-clean (2026-12-12). Based on v12.9-clean (same
 # branch, run 48877395248 verified PASS 26/0, flashed). ONLY change:
 # ADD sing-box-tiny 1.12.25 + luci-app-homeproxy (+ zh-cn i18n)
@@ -129,7 +137,7 @@ grep -q "^CONFIG_PACKAGE_coreutils-base64=y" .config || { echo "ERROR: .config m
 grep -q "^CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-112m-nmbm=y" .config || { echo "ERROR: .config missing 112m-nmbm target device symbol"; exit 1; }
 [ -d "$GITHUB_WORKSPACE/Files-ax3000t-112m" ] || { echo "ERROR: Files-ax3000t-112m/ missing from the repo checkout"; exit 1; }
 
-echo "=== AX3000T-112m clean DiyScript start (v12.10-clean) ==="
+echo "=== AX3000T-112m clean DiyScript start (v12.12-clean) ==="
 
 # ---------------------------------------------------------------- 1. OpenClash (official upstream v0.48.002)
 # The ImmortalWrt luci feed ships luci-app-openclash 0.47.156; the
@@ -402,6 +410,86 @@ grep -Fq '192.168.1.1' "$CG" && { echo "ERROR: old LAN default 192.168.1.1 still
 grep -Fq "hostname='ImmortalWrt'" "$CG" && { echo "ERROR: old hostname ImmortalWrt still present in config_generate"; exit 1; }
 echo "defaults OK: first-boot LAN 192.168.3.1, hostname AX3000T (source patch, no hooks)"
 
+# ---------------------------------------------------------------- 1e. Scheduled reboot UI (v12.12-clean, user-approved)
+# luci-app-autoreboot is NOT in the 24.10 feeds; vendor the f8q8
+# source pinned to its only commit (same lineage as the generic
+# DiyScript block; Wenjw28 source is 404). Default OFF is enforced
+# three ways: shipped config enable='0', an init enable-test fix
+# (upstream `if [ $enable ]` is TRUE for enable=0, so the stock
+# init writes a daily reboot cron line even when disabled -- the
+# generic block's sed alone never actually disabled it), and gates
+# below. Weekday support added (upstream only had hour/minute):
+# config week='*' (daily) or 0-6, UI ListValue, cron dow field.
+# While disabled the init only strips reboot cron lines; other
+# crontab lines (HomeProxy 02:00 update) are untouched.
+grep -q "^CONFIG_PACKAGE_luci-app-autoreboot=y" .config || { echo "ERROR: .config missing CONFIG_PACKAGE_luci-app-autoreboot=y (v12.12)"; exit 1; }
+git clone -q https://github.com/f8q8/luci-app-autoreboot /tmp/autoreboot-src || { echo "ERROR: autoreboot clone failed"; exit 1; }
+git -C /tmp/autoreboot-src checkout -q d211e5681093967015bf87167fd54a09f0727f3e || { echo "ERROR: autoreboot checkout pinned commit failed"; exit 1; }
+[ "$(git -C /tmp/autoreboot-src rev-parse HEAD)" = "d211e5681093967015bf87167fd54a09f0727f3e" ] || { echo "ERROR: autoreboot HEAD is not the pinned commit"; exit 1; }
+cp -a /tmp/autoreboot-src package/luci-app-autoreboot
+rm -rf package/luci-app-autoreboot/.git
+[ "$(find package/luci-app-autoreboot/files -type f | wc -l)" -eq 4 ] || { echo "ERROR: autoreboot files/ layout changed (expected exactly 4 files)"; exit 1; }
+for f in root/etc/config/autoreboot root/etc/init.d/autoreboot root/usr/lib/lua/luci/controller/autoreboot.lua root/usr/lib/lua/luci/model/cbi/autoreboot.lua; do
+	[ -f "package/luci-app-autoreboot/files/$f" ] || { echo "ERROR: autoreboot file missing: files/$f"; exit 1; }
+done
+chmod 755 package/luci-app-autoreboot/files/root/etc/init.d/autoreboot
+python3 - <<'PYEOF' || { echo "ERROR: autoreboot patch failed"; exit 1; }
+def patch(path, pairs):
+    src = open(path).read()
+    for old, new in pairs:
+        assert src.count(old) == 1, '%s anchor count %d: %r' % (path, src.count(old), old[:60])
+        src = src.replace(old, new)
+    open(path, 'w').write(src)
+    print('patched', path)
+B = 'package/luci-app-autoreboot/'
+patch(B + 'files/root/etc/config/autoreboot', [
+    ("option enable '1'", "option enable '0'"),
+    ("\toption hour '5'\n", "\toption hour '5'\n\toption week '*'\n"),
+])
+patch(B + 'files/root/etc/init.d/autoreboot', [
+    ("\tif [ $enable ]; then\n", "\tif [ \"$enable\" = \"1\" ]; then\n"),
+    ("\t\tconfig_get hour $1 hour\n",
+     "\t\tconfig_get hour $1 hour\n\t\tconfig_get week $1 week\n\t\t[ -n \"$week\" ] || week='*'\n"),
+    ('echo "$minute $hour * * * reboot &"',
+     'echo "$minute $hour * * $week reboot &"'),
+])
+patch(B + 'files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua', [
+    ('translate("配置定时重启。")', 'translate("小米 AX3000T 定时重启插件。")'),
+    ('hour = s:option(Value, "hour", translate("时"))\n',
+     'hour = s:option(Value, "hour", translate("时"))\n'
+     'week = s:option(ListValue, "week", translate("星期"))\n'
+     'week:value("*", translate("每天"))\n'
+     'week:value("1", translate("星期一"))\n'
+     'week:value("2", translate("星期二"))\n'
+     'week:value("3", translate("星期三"))\n'
+     'week:value("4", translate("星期四"))\n'
+     'week:value("5", translate("星期五"))\n'
+     'week:value("6", translate("星期六"))\n'
+     'week:value("0", translate("星期日"))\n'
+     'week.default = "*"\n'),
+])
+patch(B + 'Makefile', [
+    ("\tPKGARCH:=all\n", "\tDEPENDS:=+luci-base +luci-compat\n\tPKGARCH:=all\n"),
+    ("define Build/Prepare\n",
+     "define Package/luci-app-autoreboot/conffiles\n/etc/config/autoreboot\nendef\n\ndefine Build/Prepare\n"),
+])
+print('autoreboot patches OK')
+PYEOF
+grep -q "option enable '0'" package/luci-app-autoreboot/files/root/etc/config/autoreboot || { echo "ERROR: autoreboot default enable=0 missing (v12.12)"; exit 1; }
+if grep -q "option enable '1'" package/luci-app-autoreboot/files/root/etc/config/autoreboot; then echo "ERROR: autoreboot config still enable=1 (v12.12)"; exit 1; fi
+grep -q "option week '\*'" package/luci-app-autoreboot/files/root/etc/config/autoreboot || { echo "ERROR: autoreboot default week missing (v12.12)"; exit 1; }
+grep -qF 'if [ "$enable" = "1" ]; then' package/luci-app-autoreboot/files/root/etc/init.d/autoreboot || { echo "ERROR: autoreboot init enable-test fix missing (v12.12)"; exit 1; }
+if grep -qF 'if [ $enable ]; then' package/luci-app-autoreboot/files/root/etc/init.d/autoreboot; then echo "ERROR: autoreboot init still has always-true enable test (v12.12)"; exit 1; fi
+grep -qF '$minute $hour * * $week reboot' package/luci-app-autoreboot/files/root/etc/init.d/autoreboot || { echo "ERROR: autoreboot cron weekday field missing (v12.12)"; exit 1; }
+sh -n package/luci-app-autoreboot/files/root/etc/init.d/autoreboot || { echo "ERROR: autoreboot init fails shell syntax check (v12.12)"; exit 1; }
+grep -q 'ListValue, "week"' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua || { echo "ERROR: autoreboot UI weekday option missing (v12.12)"; exit 1; }
+grep -q '小米 AX3000T 定时重启插件' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua || { echo "ERROR: autoreboot description fix missing (v12.12)"; exit 1; }
+grep -q '_("定时重启")' package/luci-app-autoreboot/files/root/usr/lib/lua/luci/controller/autoreboot.lua || { echo "ERROR: autoreboot menu name missing (v12.12)"; exit 1; }
+grep -q "DEPENDS:=+luci-base +luci-compat" package/luci-app-autoreboot/Makefile || { echo "ERROR: autoreboot DEPENDS missing (v12.12)"; exit 1; }
+grep -qx '/etc/config/autoreboot' package/luci-app-autoreboot/Makefile || { echo "ERROR: autoreboot conffiles missing (v12.12 keep.d)"; exit 1; }
+grep -q 'call BuildPackage' package/luci-app-autoreboot/Makefile || { echo "ERROR: autoreboot BuildPackage line missing (v12.12)"; exit 1; }
+echo "autoreboot OK: f8q8 pinned d211e56, default OFF (config+init fix), weekday UI, conffiles keep.d (v12.12)"
+
 # ---------------------------------------------------------------- 2. DTS + filogic.mk
 # The stock DTS chain is: mt7981b-xiaomi-mi-router-ax3000t.dts includes
 # mt7981b-xiaomi-mi-router-ax3000t.dtsi includes
@@ -602,6 +690,16 @@ KEEPEOF
 diff -u /tmp/keepd-singbox-expected files/lib/upgrade/keep.d/sing-box || { echo "ERROR: overlay keep.d/sing-box differs from narrowed list (v12.10)"; exit 1; }
 if grep -qx '/etc/sing-box/' files/lib/upgrade/keep.d/sing-box; then echo "ERROR: overlay keep.d/sing-box whole-directory (v12.10)"; exit 1; fi
 echo "overlay keep.d OK: luci-app-homeproxy + sing-box narrowed (config only, no rulesets)"
+# v12.12: image keep.d for autoreboot/ttyd/etherwake must be the
+# config-file-only lists (whole-dir would back up junk on sysupgrade,
+# v12.8 lesson). Package conffiles generate matching keep.d entries;
+# the overlay copies pin the exact content.
+for kd in luci-app-autoreboot:/etc/config/autoreboot ttyd:/etc/config/ttyd etherwake:/etc/config/etherwake; do
+	kd_name="${kd%%:*}"; kd_path="${kd#*:}"
+	[ -f "files/lib/upgrade/keep.d/$kd_name" ] || { echo "ERROR: overlay missing lib/upgrade/keep.d/$kd_name (v12.12)"; exit 1; }
+	[ "$(cat "files/lib/upgrade/keep.d/$kd_name")" = "$kd_path" ] || { echo "ERROR: overlay keep.d/$kd_name is not exactly $kd_path (v12.12)"; cat "files/lib/upgrade/keep.d/$kd_name"; exit 1; }
+done
+echo "overlay keep.d OK: luci-app-autoreboot + ttyd + etherwake config-only (v12.12)"
 # v12.9: overlay guard must be SHA-based, not size-only.
 grep -q 'SHA256 identical to rom' files/etc/uci-defaults/99-tailscale-firstboot || { echo "ERROR: uci-defaults overlay guard not SHA-based (v12.9)"; exit 1; }
 if grep -q 'same size as rom' files/etc/uci-defaults/99-tailscale-firstboot; then echo "ERROR: uci-defaults still size-only guard (v12.9)"; exit 1; fi
@@ -722,8 +820,8 @@ echo "tailscale init OK: TS_DEBUG_FIREWALL_MODE intact, no TS_ACCEPT_DNS (v11.7 
 
 # ---------------------------------------------------------------- 5. reverse gates (removed packages must not be selected)
 # Fail the build if any of these is selected in the input .config.
-for pkg in luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn luci-app-totp luci-app-autoreboot usteer umdns luci-app-ttyd ttyd v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
-	if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} must not ship in v12.10-clean"; exit 1; fi
+for pkg in luci-app-passwall passwall daed luci-app-daed adguardhome luci-app-adguardhome luci-app-ramfree luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn luci-app-totp usteer umdns v2ray-geoip v2ray-geosite cloudflared luci-app-cloudflared miniupnpd-nftables luci-app-upnp nlbwmon luci-app-nlbwmon; do
+	if grep -q "^CONFIG_PACKAGE_${pkg}=y" .config; then echo "ERROR: ${pkg} must not ship in v12.12-clean"; exit 1; fi
 done
 echo "reverse gates OK: none of the removed packages selected"
 
@@ -775,6 +873,48 @@ grep -q '+sing-box' "$HP_MK" || { echo "ERROR: luci-app-homeproxy no longer depe
 grep -q "option main_node 'nil'" feeds/luci/applications/luci-app-homeproxy/root/etc/config/homeproxy || { echo "ERROR: homeproxy default main_node is not nil (v12.10 default-off)"; exit 1; }
 echo "sing-box-tiny + homeproxy OK: seed symbols present, full sing-box absent, no embedded Tailscale, both default OFF (v12.10)"
 
+# ---------------------------------------------------------------- 5c. ttyd web terminal + Wake-on-LAN (v12.12-clean)
+# Seed symbols must be present pre-defconfig (workflow re-gates
+# post-defconfig). ttyd feed default is ENABLED (config ships no
+# enable option and the init validates enable:bool:1), so patch the
+# feed default config to enable '0' here; interface stays '@lan'
+# (LAN device only, never WAN) and command stays '/bin/login'
+# (root password required, no passwordless shell). User enables it
+# in LuCI Services -> Terminal.
+for pkg in ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn etherwake luci-app-wol luci-i18n-wol-zh-cn; do
+	grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || { echo "ERROR: .config missing CONFIG_PACKAGE_${pkg}=y (v12.12)"; exit 1; }
+done
+TTYD_MK="feeds/packages/utils/ttyd/Makefile"
+[ -f "$TTYD_MK" ] || { echo "ERROR: ttyd Makefile missing: $TTYD_MK (feed layout moved?)"; exit 1; }
+grep -q 'PKG_NAME:=ttyd' "$TTYD_MK" || { echo "ERROR: ttyd feed Makefile does not look like ttyd"; exit 1; }
+grep -qx '/etc/config/ttyd' "$TTYD_MK" || { echo "ERROR: ttyd conffiles missing /etc/config/ttyd (v12.12 keep.d)"; exit 1; }
+echo "ttyd feed version: $(grep -m1 '^PKG_VERSION:=' "$TTYD_MK")"
+TTYD_CONF="feeds/packages/utils/ttyd/files/ttyd.config"
+[ -f "$TTYD_CONF" ] || { echo "ERROR: ttyd default config missing: $TTYD_CONF"; exit 1; }
+python3 - "$TTYD_CONF" <<'PYEOF' || { echo "ERROR: ttyd default-off patch failed"; exit 1; }
+import sys
+path = sys.argv[1]
+src = open(path).read()
+assert "option enable" not in src, 'ttyd config already has enable option (feed changed, re-verify default)'
+anchor = "config ttyd\n"
+assert src.count(anchor) == 1, 'ttyd config anchor count != 1'
+open(path, 'w').write(src.replace(anchor, anchor + "\toption enable '0'\n"))
+print('ttyd default-off patch OK')
+PYEOF
+grep -q "option enable '0'" "$TTYD_CONF" || { echo "ERROR: ttyd default enable=0 missing after patch (v12.12)"; exit 1; }
+grep -q "option interface '@lan'" "$TTYD_CONF" || { echo "ERROR: ttyd interface is not @lan (v12.12 LAN-only)"; exit 1; }
+grep -q "option command '/bin/login'" "$TTYD_CONF" || { echo "ERROR: ttyd command is not /bin/login (v12.12 password login)"; exit 1; }
+TTYD_INIT="feeds/packages/utils/ttyd/files/ttyd.init"
+grep -q "'enable:bool:1'" "$TTYD_INIT" || { echo "ERROR: ttyd init enable default anchor moved (re-verify default-off logic)"; exit 1; }
+grep -q '\[ "$enable" = 0 \] && return 1' "$TTYD_INIT" || { echo "ERROR: ttyd init does not honor enable=0 (v12.12)"; exit 1; }
+EW_MK="feeds/packages/net/etherwake/Makefile"
+[ -f "$EW_MK" ] || { echo "ERROR: etherwake Makefile missing: $EW_MK (feed layout moved?)"; exit 1; }
+grep -q 'PKG_NAME:=etherwake' "$EW_MK" || { echo "ERROR: etherwake feed Makefile does not look like etherwake"; exit 1; }
+grep -qx '/etc/config/etherwake' "$EW_MK" || { echo "ERROR: etherwake conffiles missing /etc/config/etherwake (v12.12 keep.d)"; exit 1; }
+[ -f feeds/luci/applications/luci-app-ttyd/Makefile ] || { echo "ERROR: luci-app-ttyd missing from luci feed (v12.12)"; exit 1; }
+[ -f feeds/luci/applications/luci-app-wol/Makefile ] || { echo "ERROR: luci-app-wol missing from luci feed (v12.12)"; exit 1; }
+echo "ttyd + wol OK: seed symbols present, ttyd default OFF @lan /bin/login, etherwake conffiles (v12.12)"
+
 # Tailscale feed package (init script + config) is still required --
 # the daemon binary itself is self-built (see 4b), but without the
 # feed package there is no init or
@@ -784,4 +924,4 @@ echo "sing-box-tiny + homeproxy OK: seed symbols present, full sing-box absent, 
 grep -q 'PKG_NAME:=tailscale' package/feeds/packages/tailscale/Makefile || { echo "ERROR: tailscale feed Makefile does not look like tailscale"; exit 1; }
 echo "tailscale OK: official packages feed provides the daemon"
 
-echo "=== AX3000T-112m clean DiyScript done: sing-box-tiny + homeproxy (default OFF, v12.10) + openclash 0.48.002 + guide fix + keep.d narrowed + tailscale-simple 0.5.0-r6 (cache writer bundled+hardened, manual refresh, firewall detection, login tri-state + guard + logged-out pass, stopped-state UI收拢, keep.d) + tailscale 1.106.4 self-built multicall + uci-defaults first-boot (firewall device + dropbear + boot-state + SHA overlay guard) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="
+echo "=== AX3000T-112m clean DiyScript done: autoreboot (default OFF) + ttyd (default OFF, @lan) + wol (v12.12) + sing-box-tiny + homeproxy (default OFF, v12.10) + openclash 0.48.002 + guide fix + keep.d narrowed + tailscale-simple 0.5.0-r6 (cache writer bundled+hardened, manual refresh, firewall detection, login tri-state + guard + logged-out pass, stopped-state UI收拢, keep.d) + tailscale 1.106.4 self-built multicall + uci-defaults first-boot (firewall device + dropbear + boot-state + SHA overlay guard) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="

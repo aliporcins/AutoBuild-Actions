@@ -4,6 +4,17 @@
 # device xiaomi_mi-router-ax3000t-112m-nmbm (single UBI 112MB @ 0x600000,
 # kernel/rootfs UBI volumes, sysupgrade .bin -- NOT FIT/.itb).
 #
+# v12.12-clean (2026-12-13, same branch): based on v12.11-clean
+# (run 48973193498 verified PASS 12/0, flashed). ONLY changes, all
+# user-approved 2026-12-13: ADD (1) luci-app-autoreboot scheduled
+# reboot UI (f8q8 source vendored+pinned by DiyScript section 1e,
+# default OFF, weekday+time in UI), (2) ttyd + luci-app-ttyd web
+# terminal (feed, default OFF -- DiyScript 5c patches the feed
+# default enable=1 to 0; interface @lan, command /bin/login),
+# (3) etherwake + luci-app-wol Wake-on-LAN (feed, no daemon).
+# OpenClash retained unchanged. keep.d narrowed for all three
+# (config file only).
+#
 # v12.10-clean (2026-12-12, same branch build/ax3000t-112m-20261211-
 # v12.7-clean, pushed on top to keep the Actions cache warm): based on
 # v12.9-clean (run 48877395248 verified PASS 26/0, flashed). ONLY
@@ -109,7 +120,7 @@
 #
 # What is NOT in this build (deliberately):
 # - daed, AdGuardHome, PassWall, UPnP, bandwidth monitor,
-#   Cloudflare tunnel, autoreboot, usteer, umdns, ttyd, v2ray-geoip /
+#   Cloudflare tunnel, usteer, umdns, v2ray-geoip /
 #   v2ray-geosite, luci-app-ramfree, luci-app-tailscale-community,
 #   luci-i18n-tailscale-community-zh-cn, luci-app-totp -- none of
 #   these are selected (workflow reverse-gates fail the build if any
@@ -178,6 +189,8 @@ CONFIG_PACKAGE_default-settings-chn=y
 CONFIG_PACKAGE_dnsmasq-full=y
 CONFIG_PACKAGE_dropbear=y
 CONFIG_PACKAGE_eip197-mini-firmware=y
+# v12.12-clean: Wake-on-LAN magic-packet sender (feed net/etherwake).
+CONFIG_PACKAGE_etherwake=y
 CONFIG_PACKAGE_firewall4=y
 CONFIG_PACKAGE_fitblk=y
 CONFIG_PACKAGE_fstools=y
@@ -338,6 +351,9 @@ CONFIG_PACKAGE_libyaml=y
 CONFIG_PACKAGE_logd=y
 CONFIG_PACKAGE_lua=y
 CONFIG_PACKAGE_luci=y
+# v12.12-clean: scheduled reboot UI (f8q8 source, DiyScript 1e;
+# default OFF, never writes a reboot cron line while disabled).
+CONFIG_PACKAGE_luci-app-autoreboot=y
 CONFIG_PACKAGE_luci-app-firewall=y
 # v12.10-clean: HomeProxy (sing-box LuCI platform, ImmortalWrt luci
 # feed) next to OpenClash for side-by-side comparison; default OFF
@@ -349,11 +365,16 @@ CONFIG_PACKAGE_luci-app-openclash=y
 # the DiyScript -- no official 24.10 feed ships it). Package name is
 # luci-app-tailscale-simple, NOT luci-app-tailscale.
 CONFIG_PACKAGE_luci-app-tailscale-simple=y
+# v12.12-clean: web terminal UI + Wake-on-LAN UI (feed luci apps).
+CONFIG_PACKAGE_luci-app-ttyd=y
+CONFIG_PACKAGE_luci-app-wol=y
 CONFIG_PACKAGE_luci-base=y
 CONFIG_PACKAGE_luci-compat=y
 CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
 CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
 CONFIG_PACKAGE_luci-i18n-homeproxy-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-wol-zh-cn=y
 CONFIG_PACKAGE_luci-lib-base=y
 CONFIG_PACKAGE_luci-lib-chartjs=y
 CONFIG_PACKAGE_luci-lib-ip=y
@@ -406,6 +427,9 @@ CONFIG_SING_BOX_TINY_BUILD_QUIC=y
 CONFIG_SING_BOX_TINY_BUILD_UTLS=y
 CONFIG_SING_BOX_TINY_BUILD_WIREGUARD=y
 CONFIG_PACKAGE_tailscale=y
+# v12.12-clean: ttyd web terminal daemon (feed utils/ttyd 1.7.3;
+# default OFF via DiyScript 5c config patch, @lan + /bin/login).
+CONFIG_PACKAGE_ttyd=y
 CONFIG_PACKAGE_terminfo=y
 CONFIG_PACKAGE_ubi-utils=y
 CONFIG_PACKAGE_uboot-envtools=y
