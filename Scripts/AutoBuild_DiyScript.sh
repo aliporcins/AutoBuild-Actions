@@ -655,27 +655,32 @@ PYEOF
 	# this (it only skips the nullfunc poll grace step; the timer
 	# still fires at the adopted value, and the station is
 	# disconnected directly with even less chance to recover).
-	# The patch was verified against hostapd 831364bf (2026-08-07, the
+	# The patch was verified against hostapd 96e58eab (2026-12-03, the
+	# NSS tree's current pin; re-verified 2026-12-13 after the tree
+	# moved from 831364bf: clean git-apply on the pristine source and
+	# clean patch dry-run after the tree's own 281 patches, hunks at
+	# offset +215/+245 in sta_info.c). Originally verified against
+	# 831364bf (2026-08-07, the
 	# version pinned by the kuncy7 openwrt-nss-edma tree): generated
 	# from that exact source and dry-run verified to apply cleanly
-	# with -p1. NOTE: in 831364bf the association-time site lives in
+	# with -p1. NOTE: in 831364bf+ the association-time site lives in
 	# ap_sta_add() (ap_sta_alloc was renamed upstream between
 	# 5ace39b0 and 831364bf); the logic is the same site. Fail fast if
 	# the source moves, so a silent hostapd bump never ships an
-	# unpatched or broken build. Patch number 991: the NSS tree's
-	# hostapd patches go up to 990, none touches sta_info.c, so 991
-	# applies last with no conflict.
+	# unpatched or broken build. Patch number 9999: the NSS tree's
+	# hostapd patches now go up to 999 (991-999 added 2026-12, 993
+	# touches sta_info.c), so 9999 applies after all of them.
 	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
 	HOSTAPD_MK="package/network/services/hostapd/Makefile"
 	[ -f "$HOSTAPD_MK" ] || { echo "ERROR: hostapd Makefile missing: $HOSTAPD_MK"; exit 1; }
-	grep -q "PKG_SOURCE_VERSION:=831364bf02710ad09c2f27d3efa92abeeb5634c0" "$HOSTAPD_MK" || { echo "ERROR: hostapd source version moved (expected 831364bf 2026-08-07); the inactivity-floor patch must be re-verified against the new source"; exit 1; }
+	grep -q "PKG_SOURCE_VERSION:=96e58eab7e597c0e4ba5cc5a931df9b4b20057e6" "$HOSTAPD_MK" || { echo "ERROR: hostapd source version moved (expected 96e58eab 2026-12-03); the inactivity-floor patch must be re-verified against the new source"; exit 1; }
 	HOSTAPD_PATCH_DIR="package/network/services/hostapd/patches"
 	[ -d "$HOSTAPD_PATCH_DIR" ] || { echo "ERROR: hostapd patches dir missing: $HOSTAPD_PATCH_DIR"; exit 1; }
-	cp "$GITHUB_WORKSPACE/Patches-ax6000/991-ap-never-disconnect-sooner-than-ap_max_inactivity.patch" "$HOSTAPD_PATCH_DIR/" || { echo "ERROR: hostapd floor patch copy failed"; exit 1; }
-	[ -s "$HOSTAPD_PATCH_DIR/991-ap-never-disconnect-sooner-than-ap_max_inactivity.patch" ] || { echo "ERROR: hostapd floor patch missing/empty after copy"; exit 1; }
-	grep -q "Never disconnect a station sooner than the AP-wide" "$HOSTAPD_PATCH_DIR/991-ap-never-disconnect-sooner-than-ap_max_inactivity.patch" || { echo "ERROR: hostapd floor patch content wrong"; exit 1; }
-	grep -q "adopted < max_inactivity" "$HOSTAPD_PATCH_DIR/991-ap-never-disconnect-sooner-than-ap_max_inactivity.patch" || { echo "ERROR: hostapd floor patch missing floor logic"; exit 1; }
-	echo "hostapd OK: inactivity-floor patch 991 in $HOSTAPD_PATCH_DIR (source 831364bf verified)"
+	cp "$GITHUB_WORKSPACE/Patches-ax6000/9999-ap-never-disconnect-sooner-than-ap_max_inactivity.patch" "$HOSTAPD_PATCH_DIR/" || { echo "ERROR: hostapd floor patch copy failed"; exit 1; }
+	[ -s "$HOSTAPD_PATCH_DIR/9999-ap-never-disconnect-sooner-than-ap_max_inactivity.patch" ] || { echo "ERROR: hostapd floor patch missing/empty after copy"; exit 1; }
+	grep -q "Never disconnect a station sooner than the AP-wide" "$HOSTAPD_PATCH_DIR/9999-ap-never-disconnect-sooner-than-ap_max_inactivity.patch" || { echo "ERROR: hostapd floor patch content wrong"; exit 1; }
+	grep -q "adopted < max_inactivity" "$HOSTAPD_PATCH_DIR/9999-ap-never-disconnect-sooner-than-ap_max_inactivity.patch" || { echo "ERROR: hostapd floor patch missing floor logic"; exit 1; }
+	echo "hostapd OK: inactivity-floor patch 9999 in $HOSTAPD_PATCH_DIR (source 96e58eab verified)"
 	fi # end AX6000-only hostapd inactivity-floor patch
 
 	# Build defaults: LAN 192.168.2.5 + hostname ax6000 + timezone
