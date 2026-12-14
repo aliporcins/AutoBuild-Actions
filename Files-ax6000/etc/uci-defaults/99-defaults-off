@@ -9,14 +9,19 @@
 #   etherwake  - S60 link was in the image (dead config: only a fake example
 #                target, no real target); autostart was on.
 #
-# v9 (2026-12-13): OpenClash is gone from the image, so its disable line
-# is gone too. sing-box/HomeProxy default OFF via their configs
+# v10 (2026-12-14): OpenClash is back as second proxy, default OFF like
+# the rest: its init link is disabled below, and a preserved v8 config
+# (keep-settings sysupgrade) is reset to enable='0' +
+# small_flash_memory='0' so the core runs from /rom (the v8 /tmp-core
+# hook is removed by the rc.local cleanup below; with small_flash=1 the
+# core path would point at an empty /tmp). Re-enable in LuCI when wanted.
+# sing-box/HomeProxy default OFF via their configs
 # (sing-box enabled='0', HomeProxy main_node='nil'); their rc.d links are
 # deliberately left alone so enabling them in LuCI survives reboots.
 # ttyd defaults OFF via option enable '0' in /etc/config/ttyd (patched
 # into the feed default at build time); autoreboot via enable='0'.
 #
-# Upgrade cleanup (v9): a keep-settings sysupgrade from v8 preserves
+# Upgrade cleanup (v9, kept in v10): a keep-settings sysupgrade from v8 preserves
 # /etc/rc.local with the old OpenClash /tmp-core hook (zz-openclash-
 # tmpcore installed it). The hook lines are no-ops now (/rom has no
 # openclash files) but remove our own hook lines so no residue stays.
@@ -29,7 +34,13 @@ if [ -f /etc/rc.local ] && grep -q "OpenClash small-flash core in tmp" /etc/rc.l
 	sed -i '\#/rom/etc/openclash/GeoSite.dat#d' /etc/rc.local
 fi
 
-for svc in miniupnpd etherwake; do
+if [ -f /etc/config/openclash ]; then
+	uci -q set openclash.config.enable='0'
+	uci -q set openclash.config.small_flash_memory='0'
+	uci -q commit openclash
+fi
+
+for svc in miniupnpd etherwake openclash; do
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable
 done
 

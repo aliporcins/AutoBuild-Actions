@@ -1,0 +1,10 @@
+/etc/openclash/config/
+/etc/openclash/custom/
+/etc/openclash/history/
+/etc/openclash/overwrite/
+/etc/openclash/rule_provider/
+/etc/openclash/proxy_provider/
+/etc/openclash/china_ip_route.ipset
+/etc/openclash/china_ip6_route.ipset
+/etc/openclash/*.yaml
+/etc/openclash/*.yml

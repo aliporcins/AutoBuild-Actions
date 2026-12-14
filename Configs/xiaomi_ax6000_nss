@@ -1,8 +1,13 @@
 # OpenWrt NSS (kuncy7/openwrt-nss-edma, kernel 6.18) / qualcommax ipq50xx / xiaomi_ax6000 -- seed .config for aliporcins/AutoBuild-Actions-BETA
-# Xiaomi AX6000 (RA72, IPQ5018) NSS build: sing-box-tiny + HomeProxy + NSS hardware offload.
-# v9 clean (2026-12-13, user scheme A): OpenClash removed entirely (package, mihomo
-# core bake-in, tmpcore/keepd/kernel-restore hooks); proxy is feed sing-box-tiny
-# 1.14.0 + HomeProxy (pinned immortalwrt/homeproxy clone, DiyScript), default OFF.
+# Xiaomi AX6000 (RA72, IPQ5018) NSS build: dual proxy (OpenClash + sing-box-tiny/
+# HomeProxy) + NSS hardware offload.
+# v10 (2026-12-14, user: "6000 also gets OpenClash, ship v10 with it"): OpenClash
+# 0.48.002 + ROM-baked mihomo v1.19.34 core restored on top of the v9 clean base
+# (sing-box-tiny 1.14.0 + HomeProxy stay). BOTH proxies default OFF. No
+# small_flash/tmpcore/kernel-restore hooks return: the core runs from /rom
+# (small_flash_memory='0'), guarded against overlay copy-up by the chown guard
+# patch in the DiyScript (3000T v12.13 fix); keep.d narrowed at the generation
+# source (3000T v12.9 list).
 # Built from kuncy7/openwrt-nss-edma branch c3po-tag-8021q (OpenWrt main 2026-10-09 + kernel 6.18 + NSS).
 # Parallel to the OpenWrt 25.12 fourth build (Configs/xiaomi_ax6000): this file and its
 # workflow (AutoBuild-xiaomi_ax6000_nss.yml) are independent -- the 25.12 build is untouched.
@@ -85,8 +90,10 @@ CONFIG_PACKAGE_miniupnpd-nftables=y
 CONFIG_PACKAGE_luci-app-upnp=y
 CONFIG_PACKAGE_luci-i18n-upnp-zh-cn=y
 # CONFIG_PACKAGE_luci-app-filemanager is not set
-# Ruby was luci-app-openclash's hard dependency (2026-11-22); OpenClash
-# is gone in v9 (2026-12-13), so ruby/ruby-yaml drop out with it.
+# Ruby is luci-app-openclash's hard dependency (+ruby +ruby-yaml in its
+# Makefile DEPENDS, verified 2026-12-14); it dropped out with OpenClash in
+# v9 and returns automatically via the dependency in v10 -- no explicit
+# ruby symbol needed here, the workflow defconfig gate asserts both.
 # Traffic monitor (added 2026-11-20, user request; scheme B same as x86_64):
 # nlbwmon only (official feed). It counts via conntrack, so software
 # flow offloading does NOT affect it. wrtbwmon was considered and
@@ -162,12 +169,15 @@ CONFIG_PACKAGE_luci-app-wol=y
 # External packages (cloned at pinned commits by Scripts/AutoBuild_DiyScript.sh)
 # CONFIG_PACKAGE_daed is not set
 # CONFIG_PACKAGE_luci-app-daede is not set
-# OpenClash REMOVED 2026-12-13 (v9 clean, user scheme A): package, mihomo
-# core bake-in and the tmpcore/keepd/kernel-restore hooks are all gone.
-# The DiyScript OpenClash clone block stays for x86_64, guarded by this
-# symbol; the reverse gates fail the build if it is ever re-selected here.
-# CONFIG_PACKAGE_luci-app-openclash is not set
-# Proxy (v9): feed sing-box-tiny 1.14.0 (PROVIDES sing-box, CONFLICTS the
+# OpenClash RESTORED 2026-12-14 (v10, user decision; removed in v9 scheme
+# A, back as second proxy alongside sing-box/HomeProxy, same as 3000T
+# v12.13). Pinned clone e553e82 (0.48.002) in the DiyScript, symbol-guarded
+# there; mihomo v1.19.34 core baked into /rom at
+# /etc/openclash/core/clash_meta (same release asset + SHA as 3000T).
+# Default OFF (config enable='0', small_flash_memory='0', 99-defaults-off
+# also disables the init link and resets a preserved v8 config).
+CONFIG_PACKAGE_luci-app-openclash=y
+# Proxy (v9, kept in v10): feed sing-box-tiny 1.14.0 (PROVIDES sing-box, CONFLICTS the
 # full package; tiny tags are hard-coded in the feed Makefile: gVisor TUN
 # + QUIC + uTLS + Clash API, no embedded Tailscale/WireGuard -- fy VLESS
 # unaffected) + HomeProxy UI (immortalwrt/homeproxy pinned clone in the

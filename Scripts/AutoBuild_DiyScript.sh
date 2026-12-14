@@ -158,9 +158,14 @@ Firmware_Diy() {
 		echo "feed overwrite: $pkg ($n feed copie(s) replaced with pinned clone)"
 	}
 
-	# OpenClash UI (core downloads on first run -- accepted)
-	# v9 (2026-12-13): AX6000 dropped OpenClash (scheme A); x86_64 still
-	# selects it, so the clone is guarded by the symbol, not deleted.
+	# OpenClash UI. Symbol-guarded clone (x86_64 main router + AX6000 v10
+	# both select it; v9 AX6000 dropped it, v10 2026-12-14 restored it as
+	# second proxy next to sing-box/HomeProxy). The AX6000-only patches
+	# below (keep.d narrowing + chown copy-up guard, qualcommax-guarded so
+	# the x86_64 build is untouched) run on package/ BEFORE
+	# overwrite_feed_copy, so any feed copy the build might pick carries
+	# the patched tree too (3000T run 48325685258 lesson: patching only
+	# package/ after the feed overwrite ships the unpatched feed copy).
 	if grep -q "^CONFIG_PACKAGE_luci-app-openclash=y" .config 2>/dev/null; then
 	# NOTE (2026-11-04, runs 11+12): full `git clone` of OpenClash
 	# stalled twice (80-105 min no output, then fetch-pack disconnect
@@ -181,7 +186,110 @@ Firmware_Diy() {
 		tar -xzf /tmp/openclash.tar.gz -C /tmp/openclash-src --strip-components=1
 	fi
 	cp -a /tmp/openclash-src/luci-app-openclash package/luci-app-openclash
+	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
+	# v10 AX6000-only OpenClash patches (3000T v12.9 + v12.13 fixes):
+	# (1) keep.d narrowing at the generation source: upstream
+	# uci-defaults writes keep.d/luci-app-openclash containing ONLY
+	# "/etc/openclash/" (whole dir) at first boot, so a keep-settings
+	# sysupgrade would tar clash_meta (57MB) + Geo (~10MB) into the
+	# backup and restore them into the ~14MB overlay. Shipping a
+	# narrowed keep.d in the image alone is NOT enough (the uci-defaults
+	# script overwrites it on first boot; v8 needed a zz-fix hook for
+	# exactly this). Patch the heredoc to write the narrowed user-data
+	# list instead (same list as the image overlay file
+	# Files-ax6000/lib/upgrade/keep.d/luci-app-openclash, gated exact
+	# in the sysupgrade block below). Excluded: core/ (ROM-baked
+	# mihomo), Geo Country.mmdb/GeoSite.dat (package /rom files),
+	# cache.db + clash symlink (runtime, recreated on start).
+	OC_UCI_DEFAULTS="package/luci-app-openclash/root/etc/uci-defaults/luci-openclash"
+	[ -f "$OC_UCI_DEFAULTS" ] || { echo "ERROR: OpenClash uci-defaults missing (upstream tree moved?)"; exit 1; }
+	python3 - "$OC_UCI_DEFAULTS" <<'PYEOF' || { echo "ERROR: OpenClash keep.d narrowing patch failed"; exit 1; }
+import sys
+p = sys.argv[1]
+src = open(p).read()
+anchor = 'cat > "/lib/upgrade/keep.d/luci-app-openclash" <<-EOF\n/etc/openclash/\nEOF\n'
+assert src.count(anchor) == 1, 'keep.d heredoc anchor count != 1: %d' % src.count(anchor)
+narrowed = ('cat > "/lib/upgrade/keep.d/luci-app-openclash" <<-EOF\n'
+            '/etc/openclash/config/\n'
+            '/etc/openclash/custom/\n'
+            '/etc/openclash/history/\n'
+            '/etc/openclash/overwrite/\n'
+            '/etc/openclash/rule_provider/\n'
+            '/etc/openclash/proxy_provider/\n'
+            '/etc/openclash/china_ip_route.ipset\n'
+            '/etc/openclash/china_ip6_route.ipset\n'
+            '/etc/openclash/*.yaml\n'
+            '/etc/openclash/*.yml\n'
+            'EOF\n')
+src = src.replace(anchor, narrowed, 1)
+open(p, 'w').write(src)
+print('openclash keep.d narrowing patch OK')
+PYEOF
+	grep -qx '/etc/openclash/config/' "$OC_UCI_DEFAULTS" || { echo "ERROR: keep.d narrowing missing config/ after patch (v10)"; exit 1; }
+	if grep -qx '/etc/openclash/' "$OC_UCI_DEFAULTS"; then echo "ERROR: keep.d still whole-directory /etc/openclash/ after patch (v10)"; exit 1; fi
+	echo "openclash keep.d OK: narrowed to user data (no core/, no Geo) at generation source (v10)"
+	# (2) core chown copy-up guard (3000T v12.13, live-proven 2026-12-13):
+	# upstream init runs an unconditional `chown root:root "$CLASH"`
+	# right before procd_open_instance; $CLASH=/etc/openclash/clash is a
+	# symlink to core/clash_meta, and with the ROM-baked core the
+	# ownership change triggers overlayfs copy-up of the whole 57MB
+	# binary into the writable overlay (~14MB free in v10 -- it cannot
+	# fit and would fill the overlay). Guard the chown so it only runs
+	# when an upper (user-updated) core exists. The other chown in the
+	# script (inside `if [ ! -x "$CLASH" ]`, paired with chmod 4755) is
+	# conditional already and untouched -- the anchor includes the
+	# procd_open_instance line so only the unconditional site matches.
+	OC_INIT="package/luci-app-openclash/root/etc/init.d/openclash"
+	[ -f "$OC_INIT" ] || { echo "ERROR: OpenClash init script missing (upstream tree moved?)"; exit 1; }
+	python3 - "$OC_INIT" <<'PYEOF' || { echo "ERROR: OpenClash chown guard patch failed"; exit 1; }
+import sys
+p = sys.argv[1]
+src = open(p).read()
+old = '   chown root:root "$CLASH"\n   procd_open_instance "openclash"\n'
+new = '   [ -f /overlay/upper/etc/openclash/core/clash_meta ] && chown root:root "$CLASH"\n   procd_open_instance "openclash"\n'
+assert src.count(old) == 1, 'unconditional chown anchor count != 1: %d (upstream init structure changed?)' % src.count(old)
+assert '/overlay/upper/etc/openclash/core/clash_meta' not in src, 'chown guard already applied?'
+src = src.replace(old, new, 1)
+open(p, 'w').write(src)
+print('openclash chown guard patch OK')
+PYEOF
+	grep -qxF '   [ -f /overlay/upper/etc/openclash/core/clash_meta ] && chown root:root "$CLASH"' "$OC_INIT" || { echo "ERROR: chown guard line missing after patch (v10)"; exit 1; }
+	if grep -qxF '   chown root:root "$CLASH"' "$OC_INIT"; then echo "ERROR: unconditional chown line still present after patch (v10)"; exit 1; fi
+	sh -n "$OC_INIT" || { echo "ERROR: OpenClash init fails shell syntax check after chown guard patch (v10)"; exit 1; }
+	echo "openclash chown guard OK: core chown only when upper core exists (no ROM copy-up, v10)"
+	# (3) default-OFF + ROM-core defaults in the packaged config, and
+	# the package Geo files that ship in /rom (read directly with
+	# small_flash_memory='0'; auto-update defaults OFF so nothing
+	# downloads Geo/core into the small overlay unasked).
+	OC_CONF="package/luci-app-openclash/root/etc/config/openclash"
+	[ -f "$OC_CONF" ] || { echo "ERROR: OpenClash default config missing (upstream tree moved?)"; exit 1; }
+	# First-match awk, not plain grep: later sections repeat
+	# "option enable '0'" (subscription update blocks), so a plain
+	# grep would pass even if the main config enable flipped to 1
+	# (fixture-caught 2026-12-14).
+	[ "$(awk '/option enable /{print $3; exit}' "$OC_CONF")" = "'0'" ] || { echo "ERROR: OpenClash default enable is not 0 (v10 default-off)"; exit 1; }
+	[ "$(awk '/option small_flash_memory /{print $3; exit}' "$OC_CONF")" = "'0'" ] || { echo "ERROR: OpenClash default small_flash_memory is not 0 (v10 ROM core)"; exit 1; }
+	[ "$(awk '/option auto_update /{print $3; exit}' "$OC_CONF")" = "'0'" ] || { echo "ERROR: OpenClash default auto_update is not 0 (v10)"; exit 1; }
+	[ "$(stat -c%s package/luci-app-openclash/root/etc/openclash/Country.mmdb)" -eq 205449 ] || { echo "ERROR: package Country.mmdb size changed (expected 205449)"; exit 1; }
+	[ "$(stat -c%s package/luci-app-openclash/root/etc/openclash/GeoSite.dat)" -eq 10407328 ] || { echo "ERROR: package GeoSite.dat size changed (expected 10407328)"; exit 1; }
+	echo "openclash defaults OK: enable=0, small_flash_memory=0 (ROM core), auto_update=0, package Geo in /rom (v10)"
+	fi # end AX6000-only OpenClash patches (v10)
 	overwrite_feed_copy luci-app-openclash 'PKG_VERSION:=0.48.002'
+	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
+	# Verify the patches in EVERY feed copy too (the build compiles
+	# whichever copy package scan resolves; NSS official feeds ship no
+	# openclash, so zero feed copies is expected here -- package/ is
+	# the compiled copy and was gated above).
+	OC_FEED_COPIES=0
+	for d in $(find feeds -type d -name luci-app-openclash 2>/dev/null || true); do
+		OC_FEED_COPIES=$((OC_FEED_COPIES+1))
+		grep -qx '/etc/openclash/config/' "$d/root/etc/uci-defaults/luci-openclash" || { echo "ERROR: keep.d narrowing missing in feed copy $d (v10)"; exit 1; }
+		if grep -qx '/etc/openclash/' "$d/root/etc/uci-defaults/luci-openclash"; then echo "ERROR: keep.d whole-directory line still in feed copy $d (v10)"; exit 1; fi
+		grep -qxF '   [ -f /overlay/upper/etc/openclash/core/clash_meta ] && chown root:root "$CLASH"' "$d/root/etc/init.d/openclash" || { echo "ERROR: chown guard missing in feed copy $d (v10)"; exit 1; }
+		if grep -qxF '   chown root:root "$CLASH"' "$d/root/etc/init.d/openclash"; then echo "ERROR: unconditional chown still in feed copy $d (v10)"; exit 1; fi
+	done
+	echo "openclash feed copies OK: $OC_FEED_COPIES feed copie(s) carry keep.d narrowing + chown guard (v10)"
+	fi # end AX6000-only OpenClash feed-copy verification (v10)
 	fi # end OpenClash (guarded: only when selected)
 
 	# HomeProxy UI (2026-12-13 v9, AX6000 scheme A): official feeds have
@@ -484,8 +592,9 @@ PYEOF
 	# NEVER max_inactivity=0 (0-second timeout = instant kick, 2026-12-02
 	# AX6000 outage); the script carries a fail-closed grep for it below.
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/99-wifi-no-kick" files/etc/uci-defaults/99-wifi-no-kick
-	# Defaults-off (2026-12-02; v9: miniupnpd/etherwake autostart OFF,
-	# OpenClash gone, rc.local hook cleanup for v8 upgrades)
+	# Defaults-off (2026-12-02; v10: miniupnpd/etherwake/openclash
+	# autostart OFF, preserved v8 openclash config reset to enable=0 +
+	# small_flash_memory=0, rc.local hook cleanup for v8 upgrades)
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/uci-defaults/99-defaults-off" files/etc/uci-defaults/99-defaults-off
 	# Tailscale last state (2026-12-05): first-boot script that restores
 	# the Tailscale boot state from /etc/config/tailscale
@@ -561,11 +670,15 @@ PYEOF
 	grep -q "disassoc_low_ack=0" files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick missing disassoc_low_ack=0"; exit 1; }
 	! grep -q "max_inactivity=0" files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick must never set max_inactivity=0 (instant kick)"; exit 1; }
 	sh -n files/etc/uci-defaults/99-wifi-no-kick || { echo "ERROR: 99-wifi-no-kick fails shell syntax check"; exit 1; }
-	# Defaults-off (v9): miniupnpd/etherwake autostart OFF; the v8
-	# rc.local OpenClash hook cleanup must be present, and no service
-	# disable may target the removed openclash init.
-	grep -q "OpenClash small-flash core in tmp" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing rc.local hook cleanup (v9)"; exit 1; }
-	if grep -q "for svc in openclash" files/etc/uci-defaults/99-defaults-off; then echo "ERROR: 99-defaults-off still disables openclash (v9 removed)"; exit 1; fi
+	# Defaults-off (v10): miniupnpd/etherwake/openclash autostart OFF;
+	# the v8 rc.local OpenClash hook cleanup must be present, and a
+	# preserved v8 config must be reset to enable=0 +
+	# small_flash_memory=0 (ROM core). Anchored greps: comment lines
+	# mentioning these strings must not satisfy the gates.
+	grep -q "OpenClash small-flash core in tmp" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing rc.local hook cleanup (v10)"; exit 1; }
+	grep -q "^for svc in miniupnpd etherwake openclash; do$" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off does not disable openclash init (v10 default-off)"; exit 1; }
+	grep -q "^[[:space:]]*uci -q set openclash.config.enable='0'$" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing openclash enable=0 reset (v10)"; exit 1; }
+	grep -q "^[[:space:]]*uci -q set openclash.config.small_flash_memory='0'$" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing small_flash_memory=0 reset (v10 ROM core)"; exit 1; }
 	grep -q "miniupnpd" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing miniupnpd"; exit 1; }
 	grep -q "etherwake" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing etherwake"; exit 1; }
 	sh -n files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off fails shell syntax check"; exit 1; }
@@ -718,13 +831,13 @@ PYEOF
 	fi # end AX6000-only build defaults (config_generate)
 
 	# sysupgrade backup + leftover cleanup -- AX6000 (qualcommax) ONLY.
-	# (a) /etc/sysupgrade.conf + narrowed keep.d lists (v9): HomeProxy
+	# (a) /etc/sysupgrade.conf + narrowed keep.d lists: OpenClash
+	#     (v10, 3000T v12.9 user-data list, NO core/ NO Geo; generation
+	#     source patched in the clone block above), HomeProxy
 	#     (config/certs/direct+proxy lists, NO ruleset/), sing-box
 	#     (config + config.json, NO whole dir), autoreboot/ttyd/
-	#     etherwake (config file only). Package conffiles were narrowed
-	#     at their sources above (homeproxy/sing-box/autoreboot); the
-	#     image keep.d copies pin the exact lists. OpenClash keep.d and
-	#     its zz-fix/tmpcore hooks are deleted in v9.
+	#     etherwake (config file only). The image keep.d copies pin the
+	#     exact lists. The v8 zz-fix/tmpcore hooks stay deleted.
 	# (b) /etc/init.d/sysupgrade-cleanup (+ rc.d symlink): delete
 	#     /overlay/sysupgrade.tgz on EVERY boot (NAND sysupgrade leaves
 	#     the backup tarball in rootfs_data and never deletes it).
@@ -733,7 +846,7 @@ PYEOF
 	mkdir -p files/etc files/etc/init.d files/etc/rc.d files/lib/upgrade/keep.d
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/sysupgrade.conf" files/etc/sysupgrade.conf
 	cp -a "$GITHUB_WORKSPACE/Files-ax6000/etc/init.d/sysupgrade-cleanup" files/etc/init.d/sysupgrade-cleanup
-	for kd in luci-app-homeproxy sing-box luci-app-autoreboot ttyd etherwake; do
+	for kd in luci-app-openclash luci-app-homeproxy sing-box luci-app-autoreboot ttyd etherwake; do
 		cp -a "$GITHUB_WORKSPACE/Files-ax6000/lib/upgrade/keep.d/$kd" "files/lib/upgrade/keep.d/$kd"
 		[ -f "files/lib/upgrade/keep.d/$kd" ] || { echo "ERROR: keep.d/$kd missing from tree files/"; exit 1; }
 	done
@@ -747,7 +860,23 @@ PYEOF
 	grep -q "^/etc/config/tailscale$" files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf missing /etc/config/tailscale"; exit 1; }
 	grep -q "^/etc/sing-box/config.json$" files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf missing /etc/sing-box/config.json"; exit 1; }
 	grep -q "^/etc/config/homeproxy$" files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf missing /etc/config/homeproxy"; exit 1; }
-	if grep -q "openclash" files/etc/sysupgrade.conf; then echo "ERROR: sysupgrade.conf still mentions openclash (v9 removed)"; exit 1; fi
+	grep -qxF "/etc/openclash/config/*.yaml" files/etc/sysupgrade.conf || { echo "ERROR: sysupgrade.conf missing /etc/openclash/config/*.yaml (v10)"; exit 1; }
+	if grep -qx "/etc/openclash/" files/etc/sysupgrade.conf; then echo "ERROR: sysupgrade.conf lists bare /etc/openclash/ whole dir (v10)"; exit 1; fi
+	if grep -qx "/etc/openclash/config/" files/etc/sysupgrade.conf; then echo "ERROR: sysupgrade.conf lists bare /etc/openclash/config/ dir, use the *.yaml glob (v10)"; exit 1; fi
+	cat > /tmp/keepd-openclash-expected <<'KEEPEOF'
+/etc/openclash/config/
+/etc/openclash/custom/
+/etc/openclash/history/
+/etc/openclash/overwrite/
+/etc/openclash/rule_provider/
+/etc/openclash/proxy_provider/
+/etc/openclash/china_ip_route.ipset
+/etc/openclash/china_ip6_route.ipset
+/etc/openclash/*.yaml
+/etc/openclash/*.yml
+KEEPEOF
+	diff -u /tmp/keepd-openclash-expected files/lib/upgrade/keep.d/luci-app-openclash || { echo "ERROR: keep.d/luci-app-openclash differs from narrowed list (v10)"; exit 1; }
+	if grep -v '^#' files/lib/upgrade/keep.d/luci-app-openclash | grep -q "core/clash_meta\|Country.mmdb\|GeoIP.dat\|GeoSite.dat"; then echo "ERROR: keep.d/luci-app-openclash lists core/Geo (v10)"; exit 1; fi
 	cat > /tmp/keepd-homeproxy-expected <<'KEEPEOF'
 /etc/config/homeproxy
 /etc/homeproxy/certs/
@@ -767,7 +896,7 @@ KEEPEOF
 	grep -q "rm -f /overlay/sysupgrade.tgz" files/etc/init.d/sysupgrade-cleanup || { echo "ERROR: sysupgrade-cleanup missing rm /overlay/sysupgrade.tgz"; exit 1; }
 	grep -q "^START=99$" files/etc/init.d/sysupgrade-cleanup || { echo "ERROR: sysupgrade-cleanup missing START=99"; exit 1; }
 	sh -n files/etc/init.d/sysupgrade-cleanup || { echo "ERROR: sysupgrade-cleanup fails shell syntax check"; exit 1; }
-	echo "sysupgrade backup+cleanup check OK: sysupgrade.conf + narrowed keep.d (homeproxy/sing-box/autoreboot/ttyd/etherwake) + cleanup init + rc.d symlink in tree files/"
+	echo "sysupgrade backup+cleanup check OK: sysupgrade.conf + narrowed keep.d (openclash/homeproxy/sing-box/autoreboot/ttyd/etherwake) + cleanup init + rc.d symlink in tree files/"
 	# ath11k WiFi calibration (2026-11-29 AP build) -- AX6000
 	# (qualcommax) ONLY: bake the two calibration files from the
 	# live box into the image so WiFi comes up even if the files
@@ -857,25 +986,60 @@ PYEOF
 	echo "ttyd OK: default OFF, @lan, /bin/login (v9)"
 	fi # end AX6000-only ttyd default-off
 
-	# Reverse gates (2026-12-13 v9 clean): OpenClash must be ABSENT from
-	# the AX6000 seed and overlay -- package symbol, mihomo bake-in,
-	# tmpcore/keepd hooks, kernel-restore init, keep.d, small_flash and
-	# rc.local cp lines. A re-appearance fails the build instead of
-	# silently shipping the old hook stack again.
+	# OpenClash Meta core bake-in (v10, 2026-12-14) -- AX6000
+	# (qualcommax) ONLY: bake the mihomo binary into the image at
+	# /etc/openclash/core/clash_meta (the path the init uses with
+	# small_flash_memory='0') so OpenClash works out of the box from
+	# /rom -- no /tmp copy, no rc.local hook, no kernel-restore init
+	# (the v8 hook stack stays deleted). Source: the SAME permanent
+	# release asset the 3000T v12.13 build bakes (mihomo v1.19.34,
+	# 57,344,126 B, SHA256 022da41e...; asset liveness + streaming
+	# SHA re-verified 2026-12-14). The v8 pin (Prerelease-Alpha
+	# alpha-8800161) is dead -- upstream prunes the rolling alpha
+	# release and it 404s (verified 2026-12-14) -- so it is NOT
+	# restored; a permanent asset also cannot be pruned under us.
+	# Space (recomputed 2026-12-14): v9 factory 344 PEB + OpenClash
+	# stack (~195 PEB: core xz ~13.7MB + GeoSite 10.4MB + ruby/UI)
+	# = ~539 PEB < 652 cap, overlay spare ~113 PEB (~13.7MiB). The
+	# 57MB core can never live in that overlay, hence ROM + chown
+	# guard + narrowed keep.d; core updates ride firmware updates
+	# (same as 3000T), manual UI core update would not fit overlay.
 	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
-	if grep -q "^CONFIG_PACKAGE_luci-app-openclash=y" .config; then echo "ERROR: luci-app-openclash selected in AX6000 seed (v9 removed it)"; exit 1; fi
-	if grep -q "^CONFIG_PACKAGE_sing-box=y" .config; then echo "ERROR: full sing-box selected in AX6000 seed (v9 ships sing-box-tiny only)"; exit 1; fi
-	for pkg in sing-box-tiny luci-app-homeproxy luci-i18n-homeproxy-zh-cn; do
-		grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || { echo "ERROR: .config missing CONFIG_PACKAGE_${pkg}=y (v9)"; exit 1; }
+	mkdir -p files/etc/openclash/core
+	curl -fsSL -o files/etc/openclash/core/clash_meta https://github.com/aliporcins/AutoBuild-Actions/releases/download/ax3000t-112m-clean-assets/clash_meta || { echo "ERROR: clash_meta download failed (release asset ax3000t-112m-clean-assets/clash_meta)"; exit 1; }
+	chmod 755 files/etc/openclash/core/clash_meta
+	[ -f files/etc/openclash/core/clash_meta ] || { echo "ERROR: clash_meta missing from tree files/ (v10)"; exit 1; }
+	[ ! -L files/etc/openclash/core/clash_meta ] || { echo "ERROR: clash_meta must be a real file, not a symlink (v10)"; exit 1; }
+	[ -x files/etc/openclash/core/clash_meta ] || { echo "ERROR: clash_meta not executable in tree files/ (v10)"; exit 1; }
+	[ "$(stat -c%s files/etc/openclash/core/clash_meta)" -eq 57344126 ] || { echo "ERROR: clash_meta size changed (expected 57344126)"; exit 1; }
+	echo "022da41e03ce70641a2f50c485b4f69ade8f1c7aeeece2cf1ec45c614a029441  files/etc/openclash/core/clash_meta" | sha256sum -c - || { echo "ERROR: clash_meta SHA256 mismatch (v10)"; exit 1; }
+	file files/etc/openclash/core/clash_meta | grep -q "ARM aarch64" || { echo "ERROR: clash_meta is not ARM aarch64 ELF (v10)"; exit 1; }
+	file files/etc/openclash/core/clash_meta | grep -q "ELF 64-bit" || { echo "ERROR: clash_meta is not 64-bit ELF (v10)"; exit 1; }
+	grep -aq "v1.19.34" files/etc/openclash/core/clash_meta || { echo "ERROR: clash_meta version string mismatch (expected v1.19.34)"; exit 1; }
+	echo "Meta core check OK: clash_meta v1.19.34 57344126 B, aarch64 ELF, SHA256 verified, ROM-baked (v10)"
+	fi # end AX6000-only mihomo arm64 core (v10)
+	
+	# v10 dual-proxy gates (2026-12-14): BOTH proxies selected
+	# (OpenClash + sing-box-tiny/HomeProxy), full sing-box absent, and
+	# the v8 hook stack (tmpcore/zz-fix/kernel-restore, small_flash=1,
+	# rc.local cp lines) must NOT return. A silent defconfig drop or a
+	# hook re-appearance fails the build instead of shipping quietly.
+	# BEGIN v10 dual-proxy gates (fixture-extractable)
+	if grep -q "^CONFIG_TARGET_qualcommax=y" .config 2>/dev/null; then
+	for pkg in luci-app-openclash sing-box-tiny luci-app-homeproxy luci-i18n-homeproxy-zh-cn; do
+		grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || { echo "ERROR: .config missing CONFIG_PACKAGE_${pkg}=y (v10 dual proxy)"; exit 1; }
 	done
-	for gone in etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/zz-fix-openclash-keepd etc/init.d/clash-kernel-restore lib/upgrade/keep.d/luci-app-openclash etc/openclash/core/clash_meta; do
-		[ ! -e "files/$gone" ] || { echo "ERROR: files/$gone present in overlay (v9 removed OpenClash hooks)"; exit 1; }
+	if grep -q "^CONFIG_PACKAGE_sing-box=y" .config; then echo "ERROR: full sing-box selected in AX6000 seed (v10 ships sing-box-tiny only)"; exit 1; fi
+	for gone in etc/uci-defaults/zz-openclash-tmpcore etc/uci-defaults/zz-fix-openclash-keepd etc/init.d/clash-kernel-restore; do
+		[ ! -e "files/$gone" ] || { echo "ERROR: files/$gone present in overlay (v8 hook stack must stay deleted, v10)"; exit 1; }
 	done
-	[ ! -d files/etc/openclash ] || { echo "ERROR: files/etc/openclash present in overlay (v9 removed OpenClash)"; exit 1; }
-	if [ -f files/etc/rc.local ] && grep -q "openclash\|clash_meta\|small_flash" files/etc/rc.local; then echo "ERROR: rc.local overlay carries OpenClash hook lines (v9)"; exit 1; fi
-	if grep -rq "small_flash_memory" files/etc/uci-defaults/ 2>/dev/null; then echo "ERROR: uci-defaults still set small_flash_memory (v9)"; exit 1; fi
-	echo "reverse gates OK: no OpenClash package/hooks/core in AX6000 seed+overlay; sing-box-tiny+homeproxy selected (v9)"
-	fi # end AX6000-only v9 reverse gates
+	[ -f files/lib/upgrade/keep.d/luci-app-openclash ] || { echo "ERROR: narrowed keep.d/luci-app-openclash missing from overlay (v10)"; exit 1; }
+	[ -x files/etc/openclash/core/clash_meta ] || { echo "ERROR: ROM clash_meta missing from overlay (v10)"; exit 1; }
+	if [ -f files/etc/rc.local ] && grep -v '^[[:space:]]*#' files/etc/rc.local | grep -q "openclash\|clash_meta\|small_flash"; then echo "ERROR: rc.local overlay carries OpenClash hook lines (v10)"; exit 1; fi
+	if grep -rq "small_flash_memory='1'\|small_flash_memory=\"1\"" files/etc/uci-defaults/ 2>/dev/null; then echo "ERROR: uci-defaults set small_flash_memory=1 (v10 ROM core)"; exit 1; fi
+	echo "v10 gates OK: openclash+sing-box-tiny+homeproxy selected, ROM core present, no v8 hooks/small_flash (v10)"
+	fi # end AX6000-only v10 dual-proxy gates
+	# END v10 dual-proxy gates
 
 	# pbr stop/start nft residue fix (2026-11-21, main-router next build).
 	# ROOT CAUSE (verified on the live main router 2026-11-21): pbr
