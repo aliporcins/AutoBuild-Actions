@@ -696,7 +696,8 @@ PYEOF
 	# small_flash_memory=0 (ROM core). Anchored greps: comment lines
 	# mentioning these strings must not satisfy the gates.
 	grep -q "OpenClash small-flash core in tmp" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing rc.local hook cleanup (v10)"; exit 1; }
-	grep -q "^for svc in miniupnpd etherwake openclash; do$" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off does not disable openclash init (v10 default-off)"; exit 1; }
+	grep -q "^for svc in miniupnpd etherwake openclash autoreboot ttyd; do$" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off does not disable openclash/autoreboot/ttyd init (v11 default-off)"; exit 1; }
+	grep -qF 'cp "/rom/etc/openclash/$geo" "/etc/openclash/$geo"' files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing Geo symlink repair (v11)"; exit 1; }
 	grep -q "^[[:space:]]*uci -q set openclash.config.enable='0'$" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing openclash enable=0 reset (v10)"; exit 1; }
 	grep -q "^[[:space:]]*uci -q set openclash.config.small_flash_memory='0'$" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing small_flash_memory=0 reset (v10 ROM core)"; exit 1; }
 	grep -q "miniupnpd" files/etc/uci-defaults/99-defaults-off || { echo "ERROR: 99-defaults-off missing miniupnpd"; exit 1; }
