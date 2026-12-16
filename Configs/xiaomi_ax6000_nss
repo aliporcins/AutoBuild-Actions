@@ -1,6 +1,10 @@
 # OpenWrt NSS (kuncy7/openwrt-nss-edma, kernel 6.18) / qualcommax ipq50xx / xiaomi_ax6000 -- seed .config for aliporcins/AutoBuild-Actions-BETA
 # Xiaomi AX6000 (RA72, IPQ5018) NSS build: dual proxy (OpenClash + sing-box-tiny/
 # HomeProxy) + NSS hardware offload.
+# v11 (2026-12-16, v10 deep-audit fixes): autoreboot init logic bug fixed
+# (enable='0' was treated as true -> daily 05:00 reboot), ttyd/autoreboot
+# autostart links disabled at first boot, Country.mmdb/GeoSite.dat dangling
+# /tmp symlinks from a preserved v8 overlay repaired at first boot.
 # v10 (2026-12-14, user: "6000 also gets OpenClash, ship v10 with it"): OpenClash
 # 0.48.002 + ROM-baked mihomo v1.19.34 core restored on top of the v9 clean base
 # (sing-box-tiny 1.14.0 + HomeProxy stay). BOTH proxies default OFF. No

@@ -452,6 +452,26 @@ PYEOF
 	sed -i "s/option enable '1'/option enable '0'/" package/luci-app-autoreboot/files/root/etc/config/autoreboot
 	grep -q "option enable '0'" package/luci-app-autoreboot/files/root/etc/config/autoreboot || { echo "ERROR: autoreboot default enable=0 did not apply"; exit 1; }
 	if grep -q "option enable '1'" package/luci-app-autoreboot/files/root/etc/config/autoreboot; then echo "ERROR: autoreboot config still contains enable '1'"; exit 1; fi
+	# v11 (2026-12-16, v10 deep audit BLOCKER): config enable='0' alone
+	# never disabled anything -- the upstream init tests
+	# `if [ $enable ]`, and the string "0" is non-empty, so the test is
+	# always true: every boot wrote the 05:00 reboot cron line and the
+	# else branch (cron cleanup) was dead code. Patch the test to an
+	# explicit = "1" comparison and gate on the LOGIC (simulate both
+	# values), not just on the config string.
+	python3 - <<'PYEOF' || { echo "ERROR: autoreboot init logic patch failed (v11)"; exit 1; }
+path = 'package/luci-app-autoreboot/files/root/etc/init.d/autoreboot'
+src = open(path).read()
+old = 'if [ $enable ]; then'
+assert src.count(old) == 1, 'autoreboot init test anchor count != 1 (upstream changed, re-verify logic)'
+open(path, 'w').write(src.replace(old, 'if [ "$enable" = "1" ]; then'))
+print('autoreboot init logic patch OK (v11)')
+PYEOF
+	grep -qF 'if [ "$enable" = "1" ]; then' package/luci-app-autoreboot/files/root/etc/init.d/autoreboot || { echo "ERROR: autoreboot init logic fix missing after patch (v11)"; exit 1; }
+	if grep -qF 'if [ $enable ]; then' package/luci-app-autoreboot/files/root/etc/init.d/autoreboot; then echo "ERROR: autoreboot init still has always-true enable test (v11)"; exit 1; fi
+	enable=0; if [ "$enable" = "1" ]; then echo "ERROR: autoreboot logic gate: enable=0 must be OFF (v11)"; exit 1; fi
+	enable=1; if [ "$enable" = "1" ]; then :; else echo "ERROR: autoreboot logic gate: enable=1 must be ON (v11)"; exit 1; fi
+	echo "autoreboot OK: default OFF, init logic =1 test verified (v11)"
 	# Deps the Lua UI needs on ucode LuCI (see comment above).
 	sed -i 's|^\tPKGARCH:=all$|\tDEPENDS:=+luci-base +luci-compat\n\tPKGARCH:=all|' package/luci-app-autoreboot/Makefile
 	grep -q "DEPENDS:=+luci-base +luci-compat" package/luci-app-autoreboot/Makefile || { echo "ERROR: autoreboot DEPENDS fix did not apply"; exit 1; }

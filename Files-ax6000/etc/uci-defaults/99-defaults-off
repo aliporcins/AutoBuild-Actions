@@ -21,6 +21,25 @@
 # ttyd defaults OFF via option enable '0' in /etc/config/ttyd (patched
 # into the feed default at build time); autoreboot via enable='0'.
 #
+# v11 (2026-12-16, v10 deep audit): enable='0' alone was not enough.
+# autoreboot's init tested `[ $enable ]` (always true for "0", fixed
+# in the DiyScript) and both autoreboot/ttyd kept rc.d autostart
+# links; a preserved v8 ttyd config has no enable option at all, so
+# the init default (1) autostarted the web terminal on LAN. Both
+# links are now disabled below like miniupnpd/etherwake/openclash.
+# Also repair dangling Geo symlinks: a preserved v8 overlay carries
+# /etc/openclash/Country.mmdb (and GeoSite.dat) as symlinks into
+# /tmp (v8 small-flash hook); after sysupgrade they dangle and shadow
+# the ROM files, and OpenClash does not self-heal. Replace any such
+# symlink with the ROM file (rm + cp: rm alone would leave an
+# overlay whiteout hiding the ROM file).
+for geo in Country.mmdb GeoSite.dat; do
+	if [ -L "/etc/openclash/$geo" ] && [ -f "/rom/etc/openclash/$geo" ]; then
+		rm -f "/etc/openclash/$geo"
+		cp "/rom/etc/openclash/$geo" "/etc/openclash/$geo"
+	fi
+done
+#
 # Upgrade cleanup (v9, kept in v10): a keep-settings sysupgrade from v8 preserves
 # /etc/rc.local with the old OpenClash /tmp-core hook (zz-openclash-
 # tmpcore installed it). The hook lines are no-ops now (/rom has no
@@ -40,7 +59,7 @@ if [ -f /etc/config/openclash ]; then
 	uci -q commit openclash
 fi
 
-for svc in miniupnpd etherwake openclash; do
+for svc in miniupnpd etherwake openclash autoreboot ttyd; do
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable
 done
 
