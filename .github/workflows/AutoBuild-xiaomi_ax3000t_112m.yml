@@ -327,20 +327,29 @@ jobs:
         # defconfig dropped fails the build here, in ~1 minute.
         # The 7 dead seed symbols this used to wave through every
         # version were removed from the seed in the same commit
-        # (2026-12-17 audit partC 1.2); a non-empty DROPPED list
-        # now means real upstream drift -- fix the seed or the
-        # symbol, never ship a silently smaller image.
+        # (2026-12-17 audit partC 1.2). One documented exception
+        # class (run 49939984122): 30 promptless library/kernel
+        # symbols are never written to .config by defconfig (they
+        # are selected purely via DEPENDS), yet every one ships in
+        # the manifest -- verified 228/228 seed packages in the
+        # v12.13 manifest, and the Checkout Firmware step now hard-
+        # gates seed coverage against the shipped manifest. Those
+        # 30 are allowlisted by exact name below; ANY other dropped
+        # symbol is real upstream drift and exits non-zero here.
         echo "=== defconfig outcome: dropped requested packages (hard gate v12.14) ==="
         DROPPED_FILE=$(mktemp)
         grep '^CONFIG_PACKAGE_.*=y' $GITHUB_WORKSPACE/Configs/$CONFIG_FILE | sed 's/^CONFIG_PACKAGE_//; s/=y$//' | while read -r p; do
-          grep -q "^CONFIG_PACKAGE_${p}=y" .config || echo "$p" >> "$DROPPED_FILE"
+          case "$p" in
+            jansson4|kernel|libblobmsg-json20240329|libbpf1|libcurl4|libelf1|libgcc1|libgmp10|libiwinfo20230701|libjson-c5|libjson-script20240329|liblua5.1.5|liblucihttp0|libmnl0|libncurses6|libnetfilter-conntrack3|libnettle8|libnfnetlink0|libnftnl11|libnghttp2-14|libnl-tiny1|libopenssl3|libreadline8|libubox20240329|libubus20250102|libuci20250120|libuclient20201210|libucode20230711|libustream-openssl20201210|libuv1) ;;
+            *) grep -q "^CONFIG_PACKAGE_${p}=y" .config || echo "$p" >> "$DROPPED_FILE" ;;
+          esac
         done
         if [ -s "$DROPPED_FILE" ]; then
           echo "ERROR: defconfig silently dropped requested packages:"
           sed 's/^/DROPPED: /' "$DROPPED_FILE"
           exit 1
         fi
-        echo "DROPPED: none (every seed package symbol survived defconfig)"
+        echo "DROPPED: none outside the 30 promptless-lib allowlist (manifest seed-coverage gate runs at Checkout Firmware)"
         echo "=== defconfig outcome end ==="
         make download -j$(nproc)
 
@@ -477,6 +486,24 @@ jobs:
           grep -q "^${pkg} - " "$MANIFEST" || { echo "ERROR: ${pkg} missing from shipped manifest (v12.12)"; exit 1; }
         done
         echo "shipped versions OK: openclash 0.48.002, tailscale + luci-app-tailscale-simple + sing-box-tiny + luci-app-homeproxy present, removed packages absent"
+        # v12.14 manifest seed-coverage HARD GATE: every package
+        # symbol requested in the seed must be in the shipped
+        # manifest. This is the true silent-drop definition (the
+        # audit's 235 = 228 shipped + 7 dead) and covers the 30
+        # promptless lib symbols the defconfig DROPPED gate
+        # allowlists because defconfig never writes them to
+        # .config. A missing seed package fails the run here
+        # instead of shipping a silently smaller image.
+        MISSING_FILE=$(mktemp)
+        grep '^CONFIG_PACKAGE_.*=y' $GITHUB_WORKSPACE/Configs/$CONFIG_FILE | sed 's/^CONFIG_PACKAGE_//; s/=y$//' | while read -r p; do
+          grep -q "^${p} - " "$MANIFEST" || echo "$p" >> "$MISSING_FILE"
+        done
+        if [ -s "$MISSING_FILE" ]; then
+          echo "ERROR: seed packages missing from shipped manifest:"
+          sed 's/^/MISSING: /' "$MISSING_FILE"
+          exit 1
+        fi
+        echo "manifest seed-coverage OK: every seed package ships (v12.14)"
         # The sysupgrade product must be a .bin tar (kernel + root squashfs),
         # NOT a FIT .itb. Fail the run rather than uploading a wrong-format image.
         ls bin/Firmware/*squashfs-sysupgrade.bin >/dev/null || { echo "ERROR: no squashfs-sysupgrade.bin in bin/Firmware"; exit 1; }
