@@ -1,5 +1,23 @@
 #!/bin/bash
 # AutoBuild DiyScript -- Xiaomi Mi Router AX3000T (112M UBI, NMBM layout)
+# CLEAN BUILD v12.14-clean (2026-12-17). Based on v12.13-clean
+# (run 49086882768 verified PASS, flashed/running). Build-side
+# fixes from the 2026-12-17 deep audit, NO package changes:
+#   1b4 OpenClash first-boot dashboard/auth defaults: upstream
+#       already generates 16-char urandom values when empty
+#       (audit correction, rootfs-verified); normalized to
+#       24-char urandom + logger notice + anti-literal gates.
+#   5b  sing-box example config.json (SS inbound ::8080 with a
+#       fixed example password) replaced by a minimal config
+#       with NO inbounds at the feed generation source.
+#   5c  ttyd init validate default enable:bool:1 -> 0, so a
+#       deleted enable option no longer starts /bin/login.
+#   OpenClash tag commit recorded to build-state.txt.
+# Seed/workflow side (same commit): 7 dead seed symbols
+# removed, DROPPED is a hard gate, rootfs gates for chown
+# guard/keep.d/sing-box config/ttyd default/OpenClash random
+# defaults, upstream+feeds commits recorded, Actions pinned
+# by SHA. Everything else identical to v12.13.
 # CLEAN BUILD v12.13-clean (2026-12-13). Based on v12.12-clean
 # (run 49069950802 verified PASS 14/0). ONLY change: OpenClash
 # init core-chown guard (section 1b3) -- the unconditional
@@ -149,7 +167,7 @@ grep -q "^CONFIG_PACKAGE_coreutils-base64=y" .config || { echo "ERROR: .config m
 grep -q "^CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-112m-nmbm=y" .config || { echo "ERROR: .config missing 112m-nmbm target device symbol"; exit 1; }
 [ -d "$GITHUB_WORKSPACE/Files-ax3000t-112m" ] || { echo "ERROR: Files-ax3000t-112m/ missing from the repo checkout"; exit 1; }
 
-echo "=== AX3000T-112m clean DiyScript start (v12.13-clean) ==="
+echo "=== AX3000T-112m clean DiyScript start (v12.14-clean) ==="
 
 # ---------------------------------------------------------------- 1. OpenClash (official upstream v0.48.002)
 # The ImmortalWrt luci feed ships luci-app-openclash 0.47.156; the
@@ -185,6 +203,15 @@ cp -a /tmp/openclash-src/luci-app-openclash package/luci-app-openclash
 grep -q 'PKG_NAME:=luci-app-openclash' package/luci-app-openclash/Makefile || { echo "ERROR: luci-app-openclash Makefile does not look like OpenClash"; exit 1; }
 grep -q 'PKG_VERSION:=0.48.002' package/luci-app-openclash/Makefile || { echo "ERROR: luci-app-openclash is not 0.48.002 (upstream moved?)"; exit 1; }
 echo "openclash OK: vernesong/OpenClash v0.48.002 (official release tag, unmodified)"
+# v12.14: record the exact OpenClash source commit into the build
+# state (workflow Clone step created build-state.txt; the tarball
+# fallback has no git metadata, record that honestly).
+if [ -d /tmp/openclash-src/.git ]; then
+	echo "openclash_commit=$(git -C /tmp/openclash-src rev-parse HEAD)" >> "$GITHUB_WORKSPACE/build-state.txt"
+else
+	echo "openclash_commit=tarball-v0.48.002-no-git-metadata" >> "$GITHUB_WORKSPACE/build-state.txt"
+fi
+echo "openclash source recorded: $(tail -n1 "$GITHUB_WORKSPACE/build-state.txt")"
 
 # ---------------------------------------------------------------- 1b. OpenClash guide auto-open fix (user-requested)
 # v12.1 issue: every visit to the OpenClash UI auto-opened the "check
@@ -288,6 +315,52 @@ grep -qxF '   [ -f /overlay/upper/etc/openclash/core/clash_meta ] && chown root:
 if grep -qxF '   chown root:root "$CLASH"' "$OC_INIT"; then echo "ERROR: unconditional chown line still present after patch"; exit 1; fi
 sh -n "$OC_INIT" || { echo "ERROR: OpenClash init fails shell syntax check after chown guard patch"; exit 1; }
 echo "openclash chown guard OK: core chown only when upper core exists (no ROM copy-up)"
+# ---------------------------------------------------------------- 1b4. OpenClash random first-boot dashboard/auth defaults (v12.14-clean)
+# Upstream uci-defaults (root/etc/uci-defaults/luci-openclash)
+# already generates RANDOM 16-char dashboard/auth passwords from
+# /dev/urandom when the values are empty (verified in the v12.13
+# rootfs, correcting audit partA risk 2 -- no known literal is
+# written). Normalize both to 24-char urandom generation with a
+# logger notice, and gate against any future upstream regression
+# to a known literal: the patch replaces whatever assignment form
+# upstream ships (count==1 each) and the gates below reject
+# literal values. The generated values
+# land in /etc/config/openclash, visible/changeable in LuCI.
+# Existing (kept) configs are untouched: the upstream empty-checks
+# still guard both blocks. No known password is baked anywhere.
+python3 - "$OC_UCI_DEFAULTS" <<'PYEOF' || { echo "ERROR: OpenClash random-defaults patch failed"; exit 1; }
+import re, sys
+p = sys.argv[1]
+src = open(p).read()
+assert 'v12.14 random first-boot defaults' not in src, 'random-defaults patch already applied?'
+# dashboard_password: replace upstream assignment (currently a
+# 16-char urandom generation) with 24-char + logger
+pat_dash = re.compile(r'^(?P<ind>[ \t]*)uci -q set openclash\.config\.dashboard_password=(?P<val>.*)$', re.M)
+m = pat_dash.findall(src)
+assert len(m) == 1, 'dashboard_password assignment count != 1: %d' % len(m)
+print('upstream dashboard_password form: urandom' if 'urandom' in m[0][1] else 'upstream dashboard_password form: LITERAL (replacing)')
+src = pat_dash.sub(
+    r'\g<ind>uci -q set openclash.config.dashboard_password="$(tr -cd "A-Za-z0-9" < /dev/urandom | head -c 24)" # v12.14 random first-boot defaults' + '\n' +
+    r'\g<ind>logger -t openclash-firstboot "dashboard_password was empty: generated a random one (see LuCI OpenClash settings, change it there)"',
+    src, count=1)
+# authentication password: same normalization
+pat_auth = re.compile(r'^(?P<ind>[ \t]*)\$\{uci_set\}password=(?P<val>.*)$', re.M)
+m = pat_auth.findall(src)
+assert len(m) == 1, 'authentication password assignment count != 1: %d' % len(m)
+print('upstream authentication password form: urandom' if 'urandom' in m[0][1] else 'upstream authentication password form: LITERAL (replacing)')
+src = pat_auth.sub(
+    r'\g<ind>${uci_set}password="$(tr -cd "A-Za-z0-9" < /dev/urandom | head -c 24)" # v12.14 random first-boot defaults' + '\n' +
+    r'\g<ind>logger -t openclash-firstboot "authentication was empty: generated a random password for the default auth user (see LuCI OpenClash settings)"',
+    src, count=1)
+open(p, 'w').write(src)
+print('openclash random first-boot defaults patch OK')
+PYEOF
+[ "$(grep -c 'v12.14 random first-boot defaults' "$OC_UCI_DEFAULTS")" -eq 2 ] || { echo "ERROR: random-defaults marker count != 2 after patch (v12.14)"; exit 1; }
+[ "$(grep -c '/dev/urandom' "$OC_UCI_DEFAULTS")" -ge 2 ] || { echo "ERROR: urandom generation missing after patch (v12.14)"; exit 1; }
+if grep -Eq 'dashboard_password=[A-Za-z0-9]' "$OC_UCI_DEFAULTS"; then echo "ERROR: literal dashboard_password still in uci-defaults after patch (v12.14)"; exit 1; fi
+if grep -Eq '\$\{uci_set\}password="[A-Za-z0-9]' "$OC_UCI_DEFAULTS"; then echo "ERROR: literal authentication password still in uci-defaults after patch (v12.14)"; exit 1; fi
+bash -n "$OC_UCI_DEFAULTS" || { echo "ERROR: OpenClash uci-defaults fails shell syntax check after random-defaults patch"; exit 1; }
+echo "openclash defaults OK: dashboard + auth passwords random per device at first boot, no known literals (v12.14)"
 # Feed sync MUST come AFTER the patches (run 48325685258 lesson): the build
 # compiles feeds/luci/applications/luci-app-openclash, not package/. If
 # the feed copy is overwritten before the patch, it keeps the UNPATCHED
@@ -304,9 +377,12 @@ for d in $(find feeds -type d -name luci-app-openclash 2>/dev/null || true); do
 	if grep -qx '/etc/openclash/' "$d/root/etc/uci-defaults/luci-openclash"; then echo "ERROR: keep.d whole-directory line still in feed copy $d"; exit 1; fi
 	grep -qxF '   [ -f /overlay/upper/etc/openclash/core/clash_meta ] && chown root:root "$CLASH"' "$d/root/etc/init.d/openclash" || { echo "ERROR: chown guard missing in feed copy $d (build would ship copy-up init)"; exit 1; }
 	if grep -qxF '   chown root:root "$CLASH"' "$d/root/etc/init.d/openclash"; then echo "ERROR: unconditional chown still in feed copy $d"; exit 1; fi
+	[ "$(grep -c 'v12.14 random first-boot defaults' "$d/root/etc/uci-defaults/luci-openclash")" -eq 2 ] || { echo "ERROR: random first-boot defaults missing in feed copy $d (build would ship known dashboard/auth passwords)"; exit 1; }
+	if grep -Eq 'dashboard_password=[A-Za-z0-9]' "$d/root/etc/uci-defaults/luci-openclash"; then echo "ERROR: literal dashboard_password still in feed copy $d"; exit 1; fi
+	if grep -Eq '\$\{uci_set\}password="[A-Za-z0-9]' "$d/root/etc/uci-defaults/luci-openclash"; then echo "ERROR: literal authentication password still in feed copy $d"; exit 1; fi
 done
 [ "$FEED_FIXED" -ge 1 ] || { echo "ERROR: no feed copy of luci-app-openclash found after overwrite (build path unknown)"; exit 1; }
-echo "feed openclash OK: guide fix + keep.d narrowing + chown guard present in package/ + all $FEED_FIXED feed copie(s)"
+echo "feed openclash OK: guide fix + keep.d narrowing + chown guard + random first-boot defaults present in package/ + all $FEED_FIXED feed copie(s)"
 
 # ---------------------------------------------------------------- 1c. Tailscale LuCI panel: hand-written minimal panel (v12.4-clean, user-requested; v12.5-clean bundles the cache writer)
 # v12.3-clean shipped the community app (Tokisaki-Galaxy
@@ -859,6 +935,39 @@ if grep -qx '/etc/sing-box/' "$SB_MK"; then echo "ERROR: sing-box conffiles stil
 echo "sing-box conffiles OK: narrowed to config only at generation source (v12.11)"
 # Default OFF: feed sing-box config ships enabled '0'.
 grep -q "option enabled '0'" feeds/packages/net/sing-box/files/sing-box.conf || { echo "ERROR: sing-box default config is not enabled=0 (v12.10 default-off)"; exit 1; }
+# v12.14: replace the upstream EXAMPLE sing-box config at the feed
+# generation source. The example ships a shadowsocks inbound on
+# listen :: port 8080 with a fixed, publicly known example
+# password (2026-12-17 audit partA 2.6): the service is default
+# OFF and HomeProxy generates its own config, but enabling the
+# sing-box service without editing the file would expose a
+# known-password SS server on LAN/tailnet. Ship a minimal config
+# with NO inbounds instead; enabling the service then starts an
+# inert direct-only core until the user writes a real config.
+# Locate the example by content (8080 inbound) under the feed
+# package, require exactly one hit, overwrite it whole.
+SB_EXAMPLES=$(grep -rl '8080' feeds/packages/net/sing-box/files/ 2>/dev/null || true)
+[ "$(printf '%s\n' "$SB_EXAMPLES" | grep -c .)" -eq 1 ] || { echo "ERROR: expected exactly 1 sing-box example config with 8080 under feeds/packages/net/sing-box/files/, found:"; printf '%s\n' "$SB_EXAMPLES"; exit 1; }
+SB_EXAMPLE="$SB_EXAMPLES"
+grep -q 'shadowsocks' "$SB_EXAMPLE" || { echo "ERROR: sing-box example config $SB_EXAMPLE has no shadowsocks inbound (feed changed, re-verify)"; exit 1; }
+cat > "$SB_EXAMPLE" <<'SBEOF'
+{
+  "log": { "level": "info" },
+  "inbounds": [],
+  "outbounds": [ { "type": "direct", "tag": "direct" } ],
+  "route": { "final": "direct" }
+}
+SBEOF
+python3 - "$SB_EXAMPLE" <<'PYEOF' || { echo "ERROR: sing-box minimal config gate failed"; exit 1; }
+import json, sys
+raw = open(sys.argv[1]).read()
+cfg = json.loads(raw)
+assert cfg.get("inbounds") == [], "inbounds not empty: %r" % cfg.get("inbounds")
+for bad in ("8080", "password", "shadowsocks"):
+    assert bad not in raw, "minimal config still contains %r" % bad
+print("sing-box minimal config JSON gate OK")
+PYEOF
+echo "sing-box config OK: example SS ::8080 known-password inbound replaced by minimal no-inbound config at $SB_EXAMPLE (v12.14)"
 HP_MK="feeds/luci/applications/luci-app-homeproxy/Makefile"
 [ -f "$HP_MK" ] || { echo "ERROR: luci-app-homeproxy Makefile missing: $HP_MK (feed layout moved?)"; exit 1; }
 grep -q '+sing-box' "$HP_MK" || { echo "ERROR: luci-app-homeproxy no longer depends on +sing-box"; exit 1; }
@@ -871,7 +980,9 @@ echo "sing-box-tiny + homeproxy OK: seed symbols present, full sing-box absent, 
 # Seed symbols must be present pre-defconfig (workflow re-gates
 # post-defconfig). ttyd feed default is ENABLED (config ships no
 # enable option and the init validates enable:bool:1), so patch the
-# feed default config to enable '0' here; interface stays '@lan'
+# feed default config to enable '0' here AND flip the init
+# validate default to enable:bool:0 (v12.14: deleting the enable
+# option must not resurrect /bin/login); interface stays '@lan'
 # (LAN device only, never WAN) and command stays '/bin/login'
 # (root password required, no passwordless shell). User enables it
 # in LuCI Services -> Terminal.
@@ -899,7 +1010,19 @@ grep -q "option enable '0'" "$TTYD_CONF" || { echo "ERROR: ttyd default enable=0
 grep -q "option interface '@lan'" "$TTYD_CONF" || { echo "ERROR: ttyd interface is not @lan (v12.12 LAN-only)"; exit 1; }
 grep -q "option command '/bin/login'" "$TTYD_CONF" || { echo "ERROR: ttyd command is not /bin/login (v12.12 password login)"; exit 1; }
 TTYD_INIT="feeds/packages/utils/ttyd/files/ttyd.init"
-grep -q "'enable:bool:1'" "$TTYD_INIT" || { echo "ERROR: ttyd init enable default anchor moved (re-verify default-off logic)"; exit 1; }
+[ -f "$TTYD_INIT" ] || { echo "ERROR: ttyd init missing: $TTYD_INIT"; exit 1; }
+python3 - "$TTYD_INIT" <<'PYEOF' || { echo "ERROR: ttyd validate-default patch failed"; exit 1; }
+import sys
+path = sys.argv[1]
+src = open(path).read()
+assert src.count("'enable:bool:1'") == 1, 'enable:bool:1 anchor count != 1: %d (feed changed, re-verify)' % src.count("'enable:bool:1'")
+assert "'enable:bool:0'" not in src, 'ttyd validate default already 0?'
+open(path, 'w').write(src.replace("'enable:bool:1'", "'enable:bool:0'", 1))
+print('ttyd validate default patch OK')
+PYEOF
+grep -q "'enable:bool:0'" "$TTYD_INIT" || { echo "ERROR: ttyd init validate default not 0 after patch (v12.14)"; exit 1; }
+if grep -q "'enable:bool:1'" "$TTYD_INIT"; then echo "ERROR: ttyd init validate default still 1 after patch (v12.14)"; exit 1; fi
+sh -n "$TTYD_INIT" || { echo "ERROR: ttyd init fails shell syntax check after validate patch"; exit 1; }
 grep -q '\[ "$enable" = 0 \] && return 1' "$TTYD_INIT" || { echo "ERROR: ttyd init does not honor enable=0 (v12.12)"; exit 1; }
 EW_MK="feeds/packages/net/etherwake/Makefile"
 [ -f "$EW_MK" ] || { echo "ERROR: etherwake Makefile missing: $EW_MK (feed layout moved?)"; exit 1; }
@@ -907,7 +1030,7 @@ grep -q 'PKG_NAME:=etherwake' "$EW_MK" || { echo "ERROR: etherwake feed Makefile
 grep -qx '/etc/config/etherwake' "$EW_MK" || { echo "ERROR: etherwake conffiles missing /etc/config/etherwake (v12.12 keep.d)"; exit 1; }
 [ -f feeds/luci/applications/luci-app-ttyd/Makefile ] || { echo "ERROR: luci-app-ttyd missing from luci feed (v12.12)"; exit 1; }
 [ -f feeds/luci/applications/luci-app-wol/Makefile ] || { echo "ERROR: luci-app-wol missing from luci feed (v12.12)"; exit 1; }
-echo "ttyd + wol OK: seed symbols present, ttyd default OFF @lan /bin/login, etherwake conffiles (v12.12)"
+echo "ttyd + wol OK: seed symbols present, ttyd default OFF @lan /bin/login + validate default 0, etherwake conffiles (v12.12+v12.14)"
 
 # Tailscale feed package (init script + config) is still required --
 # the daemon binary itself is self-built (see 4b), but without the
@@ -918,4 +1041,4 @@ echo "ttyd + wol OK: seed symbols present, ttyd default OFF @lan /bin/login, eth
 grep -q 'PKG_NAME:=tailscale' package/feeds/packages/tailscale/Makefile || { echo "ERROR: tailscale feed Makefile does not look like tailscale"; exit 1; }
 echo "tailscale OK: official packages feed provides the daemon"
 
-echo "=== AX3000T-112m clean DiyScript done: openclash chown guard (v12.13) + autoreboot (default OFF) + ttyd (default OFF, @lan) + wol (v12.12) + sing-box-tiny + homeproxy (default OFF, v12.10) + openclash 0.48.002 + guide fix + keep.d narrowed + tailscale-simple 0.5.0-r6 (cache writer bundled+hardened, manual refresh, firewall detection, login tri-state + guard + logged-out pass, stopped-state UI收拢, keep.d) + tailscale 1.106.4 self-built multicall + uci-defaults first-boot (firewall device + dropbear + boot-state + SHA overlay guard) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="
+echo "=== AX3000T-112m clean DiyScript done: random first-boot defaults + minimal sing-box config + ttyd validate 0 (v12.14) + openclash chown guard (v12.13) + autoreboot (default OFF) + ttyd (default OFF, @lan) + wol (v12.12) + sing-box-tiny + homeproxy (default OFF, v12.10) + openclash 0.48.002 + guide fix + keep.d narrowed + tailscale-simple 0.5.0-r6 (cache writer bundled+hardened, manual refresh, firewall detection, login tri-state + guard + logged-out pass, stopped-state UI收拢, keep.d) + tailscale 1.106.4 self-built multicall + uci-defaults first-boot (firewall device + dropbear + boot-state + SHA overlay guard) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="

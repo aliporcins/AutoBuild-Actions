@@ -74,11 +74,11 @@ jobs:
     steps:
 
     - name: Checkout
-      uses: actions/checkout@main
+      uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # main pinned 2026-12-17 (v12.14)
 
     - name: Free Disk Space (Ubuntu)
       if: env.DELETE_USELESS_FILES == 'true' && !cancelled()
-      uses: jlumbroso/free-disk-space@main
+      uses: jlumbroso/free-disk-space@cf1e78c50ca91e757bab3edc229027eebfc07871 # main pinned 2026-12-17 (v12.14)
       with:
         tool-cache: true
         android: true
@@ -201,6 +201,29 @@ jobs:
         cd openwrt
         ./scripts/feeds update -a
         ./scripts/feeds install -a
+        # v12.14: record exact upstream + feeds commits into the
+        # build state (log + step summary + Release asset), so a
+        # floating-branch build is still attributable after the
+        # fact (2026-12-17 audit partC: source/feeds unpinned).
+        # The DiyScript appends the OpenClash tag commit.
+        {
+          echo "build_state_version=1"
+          echo "repo_commit=$GITHUB_SHA"
+          echo "run_id=$GITHUB_RUN_ID"
+          echo "source_repo=$REPO_URL"
+          echo "source_branch=$REPO_BRANCH"
+          echo "openwrt_commit=$(git rev-parse HEAD)"
+          for d in feeds/*/; do
+            if [ -d "$d/.git" ]; then
+              echo "feed_$(basename "$d")_commit=$(git -C "$d" rev-parse HEAD)"
+            fi
+          done
+          echo "feeds_conf_begin"
+          cat feeds.conf.default
+          echo "feeds_conf_end"
+        } > $GITHUB_WORKSPACE/build-state.txt
+        echo "=== build state (upstream/feeds commits) ==="
+        cat $GITHUB_WORKSPACE/build-state.txt
 
     # CACHE BRANCH RULE (2026-12-11, v12.8-clean; v12.9-clean follows
     # it too): GitHub Actions cache is scoped to the branch -- a run
@@ -216,7 +239,7 @@ jobs:
     # ever save); restore-keys falls back to the latest entry on this
     # branch.
     - name: Restore ccache (restores latest entry on this branch)
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4 pinned 2026-12-17 (v12.14)
       with:
         path: openwrt/.ccache
         key: ccache-immortalwrt-24.10-xiaomi_ax3000t_112m-${{ github.sha }}
@@ -224,7 +247,7 @@ jobs:
           ccache-immortalwrt-24.10-xiaomi_ax3000t_112m
 
     - name: Restore dl cache (restores latest entry on this branch)
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4 pinned 2026-12-17 (v12.14)
       with:
         path: openwrt/dl
         key: dl-immortalwrt-24.10-xiaomi_ax3000t_112m-${{ github.sha }}
@@ -300,13 +323,24 @@ jobs:
         # was dropped by defconfig and the fatal gate failed the build).
         # The base64 decode path is provided by the openssl-util and
         # coreutils-base64 packages above, which are gated in the loop.
-        # Report (not fatal): any other requested package defconfig dropped,
-        # e.g. a versioned lib whose suffix moved on the branch. The build
-        # continues; the dropped list is in the log for the report.
-        echo "=== defconfig outcome: dropped requested packages (if any) ==="
+        # v12.14 HARD GATE (was report-only): any requested package
+        # defconfig dropped fails the build here, in ~1 minute.
+        # The 7 dead seed symbols this used to wave through every
+        # version were removed from the seed in the same commit
+        # (2026-12-17 audit partC 1.2); a non-empty DROPPED list
+        # now means real upstream drift -- fix the seed or the
+        # symbol, never ship a silently smaller image.
+        echo "=== defconfig outcome: dropped requested packages (hard gate v12.14) ==="
+        DROPPED_FILE=$(mktemp)
         grep '^CONFIG_PACKAGE_.*=y' $GITHUB_WORKSPACE/Configs/$CONFIG_FILE | sed 's/^CONFIG_PACKAGE_//; s/=y$//' | while read -r p; do
-          grep -q "^CONFIG_PACKAGE_${p}=y" .config || echo "DROPPED: $p"
+          grep -q "^CONFIG_PACKAGE_${p}=y" .config || echo "$p" >> "$DROPPED_FILE"
         done
+        if [ -s "$DROPPED_FILE" ]; then
+          echo "ERROR: defconfig silently dropped requested packages:"
+          sed 's/^/DROPPED: /' "$DROPPED_FILE"
+          exit 1
+        fi
+        echo "DROPPED: none (every seed package symbol survived defconfig)"
         echo "=== defconfig outcome end ==="
         make download -j$(nproc)
 
@@ -358,6 +392,50 @@ jobs:
           [ -f "$ROOTFS_DIR/lib/upgrade/keep.d/$kd" ] || { echo "ERROR: keep.d/$kd not in rootfs (v12.12)"; exit 1; }
         done
         echo "autoreboot + ttyd + wol OK: binaries/init in rootfs, both default OFF, keep.d present (v12.12)"
+        # v12.14 rootfs gates (2026-12-17 audit): verify the FIXED
+        # artifacts in the assembled rootfs, not just the patched
+        # sources -- a patch that misses the compiled copy must
+        # fail here, not ship.
+        # (a) sing-box config: minimal, no inbounds, no 8080, no
+        #     example password/shadowsocks.
+        SB_CFG="$ROOTFS_DIR/etc/sing-box/config.json"
+        [ -f "$SB_CFG" ] || { echo "ERROR: sing-box config.json not in built rootfs (v12.14)"; exit 1; }
+        python3 - "$SB_CFG" <<'PYEOF' || { echo "ERROR: sing-box rootfs config gate failed (v12.14)"; exit 1; }
+        import json, sys
+        raw = open(sys.argv[1]).read()
+        cfg = json.loads(raw)
+        assert cfg.get("inbounds") == [], "rootfs sing-box inbounds not empty: %r" % cfg.get("inbounds")
+        for bad in ("8080", "password", "shadowsocks"):
+            assert bad not in raw, "rootfs sing-box config still contains %r" % bad
+        print("sing-box rootfs config gate OK: no inbounds, no 8080/password/shadowsocks")
+        PYEOF
+        # (b) ttyd validate default flipped to 0 in shipped init.
+        grep -q "'enable:bool:0'" "$ROOTFS_DIR/etc/init.d/ttyd" || { echo "ERROR: ttyd validate default not 0 in rootfs init (v12.14)"; exit 1; }
+        if grep -q "'enable:bool:1'" "$ROOTFS_DIR/etc/init.d/ttyd"; then echo "ERROR: ttyd validate default still 1 in rootfs init (v12.14)"; exit 1; fi
+        # (c) OpenClash first-boot defaults random, no known literals.
+        OC_DEF="$ROOTFS_DIR/etc/uci-defaults/luci-openclash"
+        [ -f "$OC_DEF" ] || { echo "ERROR: openclash uci-defaults not in built rootfs (v12.14)"; exit 1; }
+        [ "$(grep -c 'v12.14 random first-boot defaults' "$OC_DEF")" -eq 2 ] || { echo "ERROR: random first-boot defaults marker count != 2 in rootfs uci-defaults (v12.14)"; exit 1; }
+        if grep -Eq 'dashboard_password=[A-Za-z0-9]' "$OC_DEF"; then echo "ERROR: literal dashboard_password in rootfs uci-defaults (v12.14)"; exit 1; fi
+        if grep -Eq '\$\{uci_set\}password="[A-Za-z0-9]' "$OC_DEF"; then echo "ERROR: literal authentication password in rootfs uci-defaults (v12.14)"; exit 1; fi
+        # (d) OpenClash chown guard exactly once, unconditional gone.
+        OC_INIT_R="$ROOTFS_DIR/etc/init.d/openclash"
+        [ "$(grep -cxF '   [ -f /overlay/upper/etc/openclash/core/clash_meta ] && chown root:root "$CLASH"' "$OC_INIT_R")" -eq 1 ] || { echo "ERROR: chown guard line count != 1 in rootfs openclash init (v12.14)"; exit 1; }
+        if grep -qxF '   chown root:root "$CLASH"' "$OC_INIT_R"; then echo "ERROR: unconditional chown still in rootfs openclash init (v12.14)"; exit 1; fi
+        # (e) keep.d exact contents in rootfs (no whole-directory
+        #     regression for openclash/sing-box/homeproxy; config-
+        #     only for autoreboot/ttyd/etherwake).
+        printf '%s\n' /etc/openclash/config/ /etc/openclash/custom/ /etc/openclash/history/ /etc/openclash/overwrite/ /etc/openclash/rule_provider/ /etc/openclash/proxy_provider/ /etc/openclash/china_ip_route.ipset /etc/openclash/china_ip6_route.ipset '/etc/openclash/*.yaml' '/etc/openclash/*.yml' > /tmp/keepd-oc-expected
+        diff -u /tmp/keepd-oc-expected "$ROOTFS_DIR/lib/upgrade/keep.d/luci-app-openclash" || { echo "ERROR: rootfs keep.d/luci-app-openclash differs from narrowed list (v12.14)"; exit 1; }
+        printf '%s\n' /etc/config/sing-box /etc/sing-box/config.json > /tmp/keepd-sb-expected
+        diff -u /tmp/keepd-sb-expected "$ROOTFS_DIR/lib/upgrade/keep.d/sing-box" || { echo "ERROR: rootfs keep.d/sing-box differs from narrowed list (v12.14)"; exit 1; }
+        printf '%s\n' /etc/config/homeproxy /etc/homeproxy/certs/ /etc/homeproxy/resources/direct_list.txt /etc/homeproxy/resources/proxy_list.txt > /tmp/keepd-hp-expected
+        diff -u /tmp/keepd-hp-expected "$ROOTFS_DIR/lib/upgrade/keep.d/luci-app-homeproxy" || { echo "ERROR: rootfs keep.d/luci-app-homeproxy differs from narrowed list (v12.14)"; exit 1; }
+        for kd in luci-app-autoreboot:/etc/config/autoreboot ttyd:/etc/config/ttyd etherwake:/etc/config/etherwake; do
+          kd_name="${kd%%:*}"; kd_path="${kd#*:}"
+          [ "$(cat "$ROOTFS_DIR/lib/upgrade/keep.d/$kd_name")" = "$kd_path" ] || { echo "ERROR: rootfs keep.d/$kd_name is not exactly $kd_path (v12.14)"; exit 1; }
+        done
+        echo "v12.14 rootfs gates OK: sing-box minimal config, ttyd validate 0, openclash random defaults, chown guard x1, keep.d exact"
 
     - name: Checkout Firmware
       if: steps.compile.outcome == 'success' && !cancelled()
@@ -404,16 +482,25 @@ jobs:
         ls bin/Firmware/*squashfs-sysupgrade.bin >/dev/null || { echo "ERROR: no squashfs-sysupgrade.bin in bin/Firmware"; exit 1; }
         if ls bin/Firmware/*squashfs-sysupgrade.itb >/dev/null 2>&1; then echo "ERROR: sysupgrade came out as .itb (FIT) -- layout is wrong"; exit 1; fi
         file bin/Firmware/*squashfs-sysupgrade.bin | head -n 5
+        # v12.14: ship the recorded upstream/feeds/OpenClash
+        # commits with the firmware (Release asset + step summary).
+        [ -f $GITHUB_WORKSPACE/build-state.txt ] || { echo "ERROR: build-state.txt missing (v12.14 commit recording)"; exit 1; }
+        grep -q '^openwrt_commit=' $GITHUB_WORKSPACE/build-state.txt || { echo "ERROR: build-state.txt has no openwrt_commit (v12.14)"; exit 1; }
+        grep -q '^openclash_commit=' $GITHUB_WORKSPACE/build-state.txt || { echo "ERROR: build-state.txt has no openclash_commit (v12.14)"; exit 1; }
+        cp $GITHUB_WORKSPACE/build-state.txt bin/Firmware/build-state-ax3000t-112m.txt
+        echo "=== build state (shipped as build-state-ax3000t-112m.txt) ==="
+        cat bin/Firmware/build-state-ax3000t-112m.txt
+        { echo '## AX3000T build state'; echo '```'; cat $GITHUB_WORKSPACE/build-state.txt; echo '```'; } >> $GITHUB_STEP_SUMMARY
 
     - name: Upload Firmware to Artifacts
-      uses: actions/upload-artifact@main
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # main pinned 2026-12-17 (v12.14)
       if: env.UPLOAD_ARTIFACTS == 'true' && steps.compile.outcome == 'success' && !cancelled()
       with:
         name: ${{ env.CONFIG_FILE }}_firmware_${{ env.Compile_Date }}
         path: openwrt/bin/Firmware
 
     - name: Upload bin to Artifacts
-      uses: actions/upload-artifact@main
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # main pinned 2026-12-17 (v12.14)
       continue-on-error: true
       if: env.UPLOAD_BIN_ARTIFACTS == 'true' && steps.compile.outcome == 'success' && !cancelled()
       with:
@@ -421,7 +508,7 @@ jobs:
         path: openwrt/bin
 
     - name: Upload Firmware to Release
-      uses: svenstaro/upload-release-action@v2
+      uses: svenstaro/upload-release-action@29e53e917877a24fad85510ded594ab3c9ca12de # v2 pinned 2026-12-17 (v12.14)
       if: env.UPLOAD_RELEASES == 'true' && steps.compile.outcome == 'success' && !cancelled()
       with:
         repo_token: ${{ secrets.GITHUB_TOKEN }}
@@ -433,7 +520,7 @@ jobs:
     - name: Delete old Workflow Runs
       continue-on-error: true
       if: env.DELETE_OLD_WORKFLOW == 'true' && !cancelled()
-      uses: Mattraks/delete-workflow-runs@v2
+      uses: Mattraks/delete-workflow-runs@93cc6b310f2e1f16ade2cf51be59f08a95475721 # v2 pinned 2026-12-17 (v12.14)
       with:
           token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
@@ -443,7 +530,7 @@ jobs:
     - name: Save ccache
       if: always()
       continue-on-error: true
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4 pinned 2026-12-17 (v12.14)
       with:
         path: openwrt/.ccache
         key: ccache-immortalwrt-24.10-xiaomi_ax3000t_112m-${{ github.sha }}
@@ -451,7 +538,7 @@ jobs:
     - name: Save dl cache
       if: always()
       continue-on-error: true
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4 pinned 2026-12-17 (v12.14)
       with:
         path: openwrt/dl
         key: dl-immortalwrt-24.10-xiaomi_ax3000t_112m-${{ github.sha }}
