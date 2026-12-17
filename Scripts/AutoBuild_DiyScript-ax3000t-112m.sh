@@ -944,13 +944,16 @@ grep -q "option enabled '0'" feeds/packages/net/sing-box/files/sing-box.conf || 
 # known-password SS server on LAN/tailnet. Ship a minimal config
 # with NO inbounds instead; enabling the service then starts an
 # inert direct-only core until the user writes a real config.
-# Locate the example by content (8080 inbound) under the feed
-# package, require exactly one hit, overwrite it whole.
-SB_EXAMPLES=$(grep -rl '8080' feeds/packages/net/sing-box/files/ 2>/dev/null || true)
-[ "$(printf '%s\n' "$SB_EXAMPLES" | grep -c .)" -eq 1 ] || { echo "ERROR: expected exactly 1 sing-box example config with 8080 under feeds/packages/net/sing-box/files/, found:"; printf '%s\n' "$SB_EXAMPLES"; exit 1; }
-SB_EXAMPLE="$SB_EXAMPLES"
-grep -q 'shadowsocks' "$SB_EXAMPLE" || { echo "ERROR: sing-box example config $SB_EXAMPLE has no shadowsocks inbound (feed changed, re-verify)"; exit 1; }
-cat > "$SB_EXAMPLE" <<'SBEOF'
+# The example does NOT live in the feed: the feed Makefile
+# installs $(PKG_BUILD_DIR)/release/config/config.json from the
+# upstream sing-box source tarball (run 49937198063 proved a
+# files/ search finds nothing). Write the minimal config into
+# the feed files/ and patch the Makefile install line to use it
+# instead of the tarball example (anchor count==1, fail loud if
+# upstream moves it; workflow rootfs gate is the backstop).
+SB_MINIMAL="feeds/packages/net/sing-box/files/config.json"
+[ ! -e "$SB_MINIMAL" ] || { echo "ERROR: $SB_MINIMAL already exists in feed (upstream changed, re-verify)"; exit 1; }
+cat > "$SB_MINIMAL" <<'SBEOF'
 {
   "log": { "level": "info" },
   "inbounds": [],
@@ -958,7 +961,19 @@ cat > "$SB_EXAMPLE" <<'SBEOF'
   "route": { "final": "direct" }
 }
 SBEOF
-python3 - "$SB_EXAMPLE" <<'PYEOF' || { echo "ERROR: sing-box minimal config gate failed"; exit 1; }
+python3 - "$SB_MK" <<'PYEOF' || { echo "ERROR: sing-box Makefile config install patch failed"; exit 1; }
+import sys
+path = sys.argv[1]
+src = open(path).read()
+old = "$(INSTALL_DATA) $(PKG_BUILD_DIR)/release/config/config.json $(1)/etc/sing-box"
+assert src.count(old) == 1, 'config install anchor count != 1: %d (feed Makefile changed?)' % src.count(old)
+assert "./files/config.json" not in src, 'Makefile already installs ./files/config.json?'
+open(path, 'w').write(src.replace(old, "$(INSTALL_DATA) ./files/config.json $(1)/etc/sing-box", 1))
+print('sing-box Makefile config install patch OK')
+PYEOF
+grep -Fq '$(INSTALL_DATA) ./files/config.json $(1)/etc/sing-box' "$SB_MK" || { echo "ERROR: sing-box Makefile does not install minimal config after patch (v12.14)"; exit 1; }
+if grep -q 'release/config/config.json' "$SB_MK"; then echo "ERROR: sing-box Makefile still installs tarball example config after patch (v12.14)"; exit 1; fi
+python3 - "$SB_MINIMAL" <<'PYEOF' || { echo "ERROR: sing-box minimal config gate failed"; exit 1; }
 import json, sys
 raw = open(sys.argv[1]).read()
 cfg = json.loads(raw)
@@ -967,7 +982,7 @@ for bad in ("8080", "password", "shadowsocks"):
     assert bad not in raw, "minimal config still contains %r" % bad
 print("sing-box minimal config JSON gate OK")
 PYEOF
-echo "sing-box config OK: example SS ::8080 known-password inbound replaced by minimal no-inbound config at $SB_EXAMPLE (v12.14)"
+echo "sing-box config OK: tarball example SS ::8080 known-password config no longer installed; minimal no-inbound config from feed files/config.json (v12.14)"
 HP_MK="feeds/luci/applications/luci-app-homeproxy/Makefile"
 [ -f "$HP_MK" ] || { echo "ERROR: luci-app-homeproxy Makefile missing: $HP_MK (feed layout moved?)"; exit 1; }
 grep -q '+sing-box' "$HP_MK" || { echo "ERROR: luci-app-homeproxy no longer depends on +sing-box"; exit 1; }
