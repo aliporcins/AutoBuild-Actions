@@ -1092,6 +1092,21 @@ PYEOF
 grep -qx 'PKG_SOURCE_DATE:=2026-11-05' "$UH_MK" || { echo "ERROR: uhttpd PKG_SOURCE_DATE not bumped (v12.15)"; exit 1; }
 grep -qx 'PKG_SOURCE_VERSION:=93b05e0b65d91c23c5aa8fdde378df1f174ec71d' "$UH_MK" || { echo "ERROR: uhttpd PKG_SOURCE_VERSION not fixed commit (v12.15)"; exit 1; }
 if grep -q '7e64e8ba' "$UH_MK"; then echo "ERROR: vulnerable uhttpd pin 7e64e8ba still present (v12.15)"; exit 1; fi
-echo "uhttpd OK: pinned to GHSA-788h-w5m4-j5xv fixed commit 93b05e0b (v12.15)"
+# ImmortalWrt 24.10 carries 22 backport patches (0001-0022, all dated
+# 2025-09..2026-08, cherry-picked from upstream uhttpd) against the
+# old 7e64e8ba pin. Every one of those fixes is already in the
+# 93b05e0b (2026-11-05) source, so applying them again fails
+# (run 51763776592: 0001 Hunk #2 FAILED, ubus.c already has
+# uh_ubus_subscription_free). Drop the whole set; exact-count gate
+# so a future upstream patch addition fails fast here instead of
+# being silently dropped.
+UH_PATCH_DIR="package/network/services/uhttpd/patches"
+[ -d "$UH_PATCH_DIR" ] || { echo "ERROR: uhttpd patches dir missing: $UH_PATCH_DIR (tree layout moved?)"; exit 1; }
+UH_PATCH_COUNT=$(ls "$UH_PATCH_DIR"/*.patch 2>/dev/null | wc -l)
+[ "$UH_PATCH_COUNT" = "22" ] || { echo "ERROR: uhttpd backport patch count is $UH_PATCH_COUNT, expected 22 (upstream drift? re-audit before dropping)"; ls "$UH_PATCH_DIR"; exit 1; }
+rm -f "$UH_PATCH_DIR"/*.patch
+UH_PATCH_LEFT=$(ls "$UH_PATCH_DIR"/*.patch 2>/dev/null | wc -l)
+[ "$UH_PATCH_LEFT" = "0" ] || { echo "ERROR: uhttpd patches still present after drop: $UH_PATCH_LEFT"; exit 1; }
+echo "uhttpd OK: pinned to GHSA-788h-w5m4-j5xv fixed commit 93b05e0b, 22 already-upstream backport patches dropped (v12.15)"
 
 echo "=== AX3000T-112m clean DiyScript done: uhttpd GHSA fix 93b05e0b (v12.15) + random first-boot defaults + minimal sing-box config + ttyd validate 0 (v12.14) + openclash chown guard (v12.13) + autoreboot (default OFF) + ttyd (default OFF, @lan) + wol (v12.12) + sing-box-tiny + homeproxy (default OFF, v12.10) + openclash 0.48.002 + guide fix + keep.d narrowed + tailscale-simple 0.5.0-r6 (cache writer bundled+hardened, manual refresh, firewall detection, login tri-state + guard + logged-out pass, stopped-state UI收拢, keep.d) + tailscale 1.106.4 self-built multicall + uci-defaults first-boot (firewall device + dropbear + boot-state + SHA overlay guard) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="
