@@ -1102,10 +1102,11 @@ if grep -q '7e64e8ba' "$UH_MK"; then echo "ERROR: vulnerable uhttpd pin 7e64e8ba
 # being silently dropped.
 UH_PATCH_DIR="package/network/services/uhttpd/patches"
 [ -d "$UH_PATCH_DIR" ] || { echo "ERROR: uhttpd patches dir missing: $UH_PATCH_DIR (tree layout moved?)"; exit 1; }
-UH_PATCH_COUNT=$(ls "$UH_PATCH_DIR"/*.patch 2>/dev/null | wc -l)
+# find, not ls-glob: under set -euo pipefail an unmatched glob makes ls exit 2 and kills the script silently (run 51785942340)
+UH_PATCH_COUNT=$(find "$UH_PATCH_DIR" -maxdepth 1 -name '*.patch' | wc -l)
 [ "$UH_PATCH_COUNT" = "22" ] || { echo "ERROR: uhttpd backport patch count is $UH_PATCH_COUNT, expected 22 (upstream drift? re-audit before dropping)"; ls "$UH_PATCH_DIR"; exit 1; }
 rm -f "$UH_PATCH_DIR"/*.patch
-UH_PATCH_LEFT=$(ls "$UH_PATCH_DIR"/*.patch 2>/dev/null | wc -l)
+UH_PATCH_LEFT=$(find "$UH_PATCH_DIR" -maxdepth 1 -name '*.patch' | wc -l)
 [ "$UH_PATCH_LEFT" = "0" ] || { echo "ERROR: uhttpd patches still present after drop: $UH_PATCH_LEFT"; exit 1; }
 echo "uhttpd OK: pinned to GHSA-788h-w5m4-j5xv fixed commit 93b05e0b, 22 already-upstream backport patches dropped (v12.15)"
 
