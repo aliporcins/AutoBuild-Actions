@@ -1,5 +1,13 @@
 #!/bin/bash
 # AutoBuild DiyScript -- Xiaomi Mi Router AX3000T (112M UBI, NMBM layout)
+# CLEAN BUILD v12.15-clean (2026-12-25). Based on v12.14-clean
+# (run 49942392428, flashed/running). ONLY change: uhttpd bumped
+# to the GHSA-788h-w5m4-j5xv fixed commit 93b05e0b (2026-11-05,
+# unauthenticated /ubus list heap overflow -> root RCE, CVSS 9.8;
+# ImmortalWrt 24.10 still pins vulnerable 2025-07-06 7e64e8ba).
+# Section 6 rewrites the uhttpd Makefile source pin + gates;
+# workflow manifest gate requires 2026.11.05~93b05e0b shipped.
+# Everything else identical to v12.14.
 # CLEAN BUILD v12.14-clean (2026-12-17). Based on v12.13-clean
 # (run 49086882768 verified PASS, flashed/running). Build-side
 # fixes from the 2026-12-17 deep audit, NO package changes:
@@ -167,7 +175,7 @@ grep -q "^CONFIG_PACKAGE_coreutils-base64=y" .config || { echo "ERROR: .config m
 grep -q "^CONFIG_TARGET_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-112m-nmbm=y" .config || { echo "ERROR: .config missing 112m-nmbm target device symbol"; exit 1; }
 [ -d "$GITHUB_WORKSPACE/Files-ax3000t-112m" ] || { echo "ERROR: Files-ax3000t-112m/ missing from the repo checkout"; exit 1; }
 
-echo "=== AX3000T-112m clean DiyScript start (v12.14-clean) ==="
+echo "=== AX3000T-112m clean DiyScript start (v12.15-clean) ==="
 
 # ---------------------------------------------------------------- 1. OpenClash (official upstream v0.48.002)
 # The ImmortalWrt luci feed ships luci-app-openclash 0.47.156; the
@@ -1056,4 +1064,34 @@ echo "ttyd + wol OK: seed symbols present, ttyd default OFF @lan /bin/login + va
 grep -q 'PKG_NAME:=tailscale' package/feeds/packages/tailscale/Makefile || { echo "ERROR: tailscale feed Makefile does not look like tailscale"; exit 1; }
 echo "tailscale OK: official packages feed provides the daemon"
 
-echo "=== AX3000T-112m clean DiyScript done: random first-boot defaults + minimal sing-box config + ttyd validate 0 (v12.14) + openclash chown guard (v12.13) + autoreboot (default OFF) + ttyd (default OFF, @lan) + wol (v12.12) + sing-box-tiny + homeproxy (default OFF, v12.10) + openclash 0.48.002 + guide fix + keep.d narrowed + tailscale-simple 0.5.0-r6 (cache writer bundled+hardened, manual refresh, firewall detection, login tri-state + guard + logged-out pass, stopped-state UI收拢, keep.d) + tailscale 1.106.4 self-built multicall + uci-defaults first-boot (firewall device + dropbear + boot-state + SHA overlay guard) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="
+
+# ---------------------------------------------------------------- 6. uhttpd GHSA-788h-w5m4-j5xv fix (v12.15-clean)
+# ImmortalWrt 24.10 pins uhttpd 2025-07-06~7e64e8ba, vulnerable to
+# the unauthenticated /ubus list heap overflow (root RCE, CVSS 9.8).
+# Fixed upstream in uhttpd commit 93b05e0b (2026-11-05), shipped in
+# OpenWrt 25.12.7; 24.10 has no backport. Bump only the source pin
+# in package/network/services/uhttpd/Makefile. PKG_MIRROR_HASH=skip:
+# the git commit hash itself pins the source; the tarball mirror
+# hash cannot be precomputed for the new commit here.
+UH_MK="package/network/services/uhttpd/Makefile"
+[ -f "$UH_MK" ] || { echo "ERROR: uhttpd Makefile missing: $UH_MK (tree layout moved?)"; exit 1; }
+grep -q 'PKG_NAME:=uhttpd' "$UH_MK" || { echo "ERROR: uhttpd Makefile does not look like uhttpd"; exit 1; }
+python3 - "$UH_MK" <<'PYEOF' || { echo "ERROR: uhttpd pin bump failed"; exit 1; }
+import re, sys
+path = sys.argv[1]
+src = open(path).read()
+for key, val in [("PKG_SOURCE_DATE", "2026-11-05"),
+                 ("PKG_SOURCE_VERSION", "93b05e0b65d91c23c5aa8fdde378df1f174ec71d"),
+                 ("PKG_MIRROR_HASH", "skip")]:
+    pat = re.compile(r"^" + key + r":=.*$", re.M)
+    assert len(pat.findall(src)) == 1, key + " anchor count != 1"
+    src = pat.sub(key + ":=" + val, src, count=1)
+open(path, "w").write(src)
+print("uhttpd pin bump OK: 2026-11-05 93b05e0b (GHSA-788h-w5m4-j5xv fix)")
+PYEOF
+grep -qx 'PKG_SOURCE_DATE:=2026-11-05' "$UH_MK" || { echo "ERROR: uhttpd PKG_SOURCE_DATE not bumped (v12.15)"; exit 1; }
+grep -qx 'PKG_SOURCE_VERSION:=93b05e0b65d91c23c5aa8fdde378df1f174ec71d' "$UH_MK" || { echo "ERROR: uhttpd PKG_SOURCE_VERSION not fixed commit (v12.15)"; exit 1; }
+if grep -q '7e64e8ba' "$UH_MK"; then echo "ERROR: vulnerable uhttpd pin 7e64e8ba still present (v12.15)"; exit 1; fi
+echo "uhttpd OK: pinned to GHSA-788h-w5m4-j5xv fixed commit 93b05e0b (v12.15)"
+
+echo "=== AX3000T-112m clean DiyScript done: uhttpd GHSA fix 93b05e0b (v12.15) + random first-boot defaults + minimal sing-box config + ttyd validate 0 (v12.14) + openclash chown guard (v12.13) + autoreboot (default OFF) + ttyd (default OFF, @lan) + wol (v12.12) + sing-box-tiny + homeproxy (default OFF, v12.10) + openclash 0.48.002 + guide fix + keep.d narrowed + tailscale-simple 0.5.0-r6 (cache writer bundled+hardened, manual refresh, firewall detection, login tri-state + guard + logged-out pass, stopped-state UI收拢, keep.d) + tailscale 1.106.4 self-built multicall + uci-defaults first-boot (firewall device + dropbear + boot-state + SHA overlay guard) + defaults 192.168.3.1/AX3000T + DTS + filogic.mk + platform.sh + 4 baked files + reverse gates ==="

@@ -461,6 +461,9 @@ jobs:
         # run rather than uploading a silently-wrong image.
         MANIFEST=$(ls bin/Firmware/*ax3000t-112m-nmbm.manifest) || { echo "ERROR: no .manifest in bin/Firmware"; exit 1; }
         grep -q '^luci-app-openclash - 0\.48\.002$' "$MANIFEST" || { echo "ERROR: shipped openclash is not 0.48.002"; grep '^luci-app-openclash - ' "$MANIFEST" || true; exit 1; }
+        grep -q '^uhttpd - 2026\.11\.05~93b05e0b' "$MANIFEST" || { echo "ERROR: shipped uhttpd is not GHSA-788h-w5m4-j5xv fixed 2026.11.05~93b05e0b (v12.15)"; grep '^uhttpd' "$MANIFEST" || true; exit 1; }
+        grep -q '^uhttpd-mod-ubus - 2026\.11\.05~93b05e0b' "$MANIFEST" || { echo "ERROR: shipped uhttpd-mod-ubus is not fixed version (v12.15)"; exit 1; }
+        echo "uhttpd manifest OK: GHSA-788h-w5m4-j5xv fixed version ships (v12.15)"
         grep -q '^tailscale - ' "$MANIFEST" || { echo "ERROR: tailscale missing from shipped manifest"; exit 1; }
         # v12.9-clean: the Tailscale panel is the hand-written minimal
         # panel luci-app-tailscale-simple 0.5.0-r5, vendored in repo
